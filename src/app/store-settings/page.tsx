@@ -55,6 +55,23 @@ interface GovernorateRow {
 
 const STORAGE_PUBLIC_PREFIX = '/storage/v1/object/public/store-product-images/';
 
+// أسعار مبدئية تقديرية لشركة بوسطة (شاملة 14% ضريبة ق.م ومقربة لأعلى) — يجب تأكيدها من تعريفة حساب بوسطة قبل فتح المتجر
+const PROVISIONAL_BOSTA_FEES: Record<string, number> = {
+  CAI: 111, GIZ: 111,
+  ALX: 117, BHR: 117,
+  QLY: 126, SHR: 126, DKH: 126, DMT: 126, GHR: 126, KFS: 126, MNF: 126, PTS: 126, ISM: 126, SUZ: 126,
+  BNS: 142, FYM: 142, MNY: 142, AST: 142, SHG: 142,
+  QNA: 160, LXR: 160, ASW: 160, RDS: 160, MTR: 160,
+  NSI: 183, SSI: 183, WAD: 183,
+};
+
+const REMOTE_COVERAGE_FLAGS: Record<string, string> = {
+  RDS: 'منطقة نائية: تغطية بوسطة غير مؤكدة لبعض المناطق',
+  NSI: 'منطقة نائية: تغطية بوسطة غير مؤكدة • سعر مبدئي غير مؤكد (183 أو 165 الساحل الشمالي)',
+  SSI: 'منطقة نائية: تغطية بوسطة غير مؤكدة لبعض المناطق',
+  WAD: 'منطقة نائية: تغطية بوسطة غير مؤكدة لبعض المناطق',
+};
+
 export default function StoreSettingsPage() {
   const { shopId, shopName, userId, userRole, can, products } = useShop();
   const { successToast, errorToast } = useToast();
@@ -482,6 +499,15 @@ export default function StoreSettingsPage() {
             </Button>
           </CardHeader>
           <CardContent className="p-0">
+            <div className="p-4 border-b border-line bg-warning-bg/35 text-xs text-ink-strong space-y-1">
+              <div className="flex items-center gap-2 font-bold">
+                <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-flame shrink-0" />
+                <span>تنبيه: الأسعار المُدخلة حالياً مبدئية (شاملة 14% ضريبة ق.م ومقربة لأعلى) — يجب مطابقتها مع تعريفة حساب بوسطة (Bosta) قبل فتح المتجر.</span>
+              </div>
+              <p className="text-ink-muted pr-6">
+                ملاحظة التغطية: قد لا تغطي شركة بوسطة بعض المناطق النائية في البحر الأحمر وشمال وجنوب سيناء والوادي الجديد (تظهر بوسم تنبيهي أدناه، وسعر شمال سيناء قد يكون 165 ج.م ضمن نطاق الساحل الشمالي بدلاً من 183 ج.م).
+              </p>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs sm:text-sm">
                 <thead className="bg-surface-alt border-b border-line font-bold">
@@ -489,51 +515,71 @@ export default function StoreSettingsPage() {
                     <th className="p-3">المحافظة</th>
                     <th className="p-3">نشطة للتوصيل</th>
                     <th className="p-3">رسوم التوصيل (ج.م)</th>
-                    <th className="p-3">حالة التسعير</th>
+                    <th className="p-3">حالة التسعير والملاحظات</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-divider">
-                  {governorates.map((g, idx) => (
-                    <tr key={g.id}>
-                      <td className="p-3 font-bold text-ink-strong">{g.name_ar}</td>
-                      <td className="p-3">
-                        <input
-                          type="checkbox"
-                          checked={g.is_active}
-                          onChange={(e) => {
-                            const next = [...governorates];
-                            next[idx] = { ...g, is_active: e.target.checked };
-                            setGovernorates(next);
-                          }}
-                          className="w-4 h-4 accent-flame"
-                        />
-                      </td>
-                      <td className="p-3">
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.5"
-                          value={g.delivery_fee}
-                          onChange={(e) => {
-                            const next = [...governorates];
-                            next[idx] = {
-                              ...g,
-                              delivery_fee: Math.max(0, parseFloat(e.target.value) || 0),
-                            };
-                            setGovernorates(next);
-                          }}
-                          className="w-28 h-9 px-2.5 rounded-lg border border-line bg-surface font-mono font-bold text-ink-strong"
-                        />
-                      </td>
-                      <td className="p-3">
-                        {g.is_fee_configured ? (
-                          <Badge variant="success">تم التأكيد</Badge>
-                        ) : (
-                          <Badge variant="warning">غير مسعرة بعد</Badge>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
+                  {governorates.map((g, idx) => {
+                    const isProvisionalFee =
+                      g.is_fee_configured && PROVISIONAL_BOSTA_FEES[g.code] === Number(g.delivery_fee);
+                    const remoteFlag = REMOTE_COVERAGE_FLAGS[g.code];
+                    return (
+                      <tr key={g.id} className={remoteFlag ? 'bg-warning-bg/15' : undefined}>
+                        <td className="p-3 font-bold text-ink-strong">
+                          <div>{g.name_ar}</div>
+                          {remoteFlag && (
+                            <p className="text-[11px] font-medium text-warning-text mt-0.5 flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>{remoteFlag}</span>
+                            </p>
+                          )}
+                        </td>
+                        <td className="p-3">
+                          <input
+                            type="checkbox"
+                            checked={g.is_active}
+                            onChange={(e) => {
+                              const next = [...governorates];
+                              next[idx] = { ...g, is_active: e.target.checked };
+                              setGovernorates(next);
+                            }}
+                            className="w-4 h-4 accent-flame"
+                          />
+                        </td>
+                        <td className="p-3">
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.5"
+                            value={g.delivery_fee}
+                            onChange={(e) => {
+                              const next = [...governorates];
+                              next[idx] = {
+                                ...g,
+                                delivery_fee: Math.max(0, parseFloat(e.target.value) || 0),
+                              };
+                              setGovernorates(next);
+                            }}
+                            className="w-28 h-9 px-2.5 rounded-lg border border-line bg-surface font-mono font-bold text-ink-strong"
+                          />
+                        </td>
+                        <td className="p-3">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {g.is_fee_configured ? (
+                              isProvisionalFee ? (
+                                <Badge variant="warning">مبدئي — بانتظار تأكيد بوسطة</Badge>
+                              ) : (
+                                <Badge variant="success">تم التأكيد</Badge>
+                              )
+                            ) : (
+                              <Badge variant="warning">غير مسعرة بعد</Badge>
+                            )}
+                            {remoteFlag && <Badge variant="danger">تغطية نائية غير مؤكدة</Badge>}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
