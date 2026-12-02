@@ -19,7 +19,7 @@ import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export function MobileBottomNav() {
   const pathname = usePathname();
-  const { can } = useShop();
+  const { can, newOnlineOrdersCount } = useShop();
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
 
   const quickNav: Array<{
@@ -99,7 +99,12 @@ export function MobileBottomNav() {
                           isActive ? 'text-abyssal' : 'text-truffle dark:text-flame'
                         )}
                       />
-                      <span className="truncate">{item.label}</span>
+                      <span className="flex-1 truncate">{item.label}</span>
+                      {item.href === '/online-orders' && newOnlineOrdersCount > 0 && (
+                        <span className="px-1.5 py-0.5 text-[10px] font-black rounded-full bg-abyssal text-flame shrink-0">
+                          {newOnlineOrdersCount}
+                        </span>
+                      )}
                     </Link>
                   );
                 })}

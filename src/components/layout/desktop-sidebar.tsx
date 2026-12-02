@@ -20,6 +20,8 @@ import {
   AlertOctagon,
   ShieldCheck,
   ClipboardList,
+  ShoppingBag,
+  Store,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/components/ui/button';
@@ -38,6 +40,7 @@ export interface NavItemConfig {
 export const NAV_ITEMS: NavItemConfig[] = [
   { href: '/', label: 'الرئيسية', icon: Home, permission: 'dashboard.view' },
   { href: '/sales/new', label: 'فاتورة بيع (POS)', icon: ShoppingCart, permission: 'pos.view', highlight: true },
+  { href: '/online-orders', label: 'الطلبات الأونلاين', icon: ShoppingBag, permission: 'online_orders.view' },
   { href: '/sales', label: 'سجل الفواتير والمرتجع', icon: ScrollText, permission: 'sales.view' },
   { href: '/products', label: 'المنتجات والأسعار', icon: Package, permission: 'products.view' },
   { href: '/customers', label: 'العملاء والديون', icon: Users, permission: 'customers.view' },
@@ -51,6 +54,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { href: '/import', label: 'استيراد شيت إكسيل', icon: FileSpreadsheet, permission: 'import.view' },
   { href: '/users', label: 'المستخدمون والصلاحيات', icon: ShieldCheck, permission: 'users.manage' },
   { href: '/audit-log', label: 'سجل التدقيق', icon: ClipboardList, permission: 'audit.view' },
+  { href: '/store-settings', label: 'إعدادات المتجر الإلكتروني', icon: Store, permission: 'store_settings.manage' },
   { href: '/settings', label: 'الإعدادات والنسخ', icon: Settings, permission: 'settings.view' },
 ];
 
@@ -64,6 +68,7 @@ export function DesktopSidebar() {
     can,
     isSupabaseConfigured,
     isAuthenticated,
+    newOnlineOrdersCount,
     signOut,
   } = useShop();
 
@@ -115,7 +120,12 @@ export function DesktopSidebar() {
                     : 'text-oatmeal group-hover:text-flame'
                 )}
               />
-              <span>{item.label}</span>
+              <span className="flex-1 truncate">{item.label}</span>
+              {item.href === '/online-orders' && newOnlineOrdersCount > 0 && (
+                <span className="px-2 py-0.5 text-[11px] font-black rounded-full bg-flame text-abyssal shrink-0">
+                  {newOnlineOrdersCount}
+                </span>
+              )}
             </Link>
           );
         })}

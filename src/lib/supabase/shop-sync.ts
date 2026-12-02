@@ -13,6 +13,7 @@ import type {
   PhysicalCount,
   DrawerSession,
   AuditLog,
+  OnlineOrder,
 } from '@/lib/store/shop-store';
 import {
   ALL_PERMISSIONS,
@@ -92,6 +93,7 @@ export interface LoadedShopPayload {
   physicalCounts: PhysicalCount[];
   drawerSessions: DrawerSession[];
   auditLogs: AuditLog[];
+  onlineOrders: OnlineOrder[];
 }
 
 export interface LoadShopResult {
@@ -219,6 +221,7 @@ export async function loadShopDataFromSupabase(
     permissions['dashboard.view'] ||
     permissions['reports.view'];
   const canReadAudit = permissions['audit.view'] || permissions['users.manage'];
+  const canReadOnlineOrders = Boolean(permissions['online_orders.view']);
 
   const productSelectCols = canSeeCostProfit
     ? '*'
@@ -244,6 +247,7 @@ export async function loadShopDataFromSupabase(
     countsRes,
     drawersRes,
     logsRes,
+    onlineOrdersRes,
   ] = await Promise.all([
     canReadProducts
       ? supabase
@@ -357,7 +361,19 @@ export async function loadShopDataFromSupabase(
           .order('created_at', { ascending: false })
           .limit(150)
       : Promise.resolve(okEmpty),
+    canReadOnlineOrders
+      ? supabase
+          .from('online_orders')
+          .select('*, online_order_items(*)')
+          .eq('shop_id', shopId)
+          .order('created_at', { ascending: false })
+          .limit(200)
+      : Promise.resolve(okEmpty),
   ]);
+
+  const ignoreMissingOnlineTable =
+    onlineOrdersRes.error &&
+    (onlineOrdersRes.error.code === '42P01' || onlineOrdersRes.error.code === 'PGRST205');
 
   const tableErrors = [
     { name: 'products', err: productsRes.error },
@@ -373,6 +389,7 @@ export async function loadShopDataFromSupabase(
     { name: 'physical_inventory_counts', err: countsRes.error },
     { name: 'drawer_sessions', err: drawersRes.error },
     { name: 'audit_logs', err: logsRes.error },
+    { name: 'online_orders', err: ignoreMissingOnlineTable ? null : onlineOrdersRes.error },
   ].filter((t) => t.err);
 
   if (tableErrors.length > 0) {
@@ -635,6 +652,39 @@ export async function loadShopDataFromSupabase(
     createdAt: l.created_at,
   }));
 
+  const onlineOrders: OnlineOrder[] = (onlineOrdersRes.data || []).map((o: any) => ({
+    id: o.id,
+    orderNumber: o.order_number,
+    customerName: o.customer_name,
+    customerPhone: o.customer_phone,
+    governorateId: o.governorate_id,
+    governorateName: o.governorate_name,
+    customerAddress: o.customer_address,
+    notes: o.notes || '',
+    paymentMethod: 'cod',
+    status: o.status || 'new',
+    itemsCount: Number(o.items_count || 0),
+    totalPieces: Number(o.total_pieces || 0),
+    subtotal: Number(o.subtotal || 0),
+    deliveryFee: Number(o.delivery_fee || 0),
+    totalAmount: Number(o.total_amount || 0),
+    stockDeducted: Boolean(o.stock_deducted),
+    confirmedAt: o.confirmed_at || null,
+    shippedAt: o.shipped_at || null,
+    deliveredAt: o.delivered_at || null,
+    cancelledAt: o.cancelled_at || null,
+    cancelledReason: o.cancelled_reason || null,
+    createdAt: o.created_at,
+    items: (o.online_order_items || []).map((it: any) => ({
+      id: it.id,
+      productId: it.product_id,
+      productName: it.product_name,
+      quantity: Number(it.quantity || 0),
+      unitPrice: Number(it.unit_price || 0),
+      lineTotal: Number(it.line_total || 0),
+    })),
+  }));
+
   return {
     payload: {
       shopId,
@@ -657,6 +707,7 @@ export async function loadShopDataFromSupabase(
       physicalCounts,
       drawerSessions,
       auditLogs,
+      onlineOrders,
     },
   };
 }

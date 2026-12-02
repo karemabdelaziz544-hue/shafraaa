@@ -56,7 +56,7 @@ export default function NewSalePage() {
     can,
     isInitialLoading,
   } = useShop();
-  const { successToast } = useToast();
+  const { successToast, errorToast } = useToast();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
@@ -130,12 +130,27 @@ export default function NewSalePage() {
   });
 
   const addToCart = (product: Product) => {
+    if (product.currentStock <= 0) {
+      const msg = `لا يمكن إضافة "${product.name}" للسلة لأن رصيده الحالي صفر.`;
+      setInvoiceWarning(msg);
+      errorToast(msg);
+      return;
+    }
+    const existing = cart.find((item) => item.product.id === product.id);
+    const nextQty = (existing?.quantity || 0) + 1;
+    if (nextQty > product.currentStock) {
+      const msg = `لا يمكن تجاوز الرصيد المتاح (${product.currentStock}) للصنف "${product.name}".`;
+      setInvoiceWarning(msg);
+      errorToast(msg);
+      return;
+    }
+    setInvoiceWarning(null);
     setCart((prev) => {
-      const existing = prev.find((item) => item.product.id === product.id);
-      if (existing) {
+      const curr = prev.find((item) => item.product.id === product.id);
+      if (curr) {
         return prev.map((item) =>
           item.product.id === product.id
-            ? { ...item, quantity: item.quantity + 1 }
+            ? { ...item, product, quantity: item.quantity + 1 }
             : item
         );
       }
@@ -153,6 +168,20 @@ export default function NewSalePage() {
   };
 
   const updateQuantity = (productId: string, delta: number) => {
+    if (delta > 0) {
+      const liveProd = products.find((p) => p.id === productId);
+      const cartItem = cart.find((c) => c.product.id === productId);
+      const maxStock = liveProd ? liveProd.currentStock : cartItem?.product.currentStock || 0;
+      const nextQty = (cartItem?.quantity || 0) + delta;
+      if (maxStock <= 0 || nextQty > maxStock) {
+        const name = liveProd?.name || cartItem?.product.name || 'الصنف';
+        const msg = `لا يمكن تجاوز الرصيد المتاح (${maxStock}) للصنف "${name}".`;
+        setInvoiceWarning(msg);
+        errorToast(msg);
+        return;
+      }
+    }
+    setInvoiceWarning(null);
     setCart((prev) =>
       prev
         .map((item) => {
@@ -353,21 +382,34 @@ export default function NewSalePage() {
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-h-[600px] overflow-y-auto p-1">
               {filteredProducts.map((p) => {
-                const isLow = p.currentStock <= p.minStockAlert;
+                const isOut = p.currentStock <= 0;
+                const isLow = !isOut && p.currentStock <= p.minStockAlert;
                 return (
                   <div
                     key={p.id}
                     onClick={() => addToCart(p)}
-                    className="group bg-surface p-3.5 rounded-2xl border border-line hover:border-flame hover:shadow-card transition-all cursor-pointer flex flex-col justify-between select-none active:scale-95"
+                    className={`group bg-surface p-3.5 rounded-2xl border transition-all flex flex-col justify-between select-none ${
+                      isOut
+                        ? 'border-danger-border/60 opacity-65 cursor-not-allowed'
+                        : 'border-line hover:border-flame hover:shadow-card cursor-pointer active:scale-95'
+                    }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-1 mb-1">
                         <span className="text-[10px] font-semibold text-ink-muted truncate">
                           {p.category}
                         </span>
-                        {isLow && (
+                        {isOut ? (
                           <span className="text-[10px] bg-danger-bg text-danger-text border border-danger-border font-bold px-1.5 py-0.5 rounded-full">
+                            نفد المخزون (0)
+                          </span>
+                        ) : isLow ? (
+                          <span className="text-[10px] bg-warning-bg text-warning border border-warning-border font-bold px-1.5 py-0.5 rounded-full">
                             مخزون: {p.currentStock}
+                          </span>
+                        ) : (
+                          <span className="text-[10px] text-ink-muted font-mono">
+                            متاح: {p.currentStock}
                           </span>
                         )}
                       </div>

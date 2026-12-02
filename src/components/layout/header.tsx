@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { Plus, Lock, Clock, LogOut, Sun, Moon } from 'lucide-react';
+import { Plus, Lock, Clock, LogOut, Sun, Moon, ShoppingBag } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
 import { useTheme } from '@/components/layout/theme-provider';
 import { ROLE_LABELS } from '@/lib/rbac';
@@ -21,6 +21,7 @@ export function Header() {
     can,
     isAuthenticated,
     isSupabaseConfigured,
+    newOnlineOrdersCount,
     signOut,
   } = useShop();
   const { theme, toggleTheme } = useTheme();
@@ -62,8 +63,19 @@ export function Header() {
         </div>
       </div>
 
-      {/* حالة الدرج، المظهر، البيع السريع، وتسجيل الخروج */}
+      {/* حالة الدرج، الطلبات الأونلاين الجديدة، المظهر، البيع السريع، وتسجيل الخروج */}
       <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        {can('online_orders.view') && newOnlineOrdersCount > 0 && (
+          <Link
+            href="/online-orders"
+            className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-full bg-flame text-abyssal text-xs font-black shadow-sm hover:opacity-90 transition-opacity"
+            title="طلبات أونلاين جديدة بانتظار التأكيد"
+          >
+            <ShoppingBag strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+            <span className="hidden sm:inline">طلبات جديدة:</span>
+            <span>{newOnlineOrdersCount}</span>
+          </Link>
+        )}
         {can('drawer.view') ? (
           <Link href="/drawer" className="hover:opacity-90 transition-opacity cursor-pointer">
             {drawerBadge}

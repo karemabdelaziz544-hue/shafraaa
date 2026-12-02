@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { createServerSupabaseClient, getClientIp } from '@/lib/supabase/server';
+import {
+  createAdminSupabaseClient,
+  createServerSupabaseClient,
+  getClientIp,
+} from '@/lib/supabase/server';
 import { globalLoginRateLimiter } from '@/lib/auth-security';
 import {
   getDefaultHomeRoute,
@@ -38,22 +42,42 @@ export async function POST(request: Request) {
     }
 
     const supabase = createServerSupabaseClient();
-    if (!supabase) {
+    const adminSupabase = createAdminSupabaseClient();
+    // Fail-Closed: إذا غاب SUPABASE_SERVICE_ROLE_KEY يُرفض الدخول بـ 503 بدلاً من تشغيل الدخول بدون حماية معدل القاعدة
+    if (!supabase || !adminSupabase) {
       return NextResponse.json(
-        { ok: false, error: 'إعدادات Supabase غير متوفرة' },
+        {
+          ok: false,
+          code: 'SERVICE_UNAVAILABLE',
+          error: 'خدمة تسجيل الدخول غير متاحة مؤقتاً لعدم اكتمال إعدادات الحماية الخادمية (SUPABASE_SERVICE_ROLE_KEY).',
+        },
         { status: 503 }
       );
     }
 
-    // 2. تشغيل فحص القاعدة وتسجيل الدخول بالتوازي لتقليل زمن الاستجابة إلى النصف
+    // 2. تشغيل فحص القاعدة (عبر service_role حصراً) وتسجيل الدخول بالتوازي لتقليل زمن الاستجابة إلى النصف
     const tAuthStart = performance.now();
-    const [dbLimitRes, authRes] = await Promise.all([
-      Promise.resolve(supabase.rpc('check_login_rate_limit', { p_email: email, p_ip: ip }))
-        .then((r) => r.data)
-        .catch(() => null),
+    const [dbLimitRpc, authRes] = await Promise.all([
+      adminSupabase.rpc('check_login_rate_limit', { p_email: email, p_ip: ip }),
       supabase.auth.signInWithPassword({ email, password }),
     ]);
     const tAuthMs = Math.round(performance.now() - tAuthStart);
+
+    if (dbLimitRpc.error) {
+      if (authRes.data?.user) {
+        await supabase.auth.signOut().catch(() => null);
+      }
+      return NextResponse.json(
+        {
+          ok: false,
+          code: 'RATE_LIMIT_CHECK_FAILED',
+          error: 'تعذر التحقق من حماية محاولات الدخول. تم إيقاف العملية مؤقتاً للحماية.',
+        },
+        { status: 503 }
+      );
+    }
+
+    const dbLimitRes = dbLimitRpc.data as { allowed?: boolean; remaining_seconds?: number } | null;
 
     if (dbLimitRes && dbLimitRes.allowed === false) {
       if (authRes.data?.user) {
@@ -73,9 +97,14 @@ export async function POST(request: Request) {
     const { data, error } = authRes;
     if (error || !data?.user) {
       const memRec = globalLoginRateLimiter.recordFailure(email, ip);
-      await Promise.resolve(supabase.rpc('record_failed_login', { p_email: email, p_ip: ip })).catch(() => null);
+      const dbFailRes = await adminSupabase.rpc('record_failed_login', {
+        p_email: email,
+        p_ip: ip,
+      });
+      const dbFailData = dbFailRes.data as { locked?: boolean; attempt_count?: number } | null;
+      const attemptsCount = Math.max(memRec.attempts, Number(dbFailData?.attempt_count || 0));
 
-      if (memRec.locked) {
+      if (memRec.locked || dbFailData?.locked) {
         return NextResponse.json(
           {
             ok: false,
@@ -89,7 +118,7 @@ export async function POST(request: Request) {
       return NextResponse.json(
         {
           ok: false,
-          error: `بيانات الدخول غير صحيحة (محاولة ${memRec.attempts} من 5).`,
+          error: `بيانات الدخول غير صحيحة (محاولة ${attemptsCount} من 5).`,
         },
         { status: 401 }
       );
@@ -209,7 +238,7 @@ export async function POST(request: Request) {
       };
 
       void Promise.allSettled([
-        supabase.rpc('clear_login_rate_limit', { p_email: email, p_ip: ip }),
+        adminSupabase.rpc('clear_login_rate_limit', { p_email: email, p_ip: ip }),
         supabase
           .from('profiles')
           .update({ last_login_at: new Date().toISOString(), last_seen_at: new Date().toISOString() })

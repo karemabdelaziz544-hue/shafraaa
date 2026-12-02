@@ -278,6 +278,43 @@ export interface AuditLog {
   createdAt: string;
 }
 
+export type OnlineOrderStatus = 'new' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
+
+export interface OnlineOrderItem {
+  id: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitPrice: number;
+  lineTotal: number;
+}
+
+export interface OnlineOrder {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  customerPhone: string;
+  governorateId: string;
+  governorateName: string;
+  customerAddress: string;
+  notes?: string;
+  paymentMethod: 'cod';
+  status: OnlineOrderStatus;
+  itemsCount: number;
+  totalPieces: number;
+  subtotal: number;
+  deliveryFee: number;
+  totalAmount: number;
+  stockDeducted: boolean;
+  confirmedAt?: string | null;
+  shippedAt?: string | null;
+  deliveredAt?: string | null;
+  cancelledAt?: string | null;
+  cancelledReason?: string | null;
+  createdAt: string;
+  items: OnlineOrderItem[];
+}
+
 export interface ActionResult {
   ok: boolean;
   error?: string;
@@ -334,6 +371,12 @@ interface ShopContextType {
   drawerSessions: DrawerSession[];
   activeDrawer: DrawerSession | null;
   auditLogs: AuditLog[];
+  onlineOrders: OnlineOrder[];
+  newOnlineOrdersCount: number;
+  updateOnlineOrderStatus: (
+    orderId: string,
+    newStatus: Exclude<OnlineOrderStatus, 'new'>
+  ) => Promise<ActionResult>;
 
   // Actions
   addProduct: (product: Omit<Product, 'id' | 'createdAt' | 'currentStock'>) => Promise<ActionResult>;
@@ -623,7 +666,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [physicalCounts, setPhysicalCounts] = useState<PhysicalCount[]>([]);
   const [drawerSessions, setDrawerSessions] = useState<DrawerSession[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [onlineOrders, setOnlineOrders] = useState<OnlineOrder[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
+
+  const newOnlineOrdersCount = useMemo(
+    () => onlineOrders.filter((o) => o.status === 'new').length,
+    [onlineOrders]
+  );
 
   const cloudStatus: 'connected' | 'error' | 'offline' = !isSupabaseConfigured
     ? 'offline'
@@ -650,6 +699,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setPhysicalCounts([]);
     setDrawerSessions([]);
     setAuditLogs([]);
+    setOnlineOrders([]);
   }, []);
 
   const signOut = useCallback(async (reason?: string) => {
@@ -703,6 +753,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setPhysicalCounts(p.physicalCounts);
       setDrawerSessions(p.drawerSessions);
       setAuditLogs(p.auditLogs);
+      setOnlineOrders(p.onlineOrders || []);
       setIsLoaded(true);
     },
     []
@@ -1250,27 +1301,28 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const updateProduct = async (id: string, updates: Partial<Product>): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('products.edit');
     if (denied) return denied;
+    // منع تمرير currentStock عند تعديل بيانات/سعر الصنف حتى لا يمسح خصومات البيع أو الأونلاين بالخطأ
+    const { currentStock: _omitCurrentStock, ...safeUpdates } = updates;
     if (!supabase) {
-      setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)));
+      setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, ...safeUpdates } : p)));
       pushLocalAudit('UPDATE', 'products', `تعديل بيانات المنتج معرف: ${id}`);
       successToast('تم حفظ تعديل الصنف بنجاح');
       return { ok: true };
     }
 
     const prevProducts = products;
-    setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, ...updates } : p)));
+    setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, ...safeUpdates } : p)));
 
     const res = await runSupabaseWrite('تعديل منتج', async (sb, sId, uId) => {
       const dbUpdates: Record<string, any> = { updated_at: new Date().toISOString() };
-      if (updates.name !== undefined) dbUpdates.name = updates.name;
-      if (updates.barcode !== undefined) dbUpdates.barcode = updates.barcode;
-      if (updates.category !== undefined) dbUpdates.category_name = updates.category;
-      if (updates.costPrice !== undefined) dbUpdates.cost_price = updates.costPrice;
-      if (updates.extraCost !== undefined) dbUpdates.extra_cost = updates.extraCost;
-      if (updates.salePrice !== undefined) dbUpdates.sale_price = updates.salePrice;
-      if (updates.currentStock !== undefined) dbUpdates.current_stock = updates.currentStock;
-      if (updates.minStockAlert !== undefined) dbUpdates.min_stock_alert = updates.minStockAlert;
-      if (updates.unit !== undefined) dbUpdates.unit = updates.unit;
+      if (safeUpdates.name !== undefined) dbUpdates.name = safeUpdates.name;
+      if (safeUpdates.barcode !== undefined) dbUpdates.barcode = safeUpdates.barcode;
+      if (safeUpdates.category !== undefined) dbUpdates.category_name = safeUpdates.category;
+      if (safeUpdates.costPrice !== undefined) dbUpdates.cost_price = safeUpdates.costPrice;
+      if (safeUpdates.extraCost !== undefined) dbUpdates.extra_cost = safeUpdates.extraCost;
+      if (safeUpdates.salePrice !== undefined) dbUpdates.sale_price = safeUpdates.salePrice;
+      if (safeUpdates.minStockAlert !== undefined) dbUpdates.min_stock_alert = safeUpdates.minStockAlert;
+      if (safeUpdates.unit !== undefined) dbUpdates.unit = safeUpdates.unit;
       assertSupabaseOk(
         await sb.from('products').update(dbUpdates).eq('id', id).eq('shop_id', sId),
         'تعديل المنتج'
@@ -1714,10 +1766,36 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     let warning: string | undefined;
     const processedItems: SaleInvoiceItem[] = [];
+    const requestedMap = new Map<
+      string,
+      { id: string; name: string; quantity: number; localStock: number }
+    >();
 
     for (const item of data.items) {
+      if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
+        return {
+          ok: false,
+          invoice: null,
+          error: 'يجب أن تكون الكمية المباعة أكبر من صفر.',
+        };
+      }
       const prod = products.find((p) => p.id === item.productId);
-      if (!prod) continue;
+      if (!prod) {
+        return {
+          ok: false,
+          invoice: null,
+          error: 'أحد الأصناف المختارة في السلة غير موجود.',
+        };
+      }
+
+      const prevEntry = requestedMap.get(prod.id);
+      const nextRequestedQty = Number(((prevEntry?.quantity || 0) + item.quantity).toFixed(2));
+      requestedMap.set(prod.id, {
+        id: prod.id,
+        name: prod.name,
+        quantity: nextRequestedQty,
+        localStock: prod.currentStock,
+      });
 
       const unitCost = Number((prod.costPrice + prod.extraCost).toFixed(2));
       const unitPrice = item.unitPrice !== undefined ? item.unitPrice : prod.salePrice;
@@ -1725,10 +1803,6 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       const lineTotal = Number(Math.max(0, item.quantity * unitPrice - discount).toFixed(2));
       const lineCost = Number((item.quantity * unitCost).toFixed(2));
       const lineProfit = Number((lineTotal - lineCost).toFixed(2));
-
-      if (prod.currentStock < item.quantity) {
-        warning = `تنبيه: الكمية المباعة من "${prod.name}" أكبر من الرصيد المتوفر (${prod.currentStock})، أصبح المخزون سالباً!`;
-      }
 
       processedItems.push({
         id: generateUuid(),
@@ -1744,6 +1818,38 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         lineCost,
         lineProfit,
       });
+    }
+
+    if (processedItems.length === 0) {
+      return {
+        ok: false,
+        invoice: null,
+        error: 'لا توجد أصناف صالحة في السلة لإصدار الفاتورة.',
+      };
+    }
+
+    const sortedStockDeductions = Array.from(requestedMap.values()).sort((a, b) =>
+      a.id.localeCompare(b.id)
+    );
+
+    // في الوضع المحلي فقط نفحص الرصيد المحلي مباشرة؛ أما مع Supabase فالمرجع النهائي هو القفل الذري بالقاعدة
+    if (!supabase) {
+      for (const req of sortedStockDeductions) {
+        if (req.localStock <= 0) {
+          return {
+            ok: false,
+            invoice: null,
+            error: `لا يمكن إتمام البيع: رصيد الصنف "${req.name}" الحالي صفر.`,
+          };
+        }
+        if (req.localStock < req.quantity) {
+          return {
+            ok: false,
+            invoice: null,
+            error: `لا يمكن إتمام البيع: الكمية المطلوبة (${req.quantity}) من "${req.name}" أكبر من الرصيد المتاح (${req.localStock}).`,
+          };
+        }
+      }
     }
 
     const totals = calculateInvoiceTotals(
@@ -1869,80 +1975,169 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     const activeDrawerId = activeDrawer.id;
     const writeRes = await runSupabaseWrite('حفظ فاتورة البيع', async (sb, sId, uId) => {
-      assertSupabaseOk(
-        await sb.from('sales_invoices').insert({
-          id: invId,
-          shop_id: sId,
-          invoice_number: invoiceNumber,
-          customer_id: data.customerId || null,
-          customer_name: newInvoice.customerName,
-          subtotal: newInvoice.subtotal,
-          discount: newInvoice.discount,
-          total_amount: newInvoice.totalAmount,
-          total_cost: newInvoice.totalCost,
-          gross_profit: newInvoice.grossProfit,
-          paid_amount: newInvoice.paidAmount,
-          remaining_amount: newInvoice.remainingAmount,
-          payment_method: newInvoice.paymentMethod,
-          status: newInvoice.status,
-          drawer_session_id: activeDrawerId,
-          notes: newInvoice.notes || null,
-          created_by: uId,
-          created_by_name: currentUserName,
-        }),
-        'حفظ رأس فاتورة البيع'
-      );
-
-      if (processedItems.length > 0) {
-        assertSupabaseOk(
-          await sb.from('sales_invoice_items').insert(
-            processedItems.map((it) => ({
-              id: it.id,
-              shop_id: sId,
-              invoice_id: invId,
-              product_id: it.productId,
-              product_name: it.productName,
-              barcode: it.barcode || null,
-              quantity: it.quantity,
-              returned_quantity: 0,
-              unit_cost: it.unitCost,
-              unit_price: it.unitPrice,
-              discount: it.discount,
-              line_total: it.lineTotal,
-              line_cost: it.lineCost,
-              line_profit: it.lineProfit,
-            }))
-          ),
-          'حفظ بنود فاتورة البيع'
-        );
-      }
-
-      for (const upd of stockUpdates) {
-        assertSupabaseOk(
+      // في حال تعدد الأصناف بالسلة نتحقق أولاً من الأرصدة الحية في القاعدة لتفادي الخصم الجزئي
+      if (sortedStockDeductions.length > 1) {
+        const liveRes = assertSupabaseOk(
           await sb
             .from('products')
-            .update({ current_stock: upd.nextStock })
-            .eq('id', upd.id)
-            .eq('shop_id', sId),
-          'تحديث رصيد المنتج'
+            .select('id, name, current_stock')
+            .eq('shop_id', sId)
+            .is('deleted_at', null)
+            .in(
+              'id',
+              sortedStockDeductions.map((d) => d.id)
+            ),
+          'فحص أرصدة الأصناف الحية'
         );
+        const liveMap = new Map<string, { name: string; stock: number }>();
+        (liveRes.data || []).forEach((row: any) => {
+          liveMap.set(row.id, { name: row.name, stock: Number(row.current_stock || 0) });
+        });
+        for (const req of sortedStockDeductions) {
+          const live = liveMap.get(req.id);
+          if (!live) {
+            throw new Error(`الصنف "${req.name}" غير موجود أو محذوف`);
+          }
+          if (live.stock <= 0) {
+            throw new Error(`لا يمكن إتمام العملية: رصيد الصنف "${live.name}" الحالي صفر (0).`);
+          }
+          if (live.stock < req.quantity) {
+            throw new Error(
+              `لا يمكن إتمام العملية: الكمية المطلوبة (${req.quantity}) من الصنف "${live.name}" أكبر من الرصيد المتاح (${live.stock}).`
+            );
+          }
+        }
       }
 
-      if (data.customerId && nextCustomerBalance !== null) {
+      const deductedSoFar: Array<{ id: string; quantity: number }> = [];
+      try {
+        // 1. خصم المخزون ذرياً عبر adjust_product_stock_delta (FOR UPDATE + منع المخزون السالب/الصفري) قبل إدراج الفاتورة
+        for (const ded of sortedStockDeductions) {
+          assertSupabaseOk(
+            await sb.rpc('adjust_product_stock_delta', {
+              p_product_id: ded.id,
+              p_delta: -Number(ded.quantity.toFixed(2)),
+              p_allow_zero_base: false,
+            }),
+            `خصم رصيد الصنف "${ded.name}"`
+          );
+          deductedSoFar.push({ id: ded.id, quantity: ded.quantity });
+        }
+
+        // 2. إدراج رأس وبنود فاتورة البيع بعد نجاح حجز/خصم المخزون
+        assertSupabaseOk(
+          await sb.from('sales_invoices').insert({
+            id: invId,
+            shop_id: sId,
+            invoice_number: invoiceNumber,
+            customer_id: data.customerId || null,
+            customer_name: newInvoice.customerName,
+            subtotal: newInvoice.subtotal,
+            discount: newInvoice.discount,
+            total_amount: newInvoice.totalAmount,
+            total_cost: newInvoice.totalCost,
+            gross_profit: newInvoice.grossProfit,
+            paid_amount: newInvoice.paidAmount,
+            remaining_amount: newInvoice.remainingAmount,
+            payment_method: newInvoice.paymentMethod,
+            status: newInvoice.status,
+            drawer_session_id: activeDrawerId,
+            notes: newInvoice.notes || null,
+            created_by: uId,
+            created_by_name: currentUserName,
+          }),
+          'حفظ رأس فاتورة البيع'
+        );
+
+        if (processedItems.length > 0) {
+          assertSupabaseOk(
+            await sb.from('sales_invoice_items').insert(
+              processedItems.map((it) => ({
+                id: it.id,
+                shop_id: sId,
+                invoice_id: invId,
+                product_id: it.productId,
+                product_name: it.productName,
+                barcode: it.barcode || null,
+                quantity: it.quantity,
+                returned_quantity: 0,
+                unit_cost: it.unitCost,
+                unit_price: it.unitPrice,
+                discount: it.discount,
+                line_total: it.lineTotal,
+                line_cost: it.lineCost,
+                line_profit: it.lineProfit,
+              }))
+            ),
+            'حفظ بنود فاتورة البيع'
+          );
+        }
+      } catch (err) {
+        // استرداد أي كميات خُصمت قبل فشل العملية لمنع ضياع مخزون بدون فاتورة
+        for (const comp of [...deductedSoFar].reverse()) {
+          await sb.rpc('adjust_product_stock_delta', {
+            p_product_id: comp.id,
+            p_delta: Number(comp.quantity.toFixed(2)),
+            p_allow_zero_base: true,
+          });
+        }
+        throw err;
+      }
+
+      if (data.customerId && totals.remainingDebt > 0) {
+        const custLiveRes = await sb
+          .from('customers')
+          .select('current_balance')
+          .eq('id', data.customerId)
+          .eq('shop_id', sId)
+          .maybeSingle();
+        const liveCustBal = Number(custLiveRes.data?.current_balance ?? 0);
+        const liveNextBal = Number((liveCustBal + totals.remainingDebt).toFixed(2));
         assertSupabaseOk(
           await sb
             .from('customers')
-            .update({ current_balance: nextCustomerBalance })
+            .update({ current_balance: liveNextBal })
             .eq('id', data.customerId)
             .eq('shop_id', sId),
           'تحديث مديونية العميل'
         );
       }
 
+      // قراءة أرقام الدرج الحية من القاعدة لتفادي الكتابة الفوقية عند تزامن عمليتي بيع
+      const liveDrawerRes = assertSupabaseOk(
+        await sb
+          .from('drawer_sessions')
+          .select(
+            'opening_cash, cash_sales, cash_customer_debt_payments, cash_expenses, cash_supplier_payments, cash_returns, cash_withdrawals, wallet_total, instapay_total'
+          )
+          .eq('id', activeDrawerId)
+          .eq('shop_id', sId)
+          .single(),
+        'قراءة حالة الدرج الحية'
+      );
+      const ld = liveDrawerRes.data as any;
+      const liveNextCashSales = Number((Number(ld.cash_sales || 0) + cashAdd).toFixed(2));
+      const liveNextWallet = Number((Number(ld.wallet_total || 0) + walletAdd).toFixed(2));
+      const liveNextInstapay = Number((Number(ld.instapay_total || 0) + instapayAdd).toFixed(2));
+      const liveExpectedCash = calculateDrawerExpectedCash({
+        openingCash: Number(ld.opening_cash || 0),
+        cashSales: liveNextCashSales,
+        cashDebtPayments: Number(ld.cash_customer_debt_payments || 0),
+        cashExpenses: Number(ld.cash_expenses || 0),
+        cashSupplierPayments: Number(ld.cash_supplier_payments || 0),
+        cashReturns: Number(ld.cash_returns || 0),
+        cashWithdrawals: Number(ld.cash_withdrawals || 0),
+      }).expectedCash;
+
       assertSupabaseOk(
         await sb
           .from('drawer_sessions')
-          .update(drawerUpdatePayload)
+          .update({
+            cash_sales: liveNextCashSales,
+            wallet_total: liveNextWallet,
+            instapay_total: liveNextInstapay,
+            expected_cash: liveExpectedCash,
+          })
           .eq('id', activeDrawerId)
           .eq('shop_id', sId),
         'تحديث نقدية الدرج'
@@ -1960,6 +2155,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     });
 
     if (!writeRes.ok) {
+      if (userId) {
+        void hydrateFromSupabase(userId, userEmail, { silent: true });
+      }
       return { ok: false, invoice: null, error: writeRes.error };
     }
     return { ok: true, invoice: newInvoice, warning };
@@ -2206,8 +2404,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       } else {
         const prod = products.find((p) => p.id === item.productId);
         const prodName = prod?.name || item.productName || 'صنف';
+        const prevQty = updatedExistingProductsMap[item.productId!]?.quantity || 0;
         updatedExistingProductsMap[item.productId!] = {
-          quantity: item.quantity,
+          quantity: Number((prevQty + item.quantity).toFixed(2)),
           unitCost: item.unitCost,
         };
 
@@ -2249,6 +2448,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       const prod = products.find((p) => p.id === id);
       return {
         id,
+        quantityDelta: Number(delta.quantity.toFixed(2)),
         currentStock: Number(((prod?.currentStock || 0) + delta.quantity).toFixed(2)),
         costPrice: delta.unitCost,
       };
@@ -2351,13 +2551,22 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       }
 
       for (const upd of existingStockUpdates) {
+        // زيادة المخزون ذرياً دون الكتابة المطلقة على current_stock
+        assertSupabaseOk(
+          await sb.rpc('adjust_product_stock_delta', {
+            p_product_id: upd.id,
+            p_delta: upd.quantityDelta,
+            p_allow_zero_base: true,
+          }),
+          'زيادة مخزون الصنف بالتوريد'
+        );
         assertSupabaseOk(
           await sb
             .from('products')
-            .update({ current_stock: upd.currentStock, cost_price: upd.costPrice })
+            .update({ cost_price: upd.costPrice, updated_at: new Date().toISOString() })
             .eq('id', upd.id)
             .eq('shop_id', sId),
-          'تحديث مخزون الصنف'
+          'تحديث تكلفة الصنف'
         );
       }
 
@@ -2463,6 +2672,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const denied = denyIfUnauthorized('inventory.manage');
     if (denied) return denied;
     const qty = Number(data.quantity.toFixed(2));
+    if (!Number.isFinite(qty) || qty <= 0) {
+      return { ok: false, error: 'الكمية الهالكة يجب أن تكون أكبر من صفر.' };
+    }
     let finalName = data.productName?.trim() || '';
     let finalUnitCost = data.unitCost || 0;
     let nextProductStock: number | null = null;
@@ -2472,6 +2684,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       if (prod) {
         finalName = prod.name;
         finalUnitCost = Number((prod.costPrice + prod.extraCost).toFixed(2));
+        if (!supabase) {
+          if (prod.currentStock <= 0 || prod.currentStock < qty) {
+            return {
+              ok: false,
+              error: `لا يمكن تسجيل هالك بكمية (${qty}) لأن الرصيد المتاح من "${prod.name}" هو (${prod.currentStock}).`,
+            };
+          }
+        }
         nextProductStock = Number(Math.max(0, prod.currentStock - qty).toFixed(2));
       }
     }
@@ -2504,14 +2724,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     return runSupabaseWrite('تسجيل الهالك', async (sb, sId, uId) => {
-      if (data.productId && nextProductStock !== null) {
+      if (data.productId) {
         assertSupabaseOk(
-          await sb
-            .from('products')
-            .update({ current_stock: nextProductStock })
-            .eq('id', data.productId)
-            .eq('shop_id', sId),
-          'خصم كمية الهالك من المخزون'
+          await sb.rpc('adjust_product_stock_delta', {
+            p_product_id: data.productId,
+            p_delta: -qty,
+            p_allow_zero_base: false,
+          }),
+          'خصم كمية الهالك من المخزون ذرياً'
         );
       }
       assertSupabaseOk(
@@ -2839,6 +3059,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     if (denied) return denied;
     const count = physicalCounts.find((c) => c.id === countId);
     if (!count) return { ok: false, error: 'الجرد غير موجود' };
+    for (const cItem of count.items) {
+      if (!Number.isFinite(cItem.countedStock) || cItem.countedStock < 0) {
+        return {
+          ok: false,
+          error: `لا يمكن اعتماد رصيد سالب (${cItem.countedStock}) للصنف "${cItem.productName}".`,
+        };
+      }
+    }
     const approvedAt = new Date().toISOString();
 
     if (!supabase) {
@@ -2858,11 +3086,57 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     return runSupabaseWrite('اعتماد الجرد', async (sb, sId, uId) => {
+      // جلب الأرصدة الحية من القاعدة قبل الاعتماد لحساب الفارق الحقيقي ومنع الكتابة الصامتة
+      const liveProdRes = assertSupabaseOk(
+        await sb
+          .from('products')
+          .select('id, current_stock, cost_price, extra_cost')
+          .eq('shop_id', sId)
+          .in(
+            'id',
+            count.items.map((it) => it.productId)
+          ),
+        'قراءة الأرصدة الحية قبل اعتماد الجرد'
+      );
+      const liveStockMap = new Map<string, { stock: number; unitCost: number }>();
+      (liveProdRes.data || []).forEach((row: any) => {
+        liveStockMap.set(row.id, {
+          stock: Number(row.current_stock || 0),
+          unitCost: Number((Number(row.cost_price || 0) + Number(row.extra_cost || 0)).toFixed(2)),
+        });
+      });
+
+      let recomputedTotalVarianceCost = 0;
       for (const cItem of count.items) {
+        const live = liveStockMap.get(cItem.productId);
+        if (!live) {
+          throw new Error(`تعذر العثور على الصنف "${cItem.productName}" في القاعدة؛ يرجى تحديث الصفحة وإعادة المحاولة.`);
+        }
+        const safeCounted = Number(cItem.countedStock.toFixed(2));
+        const liveVariance = Number((safeCounted - live.stock).toFixed(2));
+        const liveVarianceCost = Number((liveVariance * live.unitCost).toFixed(2));
+        recomputedTotalVarianceCost = Number(
+          (recomputedTotalVarianceCost + liveVarianceCost).toFixed(2)
+        );
+
+        assertSupabaseOk(
+          await sb
+            .from('physical_inventory_items')
+            .update({
+              system_stock: live.stock,
+              counted_stock: safeCounted,
+              variance: liveVariance,
+              variance_cost: liveVarianceCost,
+            })
+            .eq('id', cItem.id)
+            .eq('shop_id', sId),
+          'تحديث فارق بند الجرد على الرصيد الحي'
+        );
+
         assertSupabaseOk(
           await sb
             .from('products')
-            .update({ current_stock: cItem.countedStock })
+            .update({ current_stock: safeCounted, updated_at: approvedAt })
             .eq('id', cItem.productId)
             .eq('shop_id', sId),
           'تحديث رصيد الصنف بعد الجرد'
@@ -2871,7 +3145,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       assertSupabaseOk(
         await sb
           .from('physical_inventory_counts')
-          .update({ status: 'approved', approved_at: approvedAt, approved_by: uId })
+          .update({
+            status: 'approved',
+            total_variance_cost: recomputedTotalVarianceCost,
+            approved_at: approvedAt,
+            approved_by: uId,
+          })
           .eq('id', countId)
           .eq('shop_id', sId),
         'اعتماد جلسة الجرد'
@@ -3224,17 +3503,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       }
       return runSupabaseWrite('استيراد المخزون الافتتاحي', async (sb, sId, uId) => {
         for (const p of updatedExisting) {
+          // للأصناف الموجودة مسبقاً يحسب الخادم الفارق الذري من opening_stock القديم بالقاعدة ويرفض الهبوط تحت الصفر
           assertSupabaseOk(
-            await sb
-              .from('products')
-              .update({
-                opening_stock: p.openingStock,
-                current_stock: p.currentStock,
-                cost_price: p.costPrice,
-              })
-              .eq('id', p.id)
-              .eq('shop_id', sId),
-            'تحديث رصيد افتتاحي'
+            await sb.rpc('adjust_opening_stock_delta', {
+              p_product_id: p.id,
+              p_new_opening_stock: p.openingStock,
+              p_new_cost_price: p.costPrice > 0 ? p.costPrice : null,
+            }),
+            'تحديث الرصيد الافتتاحي الذري'
           );
         }
         if (insertedNew.length > 0) {
@@ -3290,6 +3566,35 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     return { ok: true };
+  };
+
+  const updateOnlineOrderStatus = async (
+    orderId: string,
+    newStatus: Exclude<OnlineOrderStatus, 'new'>
+  ): Promise<ActionResult> => {
+    if (userRole !== 'admin' || !can('online_orders.manage')) {
+      const msg = 'تغيير حالة الطلبات الأونلاين أو إلغاؤها متاح لمدير النظام (Admin) فقط.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    if (!supabase) {
+      return { ok: false, error: 'يتطلب إدارة الطلبات الأونلاين الاتصال بقاعدة البيانات.' };
+    }
+    return runSupabaseWrite(
+      'تحديث حالة الطلب الأونلاين',
+      async (sb) => {
+        assertSupabaseOk(
+          await sb.rpc('admin_update_online_order_status', {
+            p_order_id: orderId,
+            p_new_status: newStatus,
+          }),
+          'تحديث حالة الطلب الأونلاين'
+        );
+      },
+      newStatus === 'cancelled'
+        ? 'تم إلغاء الطلب الأونلاين وإعادة الكميات للمخزون بنجاح'
+        : 'تم تحديث حالة الطلب الأونلاين بنجاح'
+    );
   };
 
   // 12. النسخ الاحتياطي
@@ -3399,6 +3704,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         drawerSessions,
         activeDrawer,
         auditLogs,
+        onlineOrders,
+        newOnlineOrdersCount,
+        updateOnlineOrderStatus,
         addProduct,
         updateProduct,
         deleteProduct,

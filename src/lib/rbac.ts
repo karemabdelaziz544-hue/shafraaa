@@ -44,7 +44,10 @@ export type PermissionKey =
   | 'settings.manage'
   | 'finance.view_cost_profit'
   | 'users.manage'
-  | 'audit.view';
+  | 'audit.view'
+  | 'online_orders.view'
+  | 'online_orders.manage'
+  | 'store_settings.manage';
 
 export interface PermissionDefinition {
   key: PermissionKey;
@@ -110,6 +113,11 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'settings.manage', label: 'تعديل الإعدادات واستعادة النسخ', group: 'التقارير والإدارة', description: 'تغيير مهلة الجلسة واستعادة النسخ الاحتياطي' },
   { key: 'users.manage', label: 'إدارة المستخدمين والصلاحيات', group: 'التقارير والإدارة', description: 'إنشاء وتعديل وحذف المستخدمين وضبط مصفوفة الصلاحيات' },
   { key: 'audit.view', label: 'عرض سجل التدقيق والمراقبة', group: 'التقارير والإدارة', description: 'تتبع كل عملية حسب المستخدم والتاريخ' },
+
+  // المتجر الإلكتروني والطلبات الأونلاين
+  { key: 'online_orders.view', label: 'عرض الطلبات الأونلاين', group: 'المتجر الإلكتروني', description: 'عرض الطلبات الأونلاين وعداد الطلبات الجديدة لكل أدوار اللوحة' },
+  { key: 'online_orders.manage', label: 'تأكيد وشحن وإلغاء الطلبات الأونلاين', group: 'المتجر الإلكتروني', description: 'تغيير حالة الطلبات الأونلاين أو إلغاؤها (حصراً لمدير النظام Admin)' },
+  { key: 'store_settings.manage', label: 'إدارة إعدادات المتجر الإلكتروني', group: 'المتجر الإلكتروني', description: 'فتح/غلق المتجر وإدارة الأقسام والمنتجات المعروضة وأسعار التوصيل (حصراً لمدير النظام Admin)' },
 ];
 
 export const ALL_PERMISSIONS: PermissionKey[] = PERMISSION_DEFINITIONS.map((p) => p.key);
@@ -123,6 +131,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
     'sales.process_return',
     'customers.view',
     'customers.create',
+    'online_orders.view',
   ],
   accountant: [
     'expenses.view',
@@ -134,6 +143,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
     'drawer.view',
     'finance.view_cost_profit',
     'export.data',
+    'online_orders.view',
   ],
 };
 
@@ -182,6 +192,10 @@ export function resolveEffectivePermissions(input: {
     }
   }
 
+  // حصر تغيير حالة الطلبات الأونلاين وإعدادات المتجر بمدير النظام (Admin) فقط حتى مع وجود تجاوزات
+  result['online_orders.manage'] = false;
+  result['store_settings.manage'] = false;
+
   return result;
 }
 
@@ -209,6 +223,8 @@ export const ROUTE_PERMISSION_MAP: Array<{ prefix: string; exact?: boolean; perm
   { prefix: '/settings', permission: 'settings.view' },
   { prefix: '/users', permission: 'users.manage' },
   { prefix: '/audit-log', permission: 'audit.view' },
+  { prefix: '/online-orders', permission: 'online_orders.view' },
+  { prefix: '/store-settings', permission: 'store_settings.manage' },
 ];
 
 export const PUBLIC_ROUTES = ['/login', '/no-permission', '/auth/callback'];
