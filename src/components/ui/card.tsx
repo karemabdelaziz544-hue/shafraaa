@@ -5,7 +5,7 @@ export function Card({ className, children, ...props }: React.HTMLAttributes<HTM
   return (
     <div
       className={cn(
-        'bg-surface rounded-2xl border border-line shadow-card overflow-hidden transition-[border-color,box-shadow,background-color] duration-150',
+        'shafra-card overflow-hidden transition-[border-color,box-shadow,background-color] duration-150',
         className
       )}
       {...props}
@@ -18,7 +18,7 @@ export function Card({ className, children, ...props }: React.HTMLAttributes<HTM
 export function CardHeader({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('p-4 sm:p-5 border-b border-divider flex items-center justify-between', className)}
+      className={cn('px-4 py-4 sm:px-6 sm:py-5 border-b border-divider flex items-center justify-between gap-3', className)}
       {...props}
     >
       {children}
@@ -28,7 +28,7 @@ export function CardHeader({ className, children, ...props }: React.HTMLAttribut
 
 export function CardTitle({ className, children, ...props }: React.HTMLAttributes<HTMLHeadingElement>) {
   return (
-    <h3 className={cn('text-base sm:text-lg font-bold text-ink-strong', className)} {...props}>
+    <h3 className={cn('text-base font-bold text-ink-strong', className)} {...props}>
       {children}
     </h3>
   );
@@ -36,7 +36,7 @@ export function CardTitle({ className, children, ...props }: React.HTMLAttribute
 
 export function CardContent({ className, children, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cn('p-4 sm:p-5', className)} {...props}>
+    <div className={cn('p-4 sm:p-6', className)} {...props}>
       {children}
     </div>
   );

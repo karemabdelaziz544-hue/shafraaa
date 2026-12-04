@@ -168,7 +168,7 @@ export default function ExpensesPage() {
             onClick={() => setFilterType('all')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
               filterType === 'all'
-                ? 'bg-flame text-abyssal border-flame'
+                ? 'bg-primary text-primary-fg border-flame'
                 : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
             }`}
           >
@@ -263,7 +263,7 @@ export default function ExpensesPage() {
                 onClick={() => setFormData({ ...formData, type: 'variable' })}
                 className={`p-3 rounded-xl border text-xs font-bold transition-colors ${
                   formData.type === 'variable'
-                    ? 'bg-flame text-abyssal border-flame'
+                    ? 'bg-primary text-primary-fg border-flame'
                     : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
                 }`}
               >

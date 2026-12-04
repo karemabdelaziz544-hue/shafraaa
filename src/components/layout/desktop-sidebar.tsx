@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
@@ -22,12 +22,17 @@ import {
   ClipboardList,
   ShoppingBag,
   Store,
+  LogOut,
+  PanelRightClose,
+  PanelRightOpen,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/components/ui/button';
 import { useShop } from '@/lib/store/shop-store';
 import { ROLE_LABELS, type PermissionKey } from '@/lib/rbac';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+
+const SIDEBAR_STORAGE_KEY = 'shafra_sidebar_collapsed';
 
 export interface NavItemConfig {
   href: string;
@@ -60,6 +65,32 @@ export const NAV_ITEMS: NavItemConfig[] = [
 
 export function DesktopSidebar() {
   const pathname = usePathname();
+  const [collapsed, setCollapsed] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+      const isCollapsed = saved === '1';
+      setCollapsed(isCollapsed);
+      document.documentElement.dataset.sidebar = isCollapsed ? 'collapsed' : 'expanded';
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0');
+        document.documentElement.dataset.sidebar = next ? 'collapsed' : 'expanded';
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
   const {
     shopName,
     currentUserName,
@@ -76,22 +107,49 @@ export function DesktopSidebar() {
   const displayName = currentUserName || ownerName;
 
   return (
-    <aside className="hidden lg:flex flex-col w-64 bg-fantastic text-palladian border-l border-abyssal h-screen sticky top-0 select-none no-print">
-      {/* رأس الشريط الجانبي */}
-      <div className="p-5 border-b border-abyssal/60 flex items-center justify-between">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="w-10 h-10 rounded-xl bg-flame flex items-center justify-center text-abyssal font-black text-xl shadow-accent shrink-0">
+    <aside
+      aria-label="التنقل الرئيسي"
+      className={cn(
+        'shafra-rail hidden lg:flex flex-col bg-surface text-ink border-l border-line h-screen sticky top-0 select-none no-print shrink-0 overflow-x-hidden transition-[width] duration-200 ease-out'
+      )}
+    >
+      {/* Top brand + collapse toggle */}
+      <div
+        className={cn(
+          'p-3 border-b border-divider flex items-center gap-2',
+          collapsed ? 'flex-col justify-center' : 'justify-between'
+        )}
+      >
+        <div className={cn('flex items-center gap-2.5 min-w-0', collapsed && 'justify-center')}>
+          <div className="w-10 h-10 rounded-control bg-primary text-primary-fg flex items-center justify-center font-bold text-lg shrink-0">
             {shopName.replace(/^محل\s+/, '').trim().slice(0, 1) || 'ش'}
           </div>
-          <div className="min-w-0">
-            <h1 className="font-bold text-palladian text-base truncate">{shopName}</h1>
-            <p className="text-xs text-oatmeal">إدارة التجزئة الذكية</p>
-          </div>
+          {!collapsed && (
+            <div className="shafra-rail-label min-w-0">
+              <h1 className="font-bold text-ink-strong text-sm truncate">{shopName}</h1>
+              <p className="text-label text-ink-muted truncate">لوحة الإدارة</p>
+            </div>
+          )}
         </div>
+
+        <button
+          type="button"
+          onClick={toggleCollapsed}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? 'توسيع القائمة الجانبية' : 'طي القائمة الجانبية'}
+          title={collapsed ? 'توسيع القائمة الجانبية' : 'طي القائمة الجانبية'}
+          className="inline-flex items-center justify-center w-9 h-9 rounded-control border border-line bg-transparent hover:bg-surface-alt text-ink-muted hover:text-ink-strong transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 shrink-0"
+        >
+          {collapsed ? (
+            <PanelRightOpen strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+          ) : (
+            <PanelRightClose strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+          )}
+        </button>
       </div>
 
-      {/* روابط التنقل المفلترة حسب الصلاحيات */}
-      <nav className="flex-1 overflow-y-auto p-3 space-y-1 scrollbar-thin">
+      {/* Navigation items */}
+      <nav className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-1">
         {visibleItems.map((item) => {
           const isActive = pathname === item.href;
           const Icon = item.icon;
@@ -101,28 +159,35 @@ export function DesktopSidebar() {
               key={item.href}
               href={item.href}
               prefetch={true}
+              title={item.label}
+              aria-label={item.label}
               className={cn(
-                'flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-[transform,background-color,color] duration-150 active:scale-[0.98] group',
+                'relative flex items-center h-10 rounded-control text-sm font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                collapsed ? 'justify-center px-0' : 'gap-3 px-3',
                 isActive
-                  ? 'bg-gradient-to-l from-flame/15 via-flame/10 to-transparent border-r-[3px] border-flame text-flame font-bold'
-                  : 'text-truffle-ink hover:bg-abyssal/45 hover:text-flame',
-                item.highlight && !isActive && 'text-flame bg-abyssal/40 border border-flame/25 hover:bg-abyssal/70'
+                  ? 'bg-primary-tint text-primary font-bold'
+                  : item.highlight
+                  ? 'text-primary hover:bg-primary-tint/70'
+                  : 'text-ink-muted hover:bg-surface-alt hover:text-ink-strong'
               )}
             >
               <Icon
                 strokeWidth={ICON_TOKENS.strokeWidth}
                 className={cn(
-                  'w-5 h-5 shrink-0 transition-transform group-hover:scale-105',
-                  isActive
-                    ? 'text-flame'
-                    : item.highlight
-                    ? 'text-flame'
-                    : 'text-oatmeal group-hover:text-flame'
+                  'w-5 h-5 shrink-0',
+                  isActive || item.highlight ? 'text-primary' : 'text-current'
                 )}
               />
-              <span className="flex-1 truncate">{item.label}</span>
+              {!collapsed && (
+                <span className="shafra-rail-label flex-1 truncate">{item.label}</span>
+              )}
               {item.href === '/online-orders' && newOnlineOrdersCount > 0 && (
-                <span className="px-2 py-0.5 text-[11px] font-black rounded-full bg-flame text-abyssal shrink-0">
+                <span
+                  className={cn(
+                    'min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center text-[10px] font-bold rounded-pill bg-primary text-primary-fg shrink-0',
+                    collapsed && 'absolute top-1 left-1'
+                  )}
+                >
                   {newOnlineOrdersCount}
                 </span>
               )}
@@ -131,29 +196,37 @@ export function DesktopSidebar() {
         })}
       </nav>
 
-      {/* ملف المستخدم في الأسفل */}
-      <div className="p-4 border-t border-abyssal/70 bg-abyssal/55">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-fantastic border border-oatmeal/35 flex items-center justify-center font-bold text-palladian shrink-0">
+      {/* Bottom user info & sign out */}
+      <div className="p-2.5 border-t border-divider space-y-2">
+        <div
+          className={cn('flex items-center gap-2.5', collapsed && 'justify-center')}
+          title={`${displayName} (${ROLE_LABELS[userRole]}) — ${isSupabaseConfigured ? 'متصل بالسحابة' : 'وضع محلي'}`}
+        >
+          <div className="relative w-9 h-9 rounded-pill bg-primary-tint text-primary border border-line flex items-center justify-center font-bold text-sm shrink-0">
             {displayName.slice(0, 1) || 'ك'}
+            <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-pill bg-success border-2 border-surface" />
           </div>
-          <div className="flex-1 min-w-0 text-right">
-            <p className="text-sm font-bold text-palladian truncate">
-              {displayName} ({ROLE_LABELS[userRole]})
-            </p>
-            <p className="text-xs text-flame flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-flame animate-pulse inline-block" />
-              {isSupabaseConfigured ? 'متصل بالسحابة' : 'وضع محلي'}
-            </p>
-          </div>
+          {!collapsed && (
+            <div className="shafra-rail-label min-w-0 flex-1">
+              <p className="text-sm font-semibold text-ink-strong truncate">{displayName}</p>
+              <p className="text-label text-ink-muted truncate">{ROLE_LABELS[userRole]}</p>
+            </div>
+          )}
         </div>
+
         {isSupabaseConfigured && isAuthenticated && (
           <button
             type="button"
             onClick={() => void signOut()}
-            className="mt-3 w-full py-1.5 px-3 rounded-lg bg-fantastic hover:bg-truffle hover:text-truffle-ink text-xs font-semibold text-palladian/90 border border-oatmeal/20 transition-colors text-center"
+            title="تسجيل الخروج"
+            aria-label="تسجيل الخروج"
+            className={cn(
+              'w-full h-10 inline-flex items-center justify-center rounded-control border border-line bg-transparent hover:bg-surface-alt text-ink-muted hover:text-danger-text text-label font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+              !collapsed && 'gap-2 px-3'
+            )}
           >
-            تسجيل الخروج
+            <LogOut strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+            {!collapsed && <span className="shafra-rail-label">تسجيل الخروج</span>}
           </button>
         )}
       </div>

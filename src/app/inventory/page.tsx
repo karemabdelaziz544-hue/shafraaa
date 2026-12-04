@@ -92,7 +92,7 @@ export default function InventoryPage() {
       <div className="flex items-center gap-2 border-b border-line pb-2">
         <Link
           href="/inventory"
-          className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-flame text-abyssal shadow-sm transition-colors"
+          className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold bg-primary text-primary-fg shadow-sm transition-colors"
         >
           <Boxes strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
           <span>المخزون والجرد وقيمة البضاعة</span>

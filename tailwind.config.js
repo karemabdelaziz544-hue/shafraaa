@@ -9,7 +9,12 @@ module.exports = {
   theme: {
     extend: {
       colors: {
-        // أسماء الألوان الأساسية من لوحة MP072
+        primary: {
+          DEFAULT: 'rgb(var(--color-primary) / <alpha-value>)',
+          hover: 'rgb(var(--color-primary-hover) / <alpha-value>)',
+          tint: 'rgb(var(--color-primary-tint) / <alpha-value>)',
+          fg: 'rgb(var(--color-primary-fg) / <alpha-value>)',
+        },
         palladian: 'rgb(var(--color-palladian) / <alpha-value>)',
         oatmeal: 'rgb(var(--color-oatmeal) / <alpha-value>)',
         fantastic: 'rgb(var(--color-fantastic) / <alpha-value>)',
@@ -23,15 +28,16 @@ module.exports = {
           DEFAULT: 'rgb(var(--color-truffle) / <alpha-value>)',
           ink: 'rgb(var(--color-secondary-ink) / <alpha-value>)',
         },
-        // الرموز الدلالية المتكيفة مع الوضع الفاتح والداكن
         canvas: 'rgb(var(--color-canvas) / <alpha-value>)',
         surface: {
           DEFAULT: 'rgb(var(--color-surface) / <alpha-value>)',
           alt: 'rgb(var(--color-surface-alt) / <alpha-value>)',
         },
+        input: 'rgb(var(--color-input) / <alpha-value>)',
         line: 'rgb(var(--color-border) / <alpha-value>)',
         divider: 'rgb(var(--color-divider) / <alpha-value>)',
         'badge-neutral': 'rgb(var(--color-badge-neutral) / <alpha-value>)',
+        'chart-primary': 'rgb(var(--color-chart-primary) / <alpha-value>)',
         'chart-bar': 'rgb(var(--color-chart-bar) / <alpha-value>)',
         ink: {
           DEFAULT: 'rgb(var(--color-ink) / <alpha-value>)',
@@ -63,8 +69,21 @@ module.exports = {
           border: 'rgb(var(--color-info-border) / <alpha-value>)',
         },
       },
+      borderRadius: {
+        card: 'var(--radius-card)',
+        control: 'var(--radius-control)',
+        pill: 'var(--radius-pill)',
+      },
+      fontSize: {
+        'page-title': ['var(--text-page-title)', { lineHeight: '1.3' }],
+        body: ['var(--text-body)', { lineHeight: '1.6' }],
+        label: ['var(--text-label)', { lineHeight: '1.4' }],
+      },
+      letterSpacing: {
+        label: 'var(--tracking-label)',
+      },
       ringColor: {
-        DEFAULT: 'rgb(255 177 98 / 0.55)',
+        DEFAULT: 'rgb(var(--color-primary) / 0.40)',
       },
       fontFamily: {
         cairo: ['Cairo', 'Tajawal', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
@@ -73,6 +92,7 @@ module.exports = {
         card: 'var(--shadow-card)',
         elevated: 'var(--shadow-elevated)',
         accent: 'var(--shadow-accent)',
+        focus: 'var(--ring-focus)',
       },
     },
   },

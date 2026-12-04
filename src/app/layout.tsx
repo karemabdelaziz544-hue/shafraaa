@@ -20,8 +20,9 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 1,
   userScalable: false,
-  themeColor: '#2C3B4D',
 };
+
+const THEME_INIT_SCRIPT = `(function(){try{var k='shafra_theme_mode';var s=localStorage.getItem(k)||localStorage.getItem('shafraaa_theme_mode');var d=s==='dark'||(s!=='light'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.classList.toggle('dark',d);var c=localStorage.getItem('shafra_sidebar_collapsed');document.documentElement.dataset.sidebar=c==='1'?'collapsed':'expanded';}catch(e){}})();`;
 
 export default function RootLayout({
   children,
@@ -31,6 +32,7 @@ export default function RootLayout({
   return (
     <html lang="ar" dir="rtl" suppressHydrationWarning>
       <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
         <link rel="icon" href="/icon.svg" type="image/svg+xml" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -39,7 +41,7 @@ export default function RootLayout({
           rel="stylesheet"
         />
       </head>
-      <body className="min-h-screen bg-canvas text-ink font-cairo antialiased flex flex-col lg:flex-row transition-colors duration-200">
+      <body className="min-h-screen bg-canvas text-ink font-cairo antialiased flex flex-col lg:flex-row ltr:lg:flex-row-reverse transition-colors duration-200">
         <ThemeProvider>
           <MotionProvider>
             <ShopProvider>

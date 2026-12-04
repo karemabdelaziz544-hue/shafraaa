@@ -417,7 +417,7 @@ export default function StoreSettingsPage() {
               onClick={() => setActiveTab(t.id as any)}
               className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-colors ${
                 activeTab === t.id
-                  ? 'bg-flame text-abyssal shadow-sm'
+                  ? 'bg-primary text-primary-fg shadow-sm'
                   : 'bg-surface text-ink border border-line hover:bg-surface-alt'
               }`}
             >

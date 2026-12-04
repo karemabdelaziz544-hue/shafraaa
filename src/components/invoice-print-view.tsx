@@ -149,7 +149,7 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
             margin: 0 auto !important;
             padding: 4mm !important;
             border: none !important;
-            background: #ffffff !important;
+            background: var(--bg-card) !important;
             color: ${PALETTE.abyssal} !important;
             box-shadow: none !important;
           }

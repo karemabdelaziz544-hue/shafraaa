@@ -27,17 +27,17 @@ import { ICON_TOKENS } from '@/lib/design-tokens';
 function getOrderStatusBadge(status: OnlineOrderStatus) {
   switch (status) {
     case 'new':
-      return <Badge variant="warning">جديد (بانتظار التأكيد)</Badge>;
+      return <Badge variant="pending">جديد (بانتظار التأكيد)</Badge>;
     case 'confirmed':
-      return <Badge variant="info">مؤكد</Badge>;
+      return <Badge variant="paid">مؤكد</Badge>;
     case 'shipped':
-      return <Badge variant="accent">تم الشحن</Badge>;
+      return <Badge variant="shipped">تم الشحن</Badge>;
     case 'delivered':
-      return <Badge variant="success">تم التوصيل</Badge>;
+      return <Badge variant="delivered">تم التوصيل</Badge>;
     case 'cancelled':
-      return <Badge variant="danger">ملغى</Badge>;
+      return <Badge variant="cancelled">ملغى</Badge>;
     default:
-      return <Badge variant="default">{status}</Badge>;
+      return <Badge variant="draft">{status}</Badge>;
   }
 }
 
@@ -196,7 +196,7 @@ export default function OnlineOrdersPage() {
       </div>
 
       {/* بطاقات ملخص الطلبات الأونلاين */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card>
           <CardContent className="p-4">
             <div className="flex items-center justify-between text-xs text-ink-muted font-bold">
@@ -248,7 +248,7 @@ export default function OnlineOrdersPage() {
             placeholder="ابحث برقم الطلب (SHF-...) أو اسم العميل أو الهاتف أو المحافظة..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full h-11 pr-11 pl-4 rounded-xl border border-line bg-surface text-ink-strong placeholder:text-ink-muted text-sm focus:border-flame focus:outline-none focus:ring-2 focus:ring-flame/25"
+            className="shafra-input w-full pr-11 pl-4"
           />
         </div>
 
@@ -267,9 +267,9 @@ export default function OnlineOrdersPage() {
               key={tab.key}
               type="button"
               onClick={() => setStatusFilter(tab.key)}
-              className={`px-3 py-2 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors ${
+              className={`h-10 px-3.5 rounded-control text-label font-semibold whitespace-nowrap border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                 statusFilter === tab.key
-                  ? 'bg-flame text-abyssal border-flame'
+                  ? 'bg-primary text-primary-fg border-primary'
                   : 'bg-surface text-ink border-line hover:bg-surface-alt'
               }`}
             >

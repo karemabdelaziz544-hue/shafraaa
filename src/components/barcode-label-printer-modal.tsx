@@ -131,7 +131,7 @@ export function BarcodeLabelPrinterModal({
                   key={n}
                   type="button"
                   onClick={() => setAllCopies(n)}
-                  className="px-2.5 py-1 rounded-lg bg-surface border border-line text-ink-strong hover:bg-flame hover:text-abyssal hover:border-flame font-mono font-bold transition-colors"
+                  className="px-2.5 py-1 rounded-lg bg-surface border border-line text-ink-strong hover:bg-primary hover:text-primary-fg hover:border-flame font-mono font-bold transition-colors"
                 >
                   {n}
                 </button>
@@ -271,7 +271,7 @@ export function BarcodeLabelPrinterModal({
             width: 100% !important;
             max-height: none !important;
             overflow: visible !important;
-            background: #ffffff !important;
+            background: var(--bg-card) !important;
             border: none !important;
             padding: 2mm !important;
             margin: 0 !important;
@@ -282,7 +282,7 @@ export function BarcodeLabelPrinterModal({
           #printable-barcode-labels > .sticker-item {
             page-break-inside: avoid;
             break-inside: avoid;
-            background: #ffffff !important;
+            background: var(--bg-card) !important;
             color: ${PALETTE.abyssal} !important;
             border: 1px dashed ${PALETTE.oatmeal} !important;
             width: ${labelDims.w} !important;

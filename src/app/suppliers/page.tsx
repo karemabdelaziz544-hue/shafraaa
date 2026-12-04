@@ -375,7 +375,7 @@ export default function SuppliersPage() {
           onClick={() => setActiveTab('suppliers')}
           className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors ${
             activeTab === 'suppliers'
-              ? 'bg-flame text-abyssal shadow-sm'
+              ? 'bg-primary text-primary-fg shadow-sm'
               : 'bg-surface text-ink hover:bg-surface-alt border border-line'
           }`}
         >
@@ -387,7 +387,7 @@ export default function SuppliersPage() {
           onClick={() => setActiveTab('invoices')}
           className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors ${
             activeTab === 'invoices'
-              ? 'bg-flame text-abyssal shadow-sm'
+              ? 'bg-primary text-primary-fg shadow-sm'
               : 'bg-surface text-ink hover:bg-surface-alt border border-line'
           }`}
         >
@@ -812,7 +812,7 @@ export default function SuppliersPage() {
                           onClick={() => updatePurchaseItem(idx, { isNew: false, productName: '' })}
                           className={`px-2.5 py-1 rounded-lg font-bold transition-colors ${
                             !item.isNew
-                              ? 'bg-flame text-abyssal'
+                              ? 'bg-primary text-primary-fg'
                               : 'text-ink hover:bg-surface-alt'
                           }`}
                         >

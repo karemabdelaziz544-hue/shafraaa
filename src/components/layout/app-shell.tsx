@@ -100,7 +100,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <DesktopSidebar />
 
       {/* الحاوية الرئيسية للتطبيق */}
-      <div className="flex-1 flex flex-col min-h-screen pb-20 lg:pb-6 overflow-x-hidden">
+      <div className="flex-1 min-w-0 flex flex-col min-h-screen pb-20 lg:pb-6 overflow-x-hidden">
         <Header />
         <main className="flex-1 p-4 sm:p-6 max-w-7xl w-full mx-auto">
           {activeError && (

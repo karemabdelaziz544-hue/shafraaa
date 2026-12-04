@@ -421,7 +421,7 @@ export default function NewSalePage() {
                       <span className="text-xs sm:text-sm font-black text-danger-text dark:text-flame">
                         {formatCurrency(p.salePrice)}
                       </span>
-                      <span className="w-7 h-7 rounded-lg bg-flame/15 dark:bg-abyssal border border-flame/40 text-abyssal dark:text-flame flex items-center justify-center font-bold text-base group-hover:bg-flame group-hover:text-abyssal transition-colors">
+                      <span className="w-7 h-7 rounded-lg bg-flame/15 dark:bg-abyssal border border-flame/40 text-abyssal dark:text-flame flex items-center justify-center font-bold text-base group-hover:bg-primary group-hover:text-primary-fg transition-colors">
                         +
                       </span>
                     </div>
@@ -582,7 +582,7 @@ export default function NewSalePage() {
                     }}
                     className={`py-2 rounded-xl font-bold border transition-colors ${
                       paymentMethod === 'wallet'
-                        ? 'bg-flame text-abyssal border-flame'
+                        ? 'bg-primary text-primary-fg border-flame'
                         : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
                     }`}
                   >

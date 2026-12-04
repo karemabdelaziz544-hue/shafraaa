@@ -37,27 +37,28 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     const isSaved = saveState === 'saved' && !isBusy;
 
     const baseStyles =
-      'inline-flex items-center justify-center font-semibold rounded-xl transition-[transform,opacity,background-color,border-color,color] duration-150 select-none active:scale-[0.97] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-50 disabled:pointer-events-none disabled:active:scale-100 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-canvas';
+      'inline-flex items-center justify-center font-semibold rounded-control transition-[transform,opacity,background-color,border-color,color,box-shadow] duration-150 select-none active:scale-[0.98] motion-reduce:transition-none motion-reduce:active:scale-100 disabled:opacity-50 disabled:pointer-events-none disabled:active:scale-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40';
 
     const variants = {
       primary:
-        'bg-flame hover:bg-flame-hover text-flame-ink shadow-sm focus:ring-flame',
+        'bg-primary hover:bg-primary-hover text-primary-fg shadow-none',
       secondary:
-        'bg-oatmeal/55 hover:bg-oatmeal/80 text-ink-strong focus:ring-oatmeal',
+        'bg-transparent border border-line hover:bg-surface-alt text-ink-strong',
       outline:
-        'border border-line bg-surface hover:bg-surface-alt text-ink focus:ring-flame',
+        'bg-transparent border border-line hover:bg-surface-alt text-ink-strong',
       danger:
-        'bg-truffle hover:bg-truffle/90 text-truffle-ink shadow-sm focus:ring-truffle',
-      ghost: 'hover:bg-surface-alt text-ink focus:ring-line',
+        'bg-danger hover:bg-danger/90 text-danger-ink',
+      ghost:
+        'bg-transparent hover:bg-surface-alt text-ink',
       success:
-        'bg-success hover:bg-success/90 text-success-ink shadow-sm focus:ring-success',
+        'bg-success hover:bg-success/90 text-success-ink',
     };
 
     const sizes = {
-      sm: 'h-9 px-3 text-xs gap-1.5',
-      md: 'h-11 px-4 text-sm gap-2',
-      lg: 'h-12 px-6 text-base gap-2 font-bold',
-      xl: 'h-14 px-8 text-lg gap-2.5 font-bold',
+      sm: 'h-10 px-3 text-label gap-1.5',
+      md: 'h-10 px-4 text-sm gap-2',
+      lg: 'h-10 px-5 text-sm gap-2 font-bold',
+      xl: 'h-10 px-6 text-sm gap-2 font-bold',
     };
 
     const effectiveVariant = isSaved ? 'success' : variant;

@@ -108,19 +108,19 @@ function LoginFormContent({ initialShopName }: { initialShopName: string }) {
 
   return (
     <div className="min-h-[80vh] flex items-center justify-center p-4 w-full">
-      <Card className="max-w-md w-full shadow-elevated border-line">
-        <CardHeader className="text-center pb-3 flex-col items-center bg-fantastic text-palladian border-b border-abyssal">
-          <div className="w-14 h-14 rounded-2xl bg-flame text-abyssal flex items-center justify-center mx-auto mb-3 shadow-accent">
+      <Card className="max-w-md w-full">
+        <CardHeader className="text-center pb-4 flex-col items-center bg-surface border-b border-divider">
+          <div className="w-12 h-12 rounded-control bg-primary text-primary-fg flex items-center justify-center mx-auto mb-3">
             {mode === 'reset' ? (
-              <KeyRound strokeWidth={ICON_TOKENS.strokeWidth} className="w-8 h-8" />
+              <KeyRound strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6" />
             ) : (
-              <ShieldCheck strokeWidth={ICON_TOKENS.strokeWidth} className="w-8 h-8" />
+              <ShieldCheck strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6" />
             )}
           </div>
-          <CardTitle className="text-xl font-black text-palladian">
+          <CardTitle className="text-page-title font-bold text-ink-strong">
             {mode === 'reset' ? 'استعادة كلمة المرور عبر البريد' : `تسجيل دخول ${displayShopName}`}
           </CardTitle>
-          <p className="text-xs text-oatmeal mt-1">
+          <p className="text-label text-ink-muted mt-1">
             لوحة إدارة المحل للتجزئة - مصر (EGP)
           </p>
         </CardHeader>

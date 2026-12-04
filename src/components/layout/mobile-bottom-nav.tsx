@@ -40,7 +40,7 @@ export function MobileBottomNav() {
 
   return (
     <>
-      {/* نافذة "المزيد" المنبثقة المتحركة على الموبايل */}
+      {/* Mobile drawer sheet */}
       <AnimatePresence>
         {isMoreMenuOpen && (
           <m.div
@@ -49,7 +49,7 @@ export function MobileBottomNav() {
             animate={MODAL_BACKDROP_TRANSITION.animate}
             exit={MODAL_BACKDROP_TRANSITION.exit}
             transition={MODAL_BACKDROP_TRANSITION.transition}
-            className="fixed inset-0 z-40 bg-abyssal/65 backdrop-blur-sm lg:hidden flex flex-col justify-end"
+            className="fixed inset-0 z-40 bg-abyssal/60 backdrop-blur-sm lg:hidden flex flex-col justify-end"
             onClick={() => setIsMoreMenuOpen(false)}
           >
             <m.div
@@ -61,7 +61,7 @@ export function MobileBottomNav() {
                 duration: MOTION_DURATIONS.modal,
                 ease: MOTION_EASINGS.standard,
               }}
-              className="bg-surface text-ink rounded-t-3xl border-t border-line p-5 shadow-elevated max-h-[75vh] overflow-y-auto"
+              className="bg-surface text-ink rounded-t-card border-t border-line p-5 shadow-elevated dark:shadow-none max-h-[75vh] overflow-y-auto"
               onClick={(e) => e.stopPropagation()}
             >
               <div className="flex items-center justify-between pb-3 mb-3 border-b border-divider">
@@ -70,7 +70,7 @@ export function MobileBottomNav() {
                   type="button"
                   onClick={() => setIsMoreMenuOpen(false)}
                   aria-label="إغلاق القائمة"
-                  className="p-1.5 rounded-full text-ink-muted hover:text-ink-strong hover:bg-oatmeal/45 active:scale-95"
+                  className="inline-flex items-center justify-center w-10 h-10 rounded-control text-ink-muted hover:text-ink-strong hover:bg-surface-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
                   <X strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
                 </button>
@@ -86,22 +86,22 @@ export function MobileBottomNav() {
                       prefetch={true}
                       onClick={() => setIsMoreMenuOpen(false)}
                       className={cn(
-                        'flex items-center gap-2.5 p-3 rounded-xl text-sm font-semibold border transition-[transform,background-color,border-color] duration-150 active:scale-[0.97]',
+                        'flex items-center gap-2.5 p-3 rounded-control text-sm font-semibold border transition-colors duration-150',
                         isActive
-                          ? 'bg-flame border-flame text-abyssal font-bold'
-                          : 'bg-surface-alt border-line text-ink hover:bg-oatmeal/55'
+                          ? 'bg-primary border-primary text-primary-fg font-bold'
+                          : 'bg-surface-alt border-line text-ink hover:bg-primary-tint hover:text-primary'
                       )}
                     >
                       <Icon
                         strokeWidth={ICON_TOKENS.strokeWidth}
                         className={cn(
                           'w-4 h-4 shrink-0',
-                          isActive ? 'text-abyssal' : 'text-truffle dark:text-flame'
+                          isActive ? 'text-primary-fg' : 'text-primary'
                         )}
                       />
                       <span className="flex-1 truncate">{item.label}</span>
                       {item.href === '/online-orders' && newOnlineOrdersCount > 0 && (
-                        <span className="px-1.5 py-0.5 text-[10px] font-black rounded-full bg-abyssal text-flame shrink-0">
+                        <span className="px-2 py-0.5 text-[10px] font-bold rounded-pill bg-surface text-primary shrink-0">
                           {newOnlineOrdersCount}
                         </span>
                       )}
@@ -114,8 +114,8 @@ export function MobileBottomNav() {
         )}
       </AnimatePresence>
 
-      {/* الشريط السفلي الثابت لشاشات الهواتف */}
-      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-surface/95 backdrop-blur-md border-t border-line shadow-elevated px-2 py-1 flex items-center justify-around h-16 select-none no-print">
+      {/* Fixed mobile bottom bar */}
+      <nav className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-surface/95 backdrop-blur-md border-t border-line px-2 py-1 flex items-center justify-around h-16 select-none no-print">
         {visibleQuickNav.map((item) => {
           const isActive = pathname === item.href;
           const Icon = item.icon;
@@ -128,8 +128,8 @@ export function MobileBottomNav() {
                 prefetch={true}
                 className="relative -top-3 flex flex-col items-center group"
               >
-                <div className="w-14 h-14 rounded-full bg-flame text-abyssal shadow-accent flex items-center justify-center transition-transform duration-150 active:scale-95 border-2 border-surface">
-                  <Icon strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6" />
+                <div className="w-12 h-12 rounded-pill bg-primary text-primary-fg shadow-accent dark:shadow-none flex items-center justify-center transition-transform duration-150 active:scale-95 border-2 border-surface">
+                  <Icon strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
                 </div>
                 <span className="text-[11px] font-bold text-ink-strong mt-0.5">{item.label}</span>
               </Link>
@@ -142,26 +142,25 @@ export function MobileBottomNav() {
               href={item.href}
               prefetch={true}
               className={cn(
-                'flex flex-col items-center justify-center flex-1 h-full py-1 rounded-xl transition-all duration-150 active:scale-95',
-                isActive ? 'text-ink-strong font-bold bg-flame/20' : 'text-ink-muted hover:text-ink-strong'
+                'flex flex-col items-center justify-center flex-1 h-full py-1 rounded-control transition-colors duration-150',
+                isActive ? 'text-primary font-bold bg-primary-tint' : 'text-ink-muted hover:text-ink-strong'
               )}
             >
               <Icon
                 strokeWidth={ICON_TOKENS.strokeWidth}
-                className={cn('w-5 h-5 mb-1', isActive ? 'text-truffle dark:text-flame' : '')}
+                className={cn('w-5 h-5 mb-0.5', isActive ? 'text-primary' : '')}
               />
               <span className="text-[10px] truncate">{item.label}</span>
             </Link>
           );
         })}
 
-        {/* زر المزيد */}
         <button
           type="button"
           onClick={() => setIsMoreMenuOpen(!isMoreMenuOpen)}
-          className="flex flex-col items-center justify-center flex-1 h-full py-1 transition-all duration-150 active:scale-95 text-ink-muted hover:text-ink-strong"
+          className="flex flex-col items-center justify-center flex-1 h-full py-1 rounded-control transition-colors duration-150 text-ink-muted hover:text-ink-strong"
         >
-          <Menu strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 mb-1" />
+          <Menu strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 mb-0.5" />
           <span className="text-[10px]">المزيد</span>
         </button>
       </nav>

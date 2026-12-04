@@ -4,8 +4,8 @@
   "description": "لوحة إدارة محل التجزئة الذكية في مصر - المالك: كريم",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#EEE9DF",
-  "theme_color": "#2C3B4D",
+  "background_color": "#F6F6F7",
+  "theme_color": "#F15A29",
   "dir": "rtl",
   "lang": "ar",
   "icons": [

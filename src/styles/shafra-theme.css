@@ -1,0 +1,458 @@
+/* ============================================================================
+ * Shafra Unified Design System — Shared Theme Tokens
+ * Used identically by Dashboard (shafraaa) and Online Store (shafra-store)
+ * ============================================================================ */
+
+:root {
+  color-scheme: light;
+
+  /* ── Brand & Primary ────────────────────────────────────────────────────── */
+  --primary: #F15A29;
+  --primary-hover: #D94A1C;
+  --primary-tint: #FFF1EB;
+  --primary-foreground: #FFFFFF;
+  --primary-gradient: linear-gradient(135deg, #F15A29 0%, #D94A1C 100%);
+
+  /* ── Surfaces, Borders & Text (Light Mode) ─────────────────────────────── */
+  --bg-page: #F6F6F7;
+  --bg-card: #FFFFFF;
+  --bg-raised: #F2F2F5;
+  --bg-input: #F2F2F5;
+  --border: #ECECEF;
+  --divider: #ECECEF;
+  --text: #0E0E10;
+  --text-muted: #6B6B75;
+
+  /* ── RGB Channels for Tailwind Alpha Utilities ─────────────────────────── */
+  --color-primary: 241 90 41;          /* #F15A29 */
+  --color-primary-hover: 217 74 28;    /* #D94A1C */
+  --color-primary-tint: 255 241 235;   /* #FFF1EB */
+  --color-primary-fg: 255 255 255;     /* #FFFFFF */
+
+  --color-canvas: 246 246 247;         /* #F6F6F7 */
+  --color-surface: 255 255 255;        /* #FFFFFF */
+  --color-surface-alt: 242 242 245;    /* #F2F2F5 */
+  --color-input: 242 242 245;          /* #F2F2F5 */
+  --color-border: 236 236 239;         /* #ECECEF */
+  --color-divider: 236 236 239;        /* #ECECEF */
+  --color-ink: 14 14 16;               /* #0E0E10 */
+  --color-ink-strong: 14 14 16;        /* #0E0E10 */
+  --color-kpi: 14 14 16;               /* #0E0E10 */
+  --color-ink-muted: 107 107 117;      /* #6B6B75 */
+  --color-badge-neutral: 242 242 245;  /* #F2F2F5 */
+
+  /* Backward-compatible semantic aliases (mapped strictly to unified tokens) */
+  --color-flame: 241 90 41;            /* #F15A29 */
+  --color-flame-hover: 217 74 28;      /* #D94A1C */
+  --color-accent-ink: 255 255 255;     /* #FFFFFF */
+  --color-truffle: 217 74 28;          /* #D94A1C */
+  --color-secondary-ink: 255 255 255;  /* #FFFFFF */
+  --color-palladian: 245 245 245;      /* #F5F5F5 */
+  --color-oatmeal: 154 154 162;        /* #9A9AA2 */
+  --color-fantastic: 22 22 26;         /* #16161A */
+  --color-abyssal: 14 14 16;           /* #0E0E10 */
+
+  /* ── Charts ─────────────────────────────────────────────────────────────── */
+  --chart-primary: #F15A29;
+  --chart-secondary: #D4D4DC;
+  --chart-grid: #ECECEF;
+  --color-chart-primary: 241 90 41;
+  --color-chart-bar: 212 212 220;
+
+  /* ── Semantic Feedback & Order Status Pills (Light Mode) ───────────────── */
+  /* pending: orange */
+  --color-status-pending: 201 67 23;
+  --color-status-pending-bg: 255 241 235;
+  --color-status-pending-border: 255 212 194;
+
+  /* paid: green */
+  --color-status-paid: 21 128 61;
+  --color-status-paid-bg: 236 253 243;
+  --color-status-paid-border: 187 247 208;
+
+  /* shipped: blue */
+  --color-status-shipped: 29 78 216;
+  --color-status-shipped-bg: 239 246 255;
+  --color-status-shipped-border: 191 219 254;
+
+  /* delivered: neutral */
+  --color-status-delivered: 14 14 16;
+  --color-status-delivered-bg: 242 242 245;
+  --color-status-delivered-border: 220 220 226;
+
+  /* cancelled: red */
+  --color-status-cancelled: 185 28 28;
+  --color-status-cancelled-bg: 254 242 242;
+  --color-status-cancelled-border: 254 202 202;
+
+  /* draft: muted */
+  --color-status-draft: 107 107 117;
+  --color-status-draft-bg: 246 246 247;
+  --color-status-draft-border: 236 236 239;
+
+  /* Existing semantic feedback aliases */
+  --color-success: 21 128 61;
+  --color-success-bg: 236 253 243;
+  --color-success-border: 187 247 208;
+  --color-success-ink: 255 255 255;
+
+  --color-warning: 201 67 23;
+  --color-warning-bg: 255 241 235;
+  --color-warning-border: 255 212 194;
+
+  --color-danger: 220 38 38;
+  --color-danger-text: 185 28 28;
+  --color-danger-bg: 254 242 242;
+  --color-danger-border: 254 202 202;
+  --color-danger-ink: 255 255 255;
+
+  --color-info: 29 78 216;
+  --color-info-bg: 239 246 255;
+  --color-info-border: 191 219 254;
+
+  /* ── Radii ──────────────────────────────────────────────────────────────── */
+  --radius-card: 20px;
+  --radius-control: 12px;
+  --radius-pill: 999px;
+
+  /* ── Spacing Scale (4, 8, 12, 16, 24, 32) ───────────────────────────────── */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* ── Typography ─────────────────────────────────────────────────────────── */
+  --text-page-title: 1.3125rem;   /* 21px (20-22px) */
+  --text-body: 0.9375rem;         /* 15px (14-15px) */
+  --text-label: 0.75rem;          /* 12px (12-13px) */
+  --tracking-label: 0.04em;
+
+  /* ── Shadows (Light Mode Only) & Focus Ring ─────────────────────────────── */
+  --shadow-card: 0 1px 2px rgba(16, 16, 20, 0.04), 0 8px 24px rgba(16, 16, 20, 0.06);
+  --shadow-elevated: 0 4px 12px rgba(16, 16, 20, 0.06), 0 16px 36px rgba(16, 16, 20, 0.09);
+  --shadow-accent: 0 4px 14px rgba(241, 90, 41, 0.28);
+  --ring-focus: 0 0 0 2px rgba(241, 90, 41, 0.40);
+  --tw-ring-color: rgb(241 90 41 / 0.40);
+}
+
+.dark {
+  color-scheme: dark;
+
+  /* ── Brand & Primary (Primary stays #F15A29) ────────────────────────────── */
+  --primary: #F15A29;
+  --primary-hover: #D94A1C;
+  --primary-tint: #2A1914;
+  --primary-foreground: #FFFFFF;
+  --primary-gradient: linear-gradient(135deg, #F15A29 0%, #D94A1C 100%);
+
+  /* ── Surfaces, Borders & Text (Dark Mode) ───────────────────────────────── */
+  --bg-page: #0B0B0D;
+  --bg-card: #16161A;
+  --bg-raised: #1E1E24;
+  --bg-input: #1E1E24;
+  --border: #26262B;
+  --divider: #26262B;
+  --text: #F5F5F5;
+  --text-muted: #9A9AA2;
+
+  /* ── RGB Channels (Dark Mode) ───────────────────────────────────────────── */
+  --color-primary: 241 90 41;          /* #F15A29 */
+  --color-primary-hover: 217 74 28;    /* #D94A1C */
+  --color-primary-tint: 42 25 20;      /* #2A1914 */
+  --color-primary-fg: 255 255 255;     /* #FFFFFF */
+
+  --color-canvas: 11 11 13;            /* #0B0B0D */
+  --color-surface: 22 22 26;           /* #16161A */
+  --color-surface-alt: 30 30 36;       /* #1E1E24 */
+  --color-input: 30 30 36;             /* #1E1E24 */
+  --color-border: 38 38 43;            /* #26262B */
+  --color-divider: 38 38 43;           /* #26262B */
+  --color-ink: 245 245 245;            /* #F5F5F5 */
+  --color-ink-strong: 245 245 245;     /* #F5F5F5 */
+  --color-kpi: 245 245 245;            /* #F5F5F5 */
+  --color-ink-muted: 154 154 162;      /* #9A9AA2 */
+  --color-badge-neutral: 30 30 36;     /* #1E1E24 */
+
+  --color-flame: 241 90 41;
+  --color-flame-hover: 217 74 28;
+  --color-accent-ink: 255 255 255;
+  --color-truffle: 241 90 41;
+  --color-secondary-ink: 255 255 255;
+  --color-palladian: 245 245 245;
+  --color-oatmeal: 154 154 162;
+  --color-fantastic: 22 22 26;
+  --color-abyssal: 11 11 13;
+
+  /* ── Charts (Dark Mode) ─────────────────────────────────────────────────── */
+  --chart-primary: #F15A29;
+  --chart-secondary: #34343D;
+  --chart-grid: #26262B;
+  --color-chart-primary: 241 90 41;
+  --color-chart-bar: 52 52 61;
+
+  /* ── Order Status Pills (Dark Mode) ─────────────────────────────────────── */
+  --color-status-pending: 255 133 89;
+  --color-status-pending-bg: 46 26 20;
+  --color-status-pending-border: 90 42 26;
+
+  --color-status-paid: 74 222 128;
+  --color-status-paid-bg: 18 41 29;
+  --color-status-paid-border: 30 75 50;
+
+  --color-status-shipped: 96 165 250;
+  --color-status-shipped-bg: 19 34 58;
+  --color-status-shipped-border: 30 58 99;
+
+  --color-status-delivered: 245 245 245;
+  --color-status-delivered-bg: 30 30 36;
+  --color-status-delivered-border: 50 50 58;
+
+  --color-status-cancelled: 248 113 113;
+  --color-status-cancelled-bg: 45 20 24;
+  --color-status-cancelled-border: 90 34 41;
+
+  --color-status-draft: 154 154 162;
+  --color-status-draft-bg: 22 22 26;
+  --color-status-draft-border: 38 38 43;
+
+  /* Feedback aliases */
+  --color-success: 74 222 128;
+  --color-success-bg: 18 41 29;
+  --color-success-border: 30 75 50;
+  --color-success-ink: 11 11 13;
+
+  --color-warning: 255 133 89;
+  --color-warning-bg: 46 26 20;
+  --color-warning-border: 90 42 26;
+
+  --color-danger: 220 38 38;
+  --color-danger-text: 248 113 113;
+  --color-danger-bg: 45 20 24;
+  --color-danger-border: 90 34 41;
+  --color-danger-ink: 255 255 255;
+
+  --color-info: 96 165 250;
+  --color-info-bg: 19 34 58;
+  --color-info-border: 30 58 99;
+
+  /* ── Shadows disabled in Dark Mode (1px border replaces shadow) ─────────── */
+  --shadow-card: none;
+  --shadow-elevated: none;
+  --shadow-accent: none;
+  --ring-focus: 0 0 0 2px rgba(241, 90, 41, 0.40);
+  --tw-ring-color: rgb(241 90 41 / 0.40);
+}
+
+/* ── Shared Base & Component Rules ────────────────────────────────────────── */
+*,
+::before,
+::after {
+  --tw-ring-color: rgb(var(--color-primary) / 0.40);
+}
+
+body {
+  color: var(--text);
+  background-color: var(--bg-page);
+  font-size: var(--text-body);
+  direction: rtl;
+  text-align: right;
+  -webkit-tap-highlight-color: transparent;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-weight: 700;
+}
+
+/* Unified card surface: 20px radius, soft shadow in light mode, 1px border in dark mode */
+.shafra-card {
+  background-color: var(--bg-card);
+  border-radius: var(--radius-card);
+  border: 1px solid rgb(var(--color-border) / 0.7);
+  box-shadow: var(--shadow-card);
+}
+
+.dark .shafra-card {
+  border-color: var(--border);
+  box-shadow: none;
+}
+
+/* Highlighted orange gradient stat card */
+.shafra-stat-highlight {
+  background: var(--primary-gradient);
+  color: var(--primary-foreground);
+  border-radius: var(--radius-card);
+  border: 1px solid transparent;
+  box-shadow: var(--shadow-accent);
+}
+
+.dark .shafra-stat-highlight {
+  box-shadow: none;
+}
+
+/* Card labels & column headers: small label, uppercase, .04em tracking */
+.shafra-label {
+  font-size: var(--text-label);
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* Unified inputs (light gray fill, 12px radius, orange border + ring on focus) */
+.shafra-input {
+  height: 40px;
+  border-radius: var(--radius-control);
+  background-color: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 0.875rem;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.shafra-input::placeholder {
+  color: var(--text-muted);
+}
+
+.shafra-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: var(--ring-focus);
+}
+
+/* Unified buttons (40px tall, 12px radius, 2px orange 40% focus ring) */
+.shafra-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  border-radius: var(--radius-control);
+  font-weight: 600;
+  font-size: 0.875rem;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, opacity 150ms ease, transform 150ms ease;
+}
+
+.shafra-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--ring-focus);
+}
+
+.shafra-btn-primary {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.shafra-btn-primary:hover:not(:disabled) {
+  background-color: var(--primary-hover);
+}
+
+.shafra-btn-secondary {
+  background-color: transparent;
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+
+.shafra-btn-secondary:hover:not(:disabled) {
+  background-color: var(--bg-raised);
+}
+
+.shafra-btn-ghost {
+  background-color: transparent;
+  color: var(--text);
+}
+
+.shafra-btn-ghost:hover:not(:disabled) {
+  background-color: var(--bg-raised);
+}
+
+/* Unified Tables: no vertical borders, faint horizontal dividers, muted uppercase headers, row hover tint */
+table {
+  border-collapse: collapse;
+}
+
+table th,
+table td {
+  border-left: 0 !important;
+  border-right: 0 !important;
+}
+
+table thead th {
+  font-size: var(--text-label);
+  font-weight: 600;
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background-color: transparent;
+  border-bottom: 1px solid var(--divider);
+}
+
+table tbody tr {
+  border-bottom: 1px solid var(--divider);
+  transition: background-color 120ms ease;
+}
+
+table tbody tr:last-child {
+  border-bottom: 0;
+}
+
+table tbody tr:hover {
+  background-color: rgb(var(--color-primary-tint) / 0.55);
+}
+
+.dark table tbody tr:hover {
+  background-color: rgb(var(--color-surface-alt) / 0.65);
+}
+
+/* Unified Order Status Pills (same mapping in both apps) */
+.shafra-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: var(--text-label);
+  font-weight: 600;
+  border-width: 1px;
+  border-style: solid;
+  white-space: nowrap;
+}
+
+.status-pending {
+  background-color: rgb(var(--color-status-pending-bg));
+  color: rgb(var(--color-status-pending));
+  border-color: rgb(var(--color-status-pending-border));
+}
+
+.status-paid {
+  background-color: rgb(var(--color-status-paid-bg));
+  color: rgb(var(--color-status-paid));
+  border-color: rgb(var(--color-status-paid-border));
+}
+
+.status-shipped {
+  background-color: rgb(var(--color-status-shipped-bg));
+  color: rgb(var(--color-status-shipped));
+  border-color: rgb(var(--color-status-shipped-border));
+}
+
+.status-delivered {
+  background-color: rgb(var(--color-status-delivered-bg));
+  color: rgb(var(--color-status-delivered));
+  border-color: rgb(var(--color-status-delivered-border));
+}
+
+.status-cancelled {
+  background-color: rgb(var(--color-status-cancelled-bg));
+  color: rgb(var(--color-status-cancelled));
+  border-color: rgb(var(--color-status-cancelled-border));
+}
+
+.status-draft {
+  background-color: rgb(var(--color-status-draft-bg));
+  color: rgb(var(--color-status-draft));
+  border-color: rgb(var(--color-status-draft-border));
+}

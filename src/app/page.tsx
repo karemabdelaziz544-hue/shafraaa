@@ -16,7 +16,6 @@ import {
   ChevronLeft,
   Users,
   Truck,
-  Sparkles,
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
@@ -90,144 +89,134 @@ export default function HomePage() {
 
   return (
     <div className="space-y-6">
-      {/* بطاقة الترحيب العريضة الخاصة بالمالك كريم */}
-      <div className="bg-gradient-to-l from-abyssal via-fantastic to-fantastic rounded-3xl p-6 sm:p-8 text-palladian shadow-elevated border border-oatmeal/20 relative overflow-hidden">
-        <div className="absolute top-0 left-0 w-96 h-96 bg-flame/15 rounded-full blur-3xl pointer-events-none" />
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-abyssal/45 border border-flame/30 text-xs font-semibold text-palladian">
-              <Sparkles strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-flame" />
-              <span>لوحة التحكم الكاملة</span>
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-palladian">
-              أهلًا يا {currentUserName || ownerName}، يوم موفق في تجارتك!
-            </h1>
-            <p className="text-sm sm:text-base text-oatmeal max-w-xl">
-              كل عمليات محلك تحت سيطرتك المباشرة: مبيعات، تكلفة حقيقية، مخزون دقيق، وتقفيل الدرج بالجنيه المصري.
-            </p>
-          </div>
+      {/* رأس الترحيب والإجراءات السريعة */}
+      <div className="shafra-card p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="space-y-1">
+          <span className="shafra-label">لوحة التحكم الكاملة</span>
+          <h1 className="text-page-title font-bold text-ink-strong">
+            أهلًا يا {currentUserName || ownerName}، يوم موفق في تجارتك
+          </h1>
+          <p className="text-sm text-ink-muted max-w-xl">
+            كل عمليات محلك تحت سيطرتك المباشرة: مبيعات، تكلفة حقيقية، مخزون دقيق، وتقفيل الدرج بالجنيه المصري.
+          </p>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {can('pos.view') && can('pos.create') && (
-              <Link href="/sales/new">
-                <Button size="xl" variant="primary" className="shadow-accent font-bold">
-                  <ShoppingCart strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
-                  <span>فاتورة بيع سريعة</span>
-                </Button>
-              </Link>
-            )}
-            {can('drawer.view') && (
-              <Link href="/drawer">
-                <Button
-                  size="xl"
-                  variant="outline"
-                  className="border-oatmeal/40 bg-abyssal/40 text-palladian hover:bg-abyssal/75 hover:border-flame font-semibold"
-                >
-                  <Vault strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-flame" />
-                  <span>{activeDrawer ? 'إدارة الدرج' : 'فتح الوردية'}</span>
-                </Button>
-              </Link>
-            )}
-          </div>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          {can('pos.view') && can('pos.create') && (
+            <Link href="/sales/new">
+              <Button size="md" variant="primary">
+                <ShoppingCart strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                <span>فاتورة بيع سريعة</span>
+              </Button>
+            </Link>
+          )}
+          {can('drawer.view') && (
+            <Link href="/drawer">
+              <Button size="md" variant="secondary">
+                <Vault strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-primary" />
+                <span>{activeDrawer ? 'إدارة الدرج' : 'فتح الوردية'}</span>
+              </Button>
+            </Link>
+          )}
         </div>
       </div>
 
-      {/* المؤشرات المالية الرئيسية الأربعة (KPIs) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-5">
-        {/* 1. مبيعات اليوم */}
-        <Card className="hover:border-flame transition-colors">
-          <CardContent className="p-4 sm:p-5">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-ink-muted">مبيعات اليوم</span>
-              <div className="w-9 h-9 rounded-xl bg-flame/25 text-abyssal dark:text-flame flex items-center justify-center">
-                <TrendingUp strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
-              </div>
+      {/* صف الإحصائيات الرئيسي: بطاقة مميزة بتدرج برتقالي + البطاقات البيضاء */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+        {/* 1. مبيعات اليوم (البطاقة المميزة بالتدرج البرتقالي ونص أبيض) */}
+        <div className="shafra-stat-highlight p-5 sm:p-6 flex flex-col justify-between gap-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-label font-semibold uppercase tracking-label text-primary-fg/85">
+              مبيعات اليوم
+            </span>
+            <div className="w-9 h-9 rounded-control bg-primary-fg/15 text-primary-fg flex items-center justify-center shrink-0">
+              <TrendingUp strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
             </div>
-            <div className="text-lg sm:text-2xl font-black text-ink-kpi">
-              <AnimatedNumber value={todaySalesTotal} />
-            </div>
-            <p className="text-xs text-ink-muted mt-1">
-              عدد الفواتير: <span className="font-bold text-ink-strong">{todaySalesInvoices.length}</span>
-            </p>
-          </CardContent>
-        </Card>
+          </div>
+          <div className="text-2xl sm:text-3xl font-bold text-primary-fg tracking-tight">
+            <AnimatedNumber value={todaySalesTotal} />
+          </div>
+          <p className="text-label text-primary-fg/85">
+            عدد الفواتير: <span className="font-bold text-primary-fg">{todaySalesInvoices.length}</span>
+          </p>
+        </div>
 
-        {/* 2. مجمل الربح (للمصرح لهم برؤية التكلفة والأرباح فقط) */}
+        {/* 2. مجمل الربح أو الأصناف المتوفرة */}
         {can('finance.view_cost_profit') ? (
-          <Card className="hover:border-success-border transition-colors">
-            <CardContent className="p-4 sm:p-5">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-ink-muted">مجمل ربح اليوم</span>
-                <div className="w-9 h-9 rounded-xl bg-success-bg text-success flex items-center justify-center">
-                  <DollarSign strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
+          <Card>
+            <CardContent className="p-5 sm:p-6 flex flex-col justify-between gap-3 h-full">
+              <div className="flex items-center justify-between gap-2">
+                <span className="shafra-label">مجمل ربح اليوم</span>
+                <div className="w-9 h-9 rounded-control bg-success-bg text-success flex items-center justify-center shrink-0">
+                  <DollarSign strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
                 </div>
               </div>
-              <div className="text-lg sm:text-2xl font-black text-success">
+              <div className="text-2xl sm:text-3xl font-bold text-ink-kpi tracking-tight">
                 <AnimatedNumber value={todayGrossProfit} />
               </div>
-              <p className="text-xs text-ink-muted mt-1">
+              <p className="text-label text-ink-muted">
                 الهامش:{' '}
-                <span className="font-bold text-success">
+                <span className="font-semibold text-success">
                   {todaySalesTotal > 0 ? formatPercent((todayGrossProfit / todaySalesTotal) * 100) : '0%'}
                 </span>
               </p>
             </CardContent>
           </Card>
         ) : (
-          <Card className="hover:border-line transition-colors">
-            <CardContent className="p-4 sm:p-5">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-xs font-bold text-ink-muted">الأصناف المتوفرة</span>
-                <div className="w-9 h-9 rounded-xl bg-surface-alt text-ink-strong flex items-center justify-center">
-                  <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
+          <Card>
+            <CardContent className="p-5 sm:p-6 flex flex-col justify-between gap-3 h-full">
+              <div className="flex items-center justify-between gap-2">
+                <span className="shafra-label">الأصناف المتوفرة</span>
+                <div className="w-9 h-9 rounded-control bg-surface-alt text-ink-strong flex items-center justify-center shrink-0">
+                  <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
                 </div>
               </div>
-              <div className="text-lg sm:text-2xl font-black text-ink-kpi">
+              <div className="text-2xl sm:text-3xl font-bold text-ink-kpi tracking-tight">
                 <AnimatedNumber value={products.length} formatter={(n) => `${Math.round(n)} صنف`} />
               </div>
-              <p className="text-xs text-ink-muted mt-1">
-                نواقص: <span className="font-bold text-warning">{lowStockProducts.length}</span>
+              <p className="text-label text-ink-muted">
+                نواقص: <span className="font-semibold text-warning">{lowStockProducts.length}</span>
               </p>
             </CardContent>
           </Card>
         )}
 
         {/* 3. مصروفات اليوم */}
-        <Card className="hover:border-danger-border transition-colors">
-          <CardContent className="p-4 sm:p-5">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-ink-muted">مصروفات اليوم</span>
-              <div className="w-9 h-9 rounded-xl bg-danger-bg text-danger-text flex items-center justify-center">
-                <Receipt strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
+        <Card>
+          <CardContent className="p-5 sm:p-6 flex flex-col justify-between gap-3 h-full">
+            <div className="flex items-center justify-between gap-2">
+              <span className="shafra-label">مصروفات اليوم</span>
+              <div className="w-9 h-9 rounded-control bg-danger-bg text-danger-text flex items-center justify-center shrink-0">
+                <Receipt strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-lg sm:text-2xl font-black text-danger-text">
+            <div className="text-2xl sm:text-3xl font-bold text-ink-kpi tracking-tight">
               <AnimatedNumber value={todayExpensesTotal} />
             </div>
-            <p className="text-xs text-ink-muted mt-1">
-              عدد البنود: <span className="font-bold text-ink-strong">{todayExpenses.length} مصروفات</span>
+            <p className="text-label text-ink-muted">
+              عدد البنود: <span className="font-semibold text-ink-strong">{todayExpenses.length} مصروفات</span>
             </p>
           </CardContent>
         </Card>
 
         {/* 4. نقدية الدرج الحالي */}
-        <Card className="hover:border-warning-border transition-colors">
-          <CardContent className="p-4 sm:p-5">
-            <div className="flex items-center justify-between mb-2">
-              <span className="text-xs font-bold text-ink-muted">نقدية الدرج (كاش)</span>
-              <div className="w-9 h-9 rounded-xl bg-warning-bg text-warning flex items-center justify-center">
-                <Vault strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
+        <Card>
+          <CardContent className="p-5 sm:p-6 flex flex-col justify-between gap-3 h-full">
+            <div className="flex items-center justify-between gap-2">
+              <span className="shafra-label">نقدية الدرج (كاش)</span>
+              <div className="w-9 h-9 rounded-control bg-primary-tint text-primary flex items-center justify-center shrink-0">
+                <Vault strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-lg sm:text-2xl font-black text-ink-kpi">
+            <div className="text-2xl sm:text-3xl font-bold text-ink-kpi tracking-tight">
               <AnimatedNumber value={currentDrawerCash} />
             </div>
-            <p className="text-xs text-ink-muted mt-1 flex items-center gap-1">
+            <p className="text-label text-ink-muted flex items-center gap-1">
               الحالة:{' '}
               {activeDrawer ? (
-                <span className="text-success font-bold">مفتوح ومسجل</span>
+                <span className="text-success font-semibold">مفتوح ومسجل</span>
               ) : (
-                <span className="text-warning font-bold">مقفل</span>
+                <span className="text-warning font-semibold">مقفل</span>
               )}
             </p>
           </CardContent>
@@ -236,23 +225,23 @@ export default function HomePage() {
 
       {/* شريط التنبيهات الذكية */}
       {(lowStockProducts.length > 0 || overCreditCustomers.length > 0 || owedSuppliers.length > 0) && (
-        <div className="space-y-2.5">
-          <h3 className="text-sm font-bold text-ink-strong flex items-center gap-2">
-            <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-truffle dark:text-flame" />
+        <div className="space-y-3">
+          <h3 className="shafra-label flex items-center gap-2">
+            <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-primary" />
             <span>تنبيهات المحل العاجلة</span>
           </h3>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {lowStockProducts.length > 0 ? (
               <Link href="/products?filter=low-stock">
-                <div className="p-3.5 rounded-2xl bg-warning-bg border border-warning-border hover:border-flame transition-colors flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-flame text-abyssal flex items-center justify-center shrink-0">
+                <div className="shafra-card p-4 hover:border-primary transition-colors flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-control bg-primary-tint text-primary flex items-center justify-center shrink-0">
                     <Boxes strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-bold text-ink-strong">نواقص المخزون</p>
-                    <p className="text-xs text-warning truncate mt-0.5">
-                      {lowStockProducts.length} أصناف وصلت أو نزلت عن حد الطلب!
+                    <p className="text-sm font-bold text-ink-strong">نواقص المخزون</p>
+                    <p className="text-label text-ink-muted truncate mt-0.5">
+                      {lowStockProducts.length} أصناف وصلت أو نزلت عن حد الطلب
                     </p>
                   </div>
                 </div>
@@ -261,14 +250,14 @@ export default function HomePage() {
 
             {overCreditCustomers.length > 0 ? (
               <Link href="/customers">
-                <div className="p-3.5 rounded-2xl bg-danger-bg border border-danger-border hover:border-truffle transition-colors flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-truffle text-truffle-ink flex items-center justify-center shrink-0">
+                <div className="shafra-card p-4 hover:border-danger-border transition-colors flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-control bg-danger-bg text-danger-text flex items-center justify-center shrink-0">
                     <Users strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-bold text-ink-strong">تجاوز حد الائتمان</p>
-                    <p className="text-xs text-danger-text truncate mt-0.5">
-                      {overCreditCustomers.length} عميل تجاوزوا سقف الدين المسموح!
+                    <p className="text-sm font-bold text-ink-strong">تجاوز حد الائتمان</p>
+                    <p className="text-label text-danger-text truncate mt-0.5">
+                      {overCreditCustomers.length} عميل تجاوزوا سقف الدين المسموح
                     </p>
                   </div>
                 </div>
@@ -277,13 +266,13 @@ export default function HomePage() {
 
             {owedSuppliers.length > 0 ? (
               <Link href="/suppliers">
-                <div className="p-3.5 rounded-2xl bg-info-bg border border-info-border hover:border-fantastic transition-colors flex items-start gap-3">
-                  <div className="w-8 h-8 rounded-xl bg-fantastic text-palladian flex items-center justify-center shrink-0">
+                <div className="shafra-card p-4 hover:border-info-border transition-colors flex items-start gap-3">
+                  <div className="w-9 h-9 rounded-control bg-info-bg text-info flex items-center justify-center shrink-0">
                     <Truck strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs font-bold text-ink-strong">مستحقات الموردين</p>
-                    <p className="text-xs text-ink truncate mt-0.5">
+                    <p className="text-sm font-bold text-ink-strong">مستحقات الموردين</p>
+                    <p className="text-label text-ink-muted truncate mt-0.5">
                       إجمالي {formatCurrency(totalSuppliersOwed)} لـ {owedSuppliers.length} موردين
                     </p>
                   </div>
@@ -295,44 +284,44 @@ export default function HomePage() {
       )}
 
       {/* بطاقة تفصيلية دائمة لنواقص المخزون */}
-      <Card className={lowStockProducts.length > 0 ? 'border-warning-border bg-warning-bg/40' : 'border-success-border bg-success-bg/40'}>
-        <CardHeader className="pb-2">
-          <div className="flex items-center justify-between w-full">
-            <CardTitle className="text-sm sm:text-base flex items-center gap-2">
+      <Card>
+        <CardHeader>
+          <div className="flex items-center justify-between w-full gap-3 flex-wrap">
+            <CardTitle className="flex items-center gap-2">
               <Boxes
                 strokeWidth={ICON_TOKENS.strokeWidth}
-                className={`w-5 h-5 ${lowStockProducts.length > 0 ? 'text-warning' : 'text-success'}`}
+                className={`w-5 h-5 ${lowStockProducts.length > 0 ? 'text-primary' : 'text-success'}`}
               />
               <span>بطاقة تنبيه نواقص المخزون</span>
-              <Badge variant={lowStockProducts.length > 0 ? 'warning' : 'success'}>
+              <Badge variant={lowStockProducts.length > 0 ? 'pending' : 'paid'}>
                 {lowStockProducts.length > 0 ? `${lowStockProducts.length} صنف ناقص` : 'المخزون آمن'}
               </Badge>
             </CardTitle>
-            <Link href="/products?filter=low-stock" className="text-xs text-danger-text dark:text-flame font-bold hover:underline">
+            <Link href="/products?filter=low-stock" className="text-label text-primary font-semibold hover:underline">
               عرض الكل
             </Link>
           </div>
         </CardHeader>
-        <CardContent className="p-4 pt-2">
+        <CardContent>
           {lowStockProducts.length === 0 ? (
-            <p className="text-xs text-success font-medium">
+            <p className="text-sm text-success font-medium">
               جميع الأصناف المتوفرة تتجاوز حد التنبيه الأدنى حالياً.
             </p>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {lowStockProducts.slice(0, 6).map((prod) => (
                 <Link
                   key={prod.id}
                   href="/products?filter=low-stock"
-                  className="p-3 rounded-xl bg-surface border border-warning-border hover:border-flame transition-colors flex items-center justify-between gap-2"
+                  className="p-3 rounded-control bg-surface-alt border border-line hover:border-primary transition-colors flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
-                    <p className="text-xs font-bold text-ink-strong truncate">{prod.name}</p>
-                    <p className="text-[11px] text-ink-muted">
+                    <p className="text-sm font-semibold text-ink-strong truncate">{prod.name}</p>
+                    <p className="text-label text-ink-muted">
                       حد التنبيه: {prod.minStockAlert} {prod.unit}
                     </p>
                   </div>
-                  <Badge variant={prod.currentStock <= 0 ? 'danger' : 'warning'} className="shrink-0 font-mono">
+                  <Badge variant={prod.currentStock <= 0 ? 'cancelled' : 'pending'} className="shrink-0 font-mono">
                     متاح: {prod.currentStock}
                   </Badge>
                 </Link>
@@ -342,19 +331,18 @@ export default function HomePage() {
         </CardContent>
       </Card>
 
-      {/* شبكة الإجراءات السريعة عريضة اللمس (مفلترة حسب الصلاحيات) */}
+      {/* شبكة الإجراءات السريعة */}
       <div className="space-y-3">
-        <h3 className="text-sm font-bold text-ink-strong">إجراءات سريعة</h3>
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        <h3 className="shafra-label">إجراءات سريعة</h3>
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
           {can('pos.view') && can('pos.create') && (
             <Link href="/sales/new">
               <Button
-                variant="outline"
-                size="lg"
-                className="w-full h-20 flex-col gap-2 bg-surface hover:border-flame hover:bg-flame/15 text-ink-strong rounded-2xl"
+                variant="secondary"
+                className="w-full h-20 flex-col gap-2 bg-surface hover:border-primary hover:bg-primary-tint/50 rounded-card"
               >
-                <ShoppingCart strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-truffle dark:text-flame" />
-                <span className="text-xs font-bold">فاتورة بيع</span>
+                <ShoppingCart strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-primary" />
+                <span className="text-label font-semibold">فاتورة بيع</span>
               </Button>
             </Link>
           )}
@@ -362,12 +350,11 @@ export default function HomePage() {
           {can('products.view') && (
             <Link href="/products">
               <Button
-                variant="outline"
-                size="lg"
-                className="w-full h-20 flex-col gap-2 bg-surface hover:border-flame hover:bg-flame/15 text-ink-strong rounded-2xl"
+                variant="secondary"
+                className="w-full h-20 flex-col gap-2 bg-surface hover:border-primary hover:bg-primary-tint/50 rounded-card"
               >
-                <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-ink-strong" />
-                <span className="text-xs font-bold">إضافة صنف</span>
+                <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-ink-strong" />
+                <span className="text-label font-semibold">إضافة صنف</span>
               </Button>
             </Link>
           )}
@@ -375,12 +362,11 @@ export default function HomePage() {
           {can('expenses.view') && (
             <Link href="/expenses">
               <Button
-                variant="outline"
-                size="lg"
-                className="w-full h-20 flex-col gap-2 bg-surface hover:border-flame hover:bg-flame/15 text-ink-strong rounded-2xl"
+                variant="secondary"
+                className="w-full h-20 flex-col gap-2 bg-surface hover:border-primary hover:bg-primary-tint/50 rounded-card"
               >
-                <Receipt strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-danger-text" />
-                <span className="text-xs font-bold">صرف مصروف</span>
+                <Receipt strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-danger-text" />
+                <span className="text-label font-semibold">صرف مصروف</span>
               </Button>
             </Link>
           )}
@@ -388,39 +374,40 @@ export default function HomePage() {
           {can('inventory.view') && (
             <Link href="/inventory">
               <Button
-                variant="outline"
-                size="lg"
-                className="w-full h-20 flex-col gap-2 bg-surface hover:border-flame hover:bg-flame/15 text-ink-strong rounded-2xl"
+                variant="secondary"
+                className="w-full h-20 flex-col gap-2 bg-surface hover:border-primary hover:bg-primary-tint/50 rounded-card"
               >
-                <Boxes strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-success" />
-                <span className="text-xs font-bold">جرد المخزن</span>
+                <Boxes strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-success" />
+                <span className="text-label font-semibold">جرد المخزن</span>
               </Button>
             </Link>
           )}
 
           {can('drawer.view') && (
-            <Link href="/drawer" className="col-span-2 sm:col-span-1">
+            <Link href="/drawer">
               <Button
-                variant="outline"
-                size="lg"
-                className="w-full h-20 flex-col gap-2 bg-surface hover:border-flame hover:bg-flame/15 text-ink-strong rounded-2xl"
+                variant="secondary"
+                className="w-full h-20 flex-col gap-2 bg-surface hover:border-primary hover:bg-primary-tint/50 rounded-card"
               >
-                <Vault strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-warning" />
-                <span className="text-xs font-bold">تقفيل الدرج</span>
+                <Vault strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-primary" />
+                <span className="text-label font-semibold">تقفيل الدرج</span>
               </Button>
             </Link>
           )}
         </div>
       </div>
 
-      {/* آخر العمليات اليومية */}
+      {/* بطاقة جدول آخر العمليات الفورية */}
       <Card>
         <CardHeader>
-          <CardTitle>آخر العمليات الفورية</CardTitle>
+          <div>
+            <p className="shafra-label">النشاط الأخير</p>
+            <CardTitle className="mt-0.5">آخر العمليات الفورية</CardTitle>
+          </div>
           <Link href="/sales">
-            <Button variant="ghost" size="sm" className="text-xs text-danger-text dark:text-flame font-bold">
+            <Button variant="ghost" size="sm" className="text-primary">
               <span>عرض كل الفواتير</span>
-              <ChevronLeft strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 mr-1" />
+              <ChevronLeft strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
             </Button>
           </Link>
         </CardHeader>
@@ -430,46 +417,65 @@ export default function HomePage() {
               لا توجد عمليات مسجلة اليوم حتى الآن. ابدأ بإنشاء فاتورة بيع جديدة!
             </div>
           ) : (
-            <div className="divide-y divide-divider">
-              {recentActivities.map((act) => (
-                <div key={act.id} className="p-4 flex items-center justify-between hover:bg-surface-alt/60 transition-colors">
-                  <div className="flex items-center gap-3">
-                    <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center font-bold ${
-                        act.type === 'sale'
-                          ? 'bg-success-bg text-success'
-                          : 'bg-danger-bg text-danger-text'
-                      }`}
-                    >
-                      {act.type === 'sale' ? (
-                        <ArrowDownRight strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
-                      ) : (
-                        <ArrowUpRight strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
-                      )}
-                    </div>
-                    <div>
-                      <p className="text-sm font-bold text-ink-strong">{act.title}</p>
-                      <p className="text-xs text-ink-muted">{act.subtitle}</p>
-                    </div>
-                  </div>
-                  <div className="text-left">
-                    <p
-                      className={`text-sm font-black ${
-                        act.type === 'sale' ? 'text-success' : 'text-danger-text'
-                      }`}
-                    >
-                      {act.type === 'sale' ? '+' : '-'}
-                      {formatCurrency(act.amount)}
-                    </p>
-                    <p className="text-[11px] text-ink-muted">
-                      {new Date(act.time).toLocaleTimeString('ar-EG', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </p>
-                  </div>
-                </div>
-              ))}
+            <div className="overflow-x-auto">
+              <table className="w-full text-right text-sm">
+                <thead>
+                  <tr>
+                    <th className="px-5 py-3">العملية</th>
+                    <th className="px-5 py-3">النوع</th>
+                    <th className="px-5 py-3">الوقت</th>
+                    <th className="px-5 py-3 text-left">القيمة</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentActivities.map((act) => (
+                    <tr key={act.id}>
+                      <td className="px-5 py-3.5">
+                        <div className="flex items-center gap-3">
+                          <div
+                            className={`w-9 h-9 rounded-control flex items-center justify-center shrink-0 ${
+                              act.type === 'sale'
+                                ? 'bg-success-bg text-success'
+                                : 'bg-danger-bg text-danger-text'
+                            }`}
+                          >
+                            {act.type === 'sale' ? (
+                              <ArrowDownRight strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                            ) : (
+                              <ArrowUpRight strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-ink-strong truncate">{act.title}</p>
+                            <p className="text-label text-ink-muted truncate">{act.subtitle}</p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5">
+                        <Badge variant={act.type === 'sale' ? 'paid' : 'cancelled'}>
+                          {act.type === 'sale' ? 'بيع' : 'مصروف'}
+                        </Badge>
+                      </td>
+                      <td className="px-5 py-3.5 text-label text-ink-muted whitespace-nowrap">
+                        {new Date(act.time).toLocaleTimeString('ar-EG', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </td>
+                      <td className="px-5 py-3.5 text-left whitespace-nowrap">
+                        <span
+                          className={`text-sm font-bold font-mono ${
+                            act.type === 'sale' ? 'text-success' : 'text-danger-text'
+                          }`}
+                        >
+                          {act.type === 'sale' ? '+' : '-'}
+                          {formatCurrency(act.amount)}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
         </CardContent>

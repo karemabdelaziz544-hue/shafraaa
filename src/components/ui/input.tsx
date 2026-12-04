@@ -14,7 +14,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
     return (
       <div className="w-full space-y-1.5 text-right">
         {label && (
-          <label htmlFor={inputId} className="block text-xs font-bold text-ink">
+          <label htmlFor={inputId} className="block shafra-label">
             {label}
           </label>
         )}
@@ -22,16 +22,16 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           id={inputId}
           ref={ref}
           className={cn(
-            'w-full h-11 px-3.5 rounded-xl border border-line bg-surface text-ink-strong text-sm placeholder:text-ink-muted transition-colors focus:border-flame focus:outline-none focus:ring-2 focus:ring-flame/30 disabled:bg-oatmeal/45 disabled:opacity-65',
+            'shafra-input w-full px-3.5 disabled:opacity-60 disabled:cursor-not-allowed',
             error && 'border-danger focus:border-danger focus:ring-danger/25',
             className
           )}
           {...props}
         />
         {error ? (
-          <p className="text-xs font-medium text-danger-text">{error}</p>
+          <p className="text-label font-medium text-danger-text">{error}</p>
         ) : helperText ? (
-          <p className="text-xs text-ink-muted">{helperText}</p>
+          <p className="text-label text-ink-muted">{helperText}</p>
         ) : null}
       </div>
     );

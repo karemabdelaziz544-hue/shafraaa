@@ -485,7 +485,7 @@ export default function UsersPermissionsPage() {
           onClick={() => setActiveTab('users')}
           className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
             activeTab === 'users'
-              ? 'bg-flame text-abyssal shadow-sm'
+              ? 'bg-primary text-primary-fg shadow-sm'
               : 'text-ink-muted hover:text-ink-strong'
           }`}
         >
@@ -496,7 +496,7 @@ export default function UsersPermissionsPage() {
           onClick={() => setActiveTab('roles')}
           className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
             activeTab === 'roles'
-              ? 'bg-flame text-abyssal shadow-sm'
+              ? 'bg-primary text-primary-fg shadow-sm'
               : 'text-ink-muted hover:text-ink-strong'
           }`}
         >
@@ -670,7 +670,7 @@ export default function UsersPermissionsPage() {
                   onClick={() => setSelectedMatrixRole(rk)}
                   className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
                     selectedMatrixRole === rk
-                      ? 'bg-flame border-flame text-abyssal'
+                      ? 'bg-primary border-primary text-primary-fg'
                       : 'bg-surface-alt border-line text-ink hover:bg-oatmeal/40'
                   }`}
                 >
@@ -778,7 +778,7 @@ export default function UsersPermissionsPage() {
                 onClick={() => setCreateMode('password')}
                 className={`p-2.5 rounded-xl border text-xs font-bold ${
                   createMode === 'password'
-                    ? 'bg-flame border-flame text-abyssal'
+                    ? 'bg-primary border-primary text-primary-fg'
                     : 'bg-surface-alt border-line text-ink'
                 }`}
               >
@@ -789,7 +789,7 @@ export default function UsersPermissionsPage() {
                 onClick={() => setCreateMode('invite')}
                 className={`p-2.5 rounded-xl border text-xs font-bold ${
                   createMode === 'invite'
-                    ? 'bg-flame border-flame text-abyssal'
+                    ? 'bg-primary border-primary text-primary-fg'
                     : 'bg-surface-alt border-line text-ink'
                 }`}
               >
@@ -952,7 +952,7 @@ export default function UsersPermissionsPage() {
                                       ? 'bg-success-bg border-success-border text-success'
                                       : opt.val === 'deny'
                                       ? 'bg-danger-bg border-danger-border text-danger-text'
-                                      : 'bg-flame border-flame text-abyssal'
+                                      : 'bg-primary border-primary text-primary-fg'
                                     : 'bg-surface border-line text-ink-muted hover:text-ink-strong'
                                 }`}
                               >

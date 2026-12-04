@@ -240,7 +240,7 @@ export default function ReportsPage() {
             onClick={() => setSelectedPeriod('month')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
               selectedPeriod === 'month'
-                ? 'bg-flame text-abyssal border-flame'
+                ? 'bg-primary text-primary-fg border-flame'
                 : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
             }`}
           >
@@ -250,7 +250,7 @@ export default function ReportsPage() {
             onClick={() => setSelectedPeriod('year')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
               selectedPeriod === 'year'
-                ? 'bg-flame text-abyssal border-flame'
+                ? 'bg-primary text-primary-fg border-flame'
                 : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
             }`}
           >
@@ -260,7 +260,7 @@ export default function ReportsPage() {
             onClick={() => setSelectedPeriod('all')}
             className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
               selectedPeriod === 'all'
-                ? 'bg-flame text-abyssal border-flame'
+                ? 'bg-primary text-primary-fg border-flame'
                 : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
             }`}
           >
