@@ -95,37 +95,42 @@ export default function SuppliersPage() {
   const [purchaseData, setPurchaseData] = useState<{
     items: PurchaseLineFormItem[];
     paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'bank';
-    paidAmount: number;
-    isPaidAmountManual: boolean;
+    paidAmountInput: string;
     notes: string;
     invoicePhotoUrl: string | null;
   }>({
     items: [{ isNew: false, productId: '', productName: '', quantity: 1, unitCost: 0, salePrice: 0 }],
     paymentMethod: 'cash',
-    paidAmount: 0,
-    isPaidAmountManual: false,
+    paidAmountInput: '',
     notes: '',
     invoicePhotoUrl: null,
   });
 
-  const calculatedSubtotal = purchaseData.items.reduce(
-    (sum, item) => sum + item.quantity * (item.unitCost || 0),
-    0
+  const calculatedSubtotal = Number(
+    purchaseData.items
+      .reduce((sum, item) => sum + item.quantity * (item.unitCost || 0), 0)
+      .toFixed(2)
   );
+
+  const effectivePaidAmount =
+    purchaseData.paymentMethod === 'credit'
+      ? 0
+      : purchaseData.paidAmountInput.trim() === ''
+      ? 0
+      : Number(
+          Math.min(
+            calculatedSubtotal,
+            Math.max(0, parseFloat(purchaseData.paidAmountInput) || 0)
+          ).toFixed(2)
+        );
 
   const updatePurchaseItem = (idx: number, updates: Partial<PurchaseLineFormItem>) => {
     const newItems = [...purchaseData.items];
     newItems[idx] = { ...newItems[idx], ...updates };
-
-    const newSubtotal = newItems.reduce(
-      (sum, item) => sum + item.quantity * (item.unitCost || 0),
-      0
-    );
-
+    // لا نُغيّر المبلغ المسدد تلقائياً أبداً حتى لا نُبدّل اختيار المستخدم (مثل 0 أو آجل)
     setPurchaseData((prev) => ({
       ...prev,
       items: newItems,
-      paidAmount: prev.isPaidAmountManual ? prev.paidAmount : newSubtotal,
     }));
   };
 
@@ -141,14 +146,9 @@ export default function SuppliersPage() {
 
   const removePurchaseLine = (idx: number) => {
     const newItems = purchaseData.items.filter((_, i) => i !== idx);
-    const newSubtotal = newItems.reduce(
-      (sum, item) => sum + item.quantity * (item.unitCost || 0),
-      0
-    );
     setPurchaseData((prev) => ({
       ...prev,
       items: newItems,
-      paidAmount: prev.isPaidAmountManual ? prev.paidAmount : newSubtotal,
     }));
   };
 
@@ -238,6 +238,20 @@ export default function SuppliersPage() {
       return;
     }
 
+    if (purchaseData.paymentMethod !== 'credit' && purchaseData.paidAmountInput.trim() === '') {
+      alert('يرجى إدخال المبلغ المسدد فعلياً (أو اضغط «سداد كامل» / «آجل (0)»).');
+      return;
+    }
+
+    const parsedPaid =
+      purchaseData.paymentMethod === 'credit'
+        ? 0
+        : parseFloat(purchaseData.paidAmountInput);
+    if (!Number.isFinite(parsedPaid) || parsedPaid < 0) {
+      alert('أدخل مبلغاً مسدداً صحيحاً (0 أو أكثر).');
+      return;
+    }
+
     purchaseLockRef.current = true;
     setPurchaseSaveState('saving');
     const res = await createPurchaseInvoice({
@@ -252,7 +266,7 @@ export default function SuppliersPage() {
         salePrice: item.isNew ? item.salePrice : undefined,
       })),
       paymentMethod: purchaseData.paymentMethod,
-      paidAmount: purchaseData.paidAmount,
+      paidAmount: parsedPaid,
       invoicePhotoUrl: purchaseData.invoicePhotoUrl,
       notes: purchaseData.notes,
     });
@@ -271,8 +285,7 @@ export default function SuppliersPage() {
       setPurchaseData({
         items: [{ isNew: false, productId: '', productName: '', quantity: 1, unitCost: 0, salePrice: 0 }],
         paymentMethod: 'cash',
-        paidAmount: 0,
-        isPaidAmountManual: false,
+        paidAmountInput: '',
         notes: '',
         invoicePhotoUrl: null,
       });
@@ -284,8 +297,7 @@ export default function SuppliersPage() {
     setPurchaseData({
       items: [{ isNew: false, productId: '', productName: '', quantity: 1, unitCost: 0, salePrice: 0 }],
       paymentMethod: 'cash',
-      paidAmount: 0,
-      isPaidAmountManual: false,
+      paidAmountInput: '',
       notes: '',
       invoicePhotoUrl: null,
     });
@@ -1049,14 +1061,14 @@ export default function SuppliersPage() {
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
+                        disabled={purchaseData.paymentMethod === 'credit'}
                         onClick={() =>
                           setPurchaseData({
                             ...purchaseData,
-                            paidAmount: calculatedSubtotal,
-                            isPaidAmountManual: true,
+                            paidAmountInput: String(calculatedSubtotal),
                           })
                         }
-                        className="text-[10px] text-truffle dark:text-flame hover:underline font-bold"
+                        className="text-[10px] text-truffle dark:text-flame hover:underline font-bold disabled:opacity-40"
                       >
                         سداد كامل
                       </button>
@@ -1066,8 +1078,7 @@ export default function SuppliersPage() {
                         onClick={() =>
                           setPurchaseData({
                             ...purchaseData,
-                            paidAmount: 0,
-                            isPaidAmountManual: true,
+                            paidAmountInput: '0',
                           })
                         }
                         className="text-[10px] text-ink-muted hover:underline"
@@ -1080,18 +1091,23 @@ export default function SuppliersPage() {
                     type="number"
                     step="0.01"
                     min="0"
-                    value={purchaseData.paidAmount}
+                    max={calculatedSubtotal > 0 ? calculatedSubtotal : undefined}
+                    required={purchaseData.paymentMethod !== 'credit'}
+                    disabled={purchaseData.paymentMethod === 'credit'}
+                    value={purchaseData.paymentMethod === 'credit' ? '0' : purchaseData.paidAmountInput}
+                    placeholder="اكتب المبلغ المسدد فعلياً (مثال: 0)"
                     onChange={(e) =>
                       setPurchaseData({
                         ...purchaseData,
-                        paidAmount: parseFloat(e.target.value) || 0,
-                        isPaidAmountManual: true,
+                        paidAmountInput: e.target.value,
                       })
                     }
-                    className="w-full h-11 px-3 text-sm border border-line rounded-xl font-black text-success bg-surface focus:outline-none focus:border-flame"
+                    className="w-full h-11 px-3 text-sm border border-line rounded-xl font-black text-success bg-surface focus:outline-none focus:border-flame disabled:opacity-60 disabled:bg-surface-alt"
                   />
                   <p className="text-[10px] text-ink-muted mt-0.5">
-                    يقترح النظام الإجمالي تلقائياً، ويمكنك كتابة أي مبلغ مسدد فعلياً
+                    {purchaseData.paymentMethod === 'credit'
+                      ? 'آجل بالكامل: المسدد 0 ج.م وكامل الفاتورة يُسجَّل ديناً على حساب المورد بدون تحريك الدرج.'
+                      : 'اكتب المبلغ المسدد فعلياً فقط (0 للآجل، أو جزئي، أو اضغط سداد كامل).'}
                   </p>
                 </div>
 
@@ -1099,9 +1115,19 @@ export default function SuppliersPage() {
                   <label className="text-xs font-bold text-ink block mb-1">طريقة السداد</label>
                   <select
                     value={purchaseData.paymentMethod}
-                    onChange={(e: any) =>
-                      setPurchaseData({ ...purchaseData, paymentMethod: e.target.value })
-                    }
+                    onChange={(e: any) => {
+                      const nextMethod = e.target.value as
+                        | 'cash'
+                        | 'wallet'
+                        | 'instapay'
+                        | 'credit'
+                        | 'bank';
+                      setPurchaseData((prev) => ({
+                        ...prev,
+                        paymentMethod: nextMethod,
+                        paidAmountInput: nextMethod === 'credit' ? '0' : prev.paidAmountInput,
+                      }));
+                    }}
                     className="w-full h-11 px-3 text-xs border border-line rounded-xl bg-surface text-ink-strong font-bold focus:outline-none focus:border-flame"
                   >
                     <option value="cash">نقدًا من الدرج (كاش يخصم من الوردية)</option>
@@ -1116,7 +1142,7 @@ export default function SuppliersPage() {
               <div className="flex justify-between items-center text-xs font-black pt-2 border-t border-divider text-ink-strong">
                 <span>المتبقي دين يسجل على حساب المورد:</span>
                 <span className="font-mono text-sm text-danger-text">
-                  {formatCurrency(Math.max(0, calculatedSubtotal - purchaseData.paidAmount))}
+                  {formatCurrency(Math.max(0, calculatedSubtotal - effectivePaidAmount))}
                 </span>
               </div>
             </div>

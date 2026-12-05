@@ -21,6 +21,7 @@ function loadTsModule(relPath) {
 }
 
 const closing = loadTsModule('src/lib/closing.ts');
+const calculations = loadTsModule('src/lib/calculations.ts');
 
 test('متوسط التكلفة المرجح حتى تاريخ البيع وعدم تخمين الأصناف بلا تكلفة (closing)', () => {
   const purchases = [
@@ -347,7 +348,7 @@ test('قائمة الدخل تحتوي تكلفة المرتبات الكامل�
   assert.strictEqual(draft.totalAlreadyPaid, 7000);
   assert.strictEqual(draft.totalApprovedNet, 8000);
 
-  // 2. قبل الاعتماد: تحذير no_salary ظاهر
+  // 2. قبل الاعتماد: تحذير no_salary ظاهر ولا تدخل المرتبات في التكاليف الثابتة قبل الاعتماد
   const beforePnL = closing.computeMonthlyClosePreview({
     monthKey: '2026-12',
     todayKey: '2026-12-31',
@@ -367,6 +368,8 @@ test('قائمة الدخل تحتوي تكلفة المرتبات الكامل�
   });
   assert.strictEqual(beforePnL.salaryRunStatus, 'pending');
   assert.ok(beforePnL.warnings.some((w) => w.code === 'no_salary'));
+  assert.strictEqual(beforePnL.totalSalaryCostInPnL, 0);
+  assert.strictEqual(beforePnL.fixedCosts, 300); // كهرباء فقط — لا مرتبات قبل اعتماد المسير
 
   // 3. الاعتماد الأول: يكتب مصروف «مرتبات» غير نقدي واحد فقط بالمتبقي المستحق (8000)
   const firstApprove = closing.applySalaryRunApprovalToLocalState({
@@ -489,4 +492,421 @@ test('المصروف غير النقدي (isCash = false) مثل قيد اعتم
   // المصروف غير النقدي لا يغيّر النقدية المتوقعة ولا المصروفات الخارجة من الدرج
   assert.strictEqual(afterSalaryApproval.expensesPaidCash, 150);
   assert.strictEqual(afterSalaryApproval.expectedCash, beforeSalaryApproval.expectedCash);
+});
+
+test('فاتورة المشتريات: آجل بالكامل، دفع جزئي، كاش مع مسدد 0، وكاش كامل (مديونية المورد والدرج)', () => {
+  const baseDrawer = {
+    openingCash: 900,
+    cashSales: 400,
+    cashDebtPayments: 0,
+    cashExpenses: 100,
+    cashSupplierPayments: 0,
+    cashReturns: 0,
+    cashWithdrawals: 0,
+    cashEmployeePayments: 0,
+  };
+
+  // 1. آجل بالكامل (PUR-2026-00004): حتى لو مُرّر 300 خطأً، المسدد = 0، المديونية +300، ولا يتحرك الدرج
+  const fullCredit = calculations.computePurchaseInvoiceSettlement({
+    totalAmount: 300,
+    paymentMethod: 'credit',
+    paidAmount: 300,
+    currentSupplierOwed: 0,
+    drawer: baseDrawer,
+  });
+  assert.strictEqual(fullCredit.paidAmount, 0);
+  assert.strictEqual(fullCredit.remainingAmount, 300);
+  assert.strictEqual(fullCredit.nextSupplierOwed, 300);
+  assert.strictEqual(fullCredit.shouldCreateSupplierPayment, false);
+  assert.strictEqual(fullCredit.drawerCashDeduction, 0);
+  assert.strictEqual(fullCredit.nextDrawerExpectedCash, null);
+
+  // 2. طريقة الدفع كاش مع مبلغ مسدد 0 (PUR-2026-00005): المسدد = 0، المديونية +200، ولا يخصم من الدرج
+  const cashZeroPaid = calculations.computePurchaseInvoiceSettlement({
+    totalAmount: 200,
+    paymentMethod: 'cash',
+    paidAmount: 0,
+    currentSupplierOwed: 300,
+    drawer: baseDrawer,
+  });
+  assert.strictEqual(cashZeroPaid.paidAmount, 0);
+  assert.strictEqual(cashZeroPaid.remainingAmount, 200);
+  assert.strictEqual(cashZeroPaid.nextSupplierOwed, 500);
+  assert.strictEqual(cashZeroPaid.shouldCreateSupplierPayment, false);
+  assert.strictEqual(cashZeroPaid.drawerCashDeduction, 0);
+  assert.strictEqual(cashZeroPaid.nextDrawerExpectedCash, null);
+
+  // 3. سداد جزئي كاش (500 إجمالي، مسدد 150): المديونية +350، الدرج يخصم 150 فقط (1200 - 150 = 1050)
+  const partialCash = calculations.computePurchaseInvoiceSettlement({
+    totalAmount: 500,
+    paymentMethod: 'cash',
+    paidAmount: 150,
+    currentSupplierOwed: 500,
+    drawer: baseDrawer,
+  });
+  assert.strictEqual(partialCash.paidAmount, 150);
+  assert.strictEqual(partialCash.remainingAmount, 350);
+  assert.strictEqual(partialCash.nextSupplierOwed, 850);
+  assert.strictEqual(partialCash.shouldCreateSupplierPayment, true);
+  assert.strictEqual(partialCash.supplierPaymentMethod, 'cash');
+  assert.strictEqual(partialCash.drawerCashDeduction, 150);
+  assert.strictEqual(partialCash.nextDrawerCashSupplierPayments, 150);
+  assert.strictEqual(partialCash.nextDrawerExpectedCash, 1050);
+
+  // 4. سداد كاش كامل (400 إجمالي، مسدد 400): المديونية لا تتغير، الدرج يخصم 400 (1200 - 400 = 800)
+  const fullCash = calculations.computePurchaseInvoiceSettlement({
+    totalAmount: 400,
+    paymentMethod: 'cash',
+    paidAmount: 400,
+    currentSupplierOwed: 850,
+    drawer: baseDrawer,
+  });
+  assert.strictEqual(fullCash.paidAmount, 400);
+  assert.strictEqual(fullCash.remainingAmount, 0);
+  assert.strictEqual(fullCash.nextSupplierOwed, 850);
+  assert.strictEqual(fullCash.shouldCreateSupplierPayment, true);
+  assert.strictEqual(fullCash.drawerCashDeduction, 400);
+  assert.strictEqual(fullCash.nextDrawerExpectedCash, 800);
+});
+
+test('تطابق النقدية بين الدرج والإقفال اليومي (شامل الافتتاح وسلف/رواتب الموظفين) + عدم مطالبة المستخدم بتصحيح على يوم مقفل', () => {
+  // مصدر نقدية واحد: افتتاح 900 + مبيعات كاش 400 - مرتجع كاش 100 - مصروف كاش 185 - موظفين (200 سلفة + 200 راتب = 400) = 615
+  const daily = closing.computeDailyClosePreview({
+    closeDate: '2026-12-05',
+    drawerSessions: [
+      { openedAt: '2026-12-05T08:00:00Z', status: 'open', openingCash: 900, cashDebtPayments: 0 },
+    ],
+    ownerWithdrawals: [],
+    salesInvoices: [
+      { createdAt: '2026-12-05T10:00:00Z', subtotal: 400, totalAmount: 400, paidAmount: 400, paymentMethod: 'cash', status: 'completed' },
+    ],
+    salesReturns: [
+      { createdAt: '2026-12-05T11:00:00Z', refundAmount: 100, refundMethod: 'cash' },
+    ],
+    onlineOrders: [],
+    shippingSettlements: [],
+    expenses: [
+      { date: '2026-12-05', amount: 185, paymentMethod: 'cash', isCash: true },
+    ],
+    supplierPayments: [],
+    employeeTransactions: [
+      { id: 'tx1', employeeId: 'e1', date: '2026-12-05', type: 'advance', amount: 200, note: 'سلفة', createdBy: null, createdAt: '' },
+      { id: 'tx2', employeeId: 'e1', date: '2026-12-05', type: 'salary_payment', amount: 200, note: 'دفعة راتب', createdBy: null, createdAt: '' },
+    ],
+    closingAdjustments: [],
+  });
+
+  const drawerCalc = calculations.calculateDrawerExpectedCash({
+    openingCash: 900,
+    cashSales: 400,
+    cashDebtPayments: 0,
+    cashExpenses: 185,
+    cashSupplierPayments: 0,
+    cashReturns: 100,
+    cashWithdrawals: 0,
+    cashEmployeePayments: 400,
+  });
+
+  assert.strictEqual(daily.openingCash, 900);
+  assert.strictEqual(daily.employeeAdvances, 400);
+  assert.strictEqual(daily.expectedCash, 615);
+  assert.strictEqual(drawerCalc.expectedCash, 615);
+  assert.strictEqual(daily.expectedCash, drawerCalc.expectedCash);
+
+  // عند إقفال يوم اليوم نفسه: رسالة القفل لا تطلب أبداً تسجيل قيد تصحيح بتاريخ اليوم المقفل
+  const todayLock = closing.checkDateLockStatus(
+    '2026-12-05',
+    [{ id: 'dc1', closeDate: '2026-12-05', status: 'closed' }],
+    [],
+    '2026-12-05'
+  );
+  assert.strictEqual(todayLock.locked, true);
+  assert.strictEqual(todayLock.isToday, true);
+  assert.strictEqual(todayLock.reason.includes('قيد تصحيح بتاريخ اليوم'), false);
+  assert.ok(todayLock.reason.includes('إعادة فتح اليوم'));
+});
+
+test('تطابق /reports مع الإقفال الشهري (خصم المرتجعات وعدم إدخال مرتبات قبل الاعتماد) وتجميد المرتبات بعد الاعتماد', () => {
+  const categories = closing.DEFAULT_EXPENSE_CATEGORIES.map((c, i) => ({ ...c, id: `c${i}` }));
+  const products = [
+    { id: 'p1', name: 'منتج فحص', costPrice: 100, extraCost: 0, currentStock: 10 },
+  ];
+  const salesInvoices = [
+    {
+      createdAt: '2026-12-05T10:00:00Z',
+      subtotal: 400,
+      discount: 0,
+      status: 'returned_partial',
+      items: [{ productId: 'p1', productName: 'منتج فحص', quantity: 2.5, discount: 0 }],
+    },
+  ];
+  const salesReturns = [
+    {
+      createdAt: '2026-12-05T12:00:00Z',
+      refundAmount: 250,
+      items: [{ productId: 'p1', quantity: 1.5, condition: 'sellable' }],
+    },
+  ];
+  const employees = [
+    { id: 'e1', name: 'أحمد موظف', phone: '', role: 'بائع', salary: 6000, startDate: '2025-01-01', paydayDay: 1, active: true, note: '', createdAt: '' },
+  ];
+  const preApprovalTx = [
+    { id: 'adv-1', employeeId: 'e1', date: '2026-12-02', type: 'advance', amount: 1000, note: 'سلفة', createdBy: null, createdAt: '' },
+  ];
+  const expenses = [
+    { id: 'exp-1', type: 'variable', category: 'تغليف', amount: 50, paymentMethod: 'cash', isCash: true, date: '2026-12-05', notes: '', createdBy: 'كريم' },
+  ];
+
+  // 1. تطابق تام بين computePeriodPnL (/reports) و computeMonthlyClosePreview (/closing/monthly)
+  const reportsPnL = closing.computePeriodPnL({
+    periodMode: 'month',
+    periodKey: '2026-12',
+    products,
+    salesInvoices,
+    salesReturns,
+    onlineOrders: [],
+    purchaseInvoices: [],
+    stockMovements: [],
+    expenses,
+    expenseCategories: categories,
+    salaryRuns: [],
+  });
+  const monthlyPnL = closing.computeMonthlyClosePreview({
+    monthKey: '2026-12',
+    todayKey: '2026-12-05',
+    dailyCloses: [],
+    products,
+    salesInvoices,
+    salesReturns,
+    onlineOrders: [],
+    purchaseInvoices: [],
+    stockMovements: [],
+    expenses,
+    expenseCategories: categories,
+    suppliers: [],
+    employees,
+    employeeTransactions: preApprovalTx,
+    salaryRuns: [],
+  });
+
+  // صافي الإيراد = 400 - 250 = 150، و COGS = 250 - 150 = 100، ومجمل الربح = 50
+  assert.strictEqual(reportsPnL.netRevenue, 150);
+  assert.strictEqual(reportsPnL.cogs, 100);
+  assert.strictEqual(reportsPnL.grossProfit, 50);
+  assert.strictEqual(reportsPnL.netRevenue, monthlyPnL.netRevenue);
+  assert.strictEqual(reportsPnL.cogs, monthlyPnL.cogs);
+  assert.strictEqual(reportsPnL.grossProfit, monthlyPnL.grossProfit);
+  assert.strictEqual(reportsPnL.fixedCosts, monthlyPnL.fixedCosts);
+  assert.strictEqual(reportsPnL.netProfit, monthlyPnL.netProfit);
+
+  // 2. اختبار التجميد (Section F): راتب 6000، سلفة 1000، اعتماد -> ثم تسجيل دفعة راتب 5000 لاحقاً
+  const approved = closing.applySalaryRunApprovalToLocalState({
+    monthKey: '2026-12',
+    employees,
+    employeeTransactions: preApprovalTx,
+    overrides: [],
+    existingRuns: [],
+    existingExpenses: expenses,
+    actorName: 'كريم',
+    newRunId: 'run-frozen-dec',
+    newExpenseId: 'exp-frozen-dec',
+  });
+  assert.strictEqual(approved.ok, true);
+  assert.strictEqual(approved.run.totalGrossSalary, 6000);
+  assert.strictEqual(approved.run.totalAdvances, 1000);
+  assert.strictEqual(approved.run.totalAlreadyPaid, 0);
+  assert.strictEqual(approved.run.totalNetPayable, 5000);
+
+  const pnlRightAfterApproval = closing.computeMonthlyClosePreview({
+    monthKey: '2026-12',
+    todayKey: '2026-12-31',
+    dailyCloses: [],
+    products,
+    salesInvoices,
+    salesReturns,
+    onlineOrders: [],
+    purchaseInvoices: [],
+    stockMovements: [],
+    expenses: approved.expenses,
+    expenseCategories: categories,
+    suppliers: [],
+    employees,
+    employeeTransactions: preApprovalTx,
+    salaryRuns: approved.runs,
+  });
+  assert.strictEqual(pnlRightAfterApproval.totalSalaryCostInPnL, 6000);
+
+  // تسجيل دفعة راتب 5000 بعد الاعتماد لا يجوز أن تغيّر تكلفة المرتبات في قائمة الدخل!
+  const postApprovalTx = [
+    ...preApprovalTx,
+    { id: 'pay-after', employeeId: 'e1', date: '2026-12-31', type: 'salary_payment', amount: 5000, note: 'صرف صافي راتب ديسمبر بعد الاعتماد', createdBy: null, createdAt: '' },
+  ];
+  const pnlAfterLaterPayment = closing.computeMonthlyClosePreview({
+    monthKey: '2026-12',
+    todayKey: '2026-12-31',
+    dailyCloses: [],
+    products,
+    salesInvoices,
+    salesReturns,
+    onlineOrders: [],
+    purchaseInvoices: [],
+    stockMovements: [],
+    expenses: approved.expenses,
+    expenseCategories: categories,
+    suppliers: [],
+    employees,
+    employeeTransactions: postApprovalTx,
+    salaryRuns: approved.runs,
+  });
+  assert.strictEqual(pnlAfterLaterPayment.totalSalaryCostInPnL, pnlRightAfterApproval.totalSalaryCostInPnL);
+  assert.strictEqual(pnlAfterLaterPayment.totalSalaryCostInPnL, 6000);
+  assert.strictEqual(pnlAfterLaterPayment.fixedCosts, pnlRightAfterApproval.fixedCosts);
+});
+
+test('تكلفة المرتبات في قائمة الدخل تساوي إجمالي الراتب الكامل (6000) شاملاً السلفة (1000) دون تكرار أو قيد مصروف للسلفة ومع انعكاس كامل في الدرج', () => {
+  const categories = closing.DEFAULT_EXPENSE_CATEGORIES.map((c, i) => ({ ...c, id: `c${i}` }));
+  const products = [
+    { id: 'p1', name: 'شاحن أصلي', costPrice: 200, extraCost: 0, currentStock: 20 },
+  ];
+  // صافي إيراد 10,000 - تكلفة 2,000 = ربح إجمالي 8,000 (صافي ربح قبل المرتبات = 8,000)
+  const salesInvoices = [
+    {
+      createdAt: '2026-12-10T10:00:00Z',
+      subtotal: 10000,
+      discount: 0,
+      status: 'completed',
+      items: [{ productId: 'p1', productName: 'شاحن أصلي', quantity: 10, discount: 0 }],
+    },
+  ];
+  const employees = [
+    { id: 'e-gross', name: 'أحمد علي', phone: '', role: 'بائع', salary: 6000, startDate: '2025-01-01', paydayDay: 1, active: true, note: '', createdAt: '' },
+  ];
+
+  // سلفة 1,000 تُسجَّل في employee_transactions فقط ولا تُنشئ أي صف في expenses
+  const txsWithAdvance = [
+    { id: 'tx-adv', employeeId: 'e-gross', date: '2026-12-10', type: 'advance', amount: 1000, note: 'سلفة منتصف الشهر', createdBy: null, createdAt: '' },
+  ];
+  const initialExpenses = [];
+
+  // 1. قبل اعتماد المسير: صافي الربح = 8,000 وتكلفة المرتبات = 0
+  const pnlBeforeApproval = closing.computePeriodPnL({
+    periodMode: 'month',
+    periodKey: '2026-12',
+    products,
+    salesInvoices,
+    salesReturns: [],
+    onlineOrders: [],
+    purchaseInvoices: [],
+    stockMovements: [],
+    expenses: initialExpenses,
+    expenseCategories: categories,
+    salaryRuns: [],
+  });
+  assert.strictEqual(pnlBeforeApproval.totalSalaryCostInPnL, 0);
+  assert.strictEqual(pnlBeforeApproval.netProfit, 8000);
+
+  // 2. اعتماد المسير: إجمالي الراتب المجمّد 6,000، السلف 1,000، صافي المتبقي 5,000
+  const approved = closing.applySalaryRunApprovalToLocalState({
+    monthKey: '2026-12',
+    employees,
+    employeeTransactions: txsWithAdvance,
+    overrides: [],
+    existingRuns: [],
+    existingExpenses: initialExpenses,
+    actorName: 'كريم',
+    newRunId: 'run-gross-dec',
+    newExpenseId: 'exp-gross-dec',
+  });
+  assert.strictEqual(approved.ok, true);
+  assert.strictEqual(approved.run.totalGrossSalary, 6000);
+  assert.strictEqual(approved.run.totalAdvances, 1000);
+  assert.strictEqual(approved.run.totalNetPayable, 5000);
+
+  // التحقق من عدم إنشاء أي صف مصروف للسلفة (لا يوجد سوى قيد الاعتماد غير النقدي للمتبقي فقط)
+  assert.strictEqual(approved.expenses.length, 1);
+  assert.strictEqual(approved.expenses[0].salaryRunId, 'run-gross-dec');
+  assert.strictEqual(approved.expenses[0].isCash, false);
+  assert.strictEqual(
+    approved.expenses.some((e) => (e.category || '').includes('سلف') || (e.notes || '').includes('سلفة')),
+    false
+  );
+
+  // 3. صرف المتبقي 5,000 بعد الاعتماد
+  const txsAfterFinalPayment = [
+    ...txsWithAdvance,
+    { id: 'tx-sal', employeeId: 'e-gross', date: '2026-12-10', type: 'salary_payment', amount: 5000, note: 'صرف متبقي راتب ديسمبر', createdBy: null, createdAt: '' },
+  ];
+
+  // 4. قائمة الدخل (/reports و /closing/monthly): بند المرتبات = 6,000 وصافي الربح هبط بمقدار 6,000 (من 8,000 إلى 2,000) وليس 5,000
+  const reportsAfter = closing.computePeriodPnL({
+    periodMode: 'month',
+    periodKey: '2026-12',
+    products,
+    salesInvoices,
+    salesReturns: [],
+    onlineOrders: [],
+    purchaseInvoices: [],
+    stockMovements: [],
+    expenses: approved.expenses,
+    expenseCategories: categories,
+    salaryRuns: approved.runs,
+  });
+  const monthlyAfter = closing.computeMonthlyClosePreview({
+    monthKey: '2026-12',
+    todayKey: '2026-12-31',
+    dailyCloses: [],
+    products,
+    salesInvoices,
+    salesReturns: [],
+    onlineOrders: [],
+    purchaseInvoices: [],
+    stockMovements: [],
+    expenses: approved.expenses,
+    expenseCategories: categories,
+    suppliers: [],
+    employees,
+    employeeTransactions: txsAfterFinalPayment,
+    salaryRuns: approved.runs,
+  });
+
+  assert.strictEqual(reportsAfter.totalSalaryCostInPnL, 6000);
+  assert.strictEqual(monthlyAfter.totalSalaryCostInPnL, 6000);
+  assert.strictEqual(reportsAfter.fixedBreakdown.find((f) => f.category === 'مرتبات').amount, 6000);
+  assert.strictEqual(pnlBeforeApproval.netProfit - reportsAfter.netProfit, 6000);
+  assert.strictEqual(reportsAfter.netProfit, 2000);
+  assert.strictEqual(monthlyAfter.netProfit, 2000);
+
+  // 5. حركة الدرج النقدية تعكس السلفة (1,000) + دفعة الراتب المتبقية (5,000) = 6,000 منصرف نقدي
+  const dailyCash = closing.computeDailyClosePreview({
+    closeDate: '2026-12-10',
+    drawerSessions: [
+      { openedAt: '2026-12-10T08:00:00Z', status: 'open', openingCash: 0, cashDebtPayments: 0 },
+    ],
+    ownerWithdrawals: [],
+    salesInvoices: [
+      { createdAt: '2026-12-10T10:00:00Z', subtotal: 10000, totalAmount: 10000, paidAmount: 10000, paymentMethod: 'cash', status: 'completed' },
+    ],
+    salesReturns: [],
+    onlineOrders: [],
+    shippingSettlements: [],
+    expenses: approved.expenses,
+    supplierPayments: [],
+    employeeTransactions: txsAfterFinalPayment,
+    closingAdjustments: [],
+  });
+  const drawerCash = calculations.calculateDrawerExpectedCash({
+    openingCash: 0,
+    cashSales: 10000,
+    cashDebtPayments: 0,
+    cashExpenses: 0,
+    cashSupplierPayments: 0,
+    cashReturns: 0,
+    cashWithdrawals: 0,
+    cashEmployeePayments: 1000 + 5000,
+  });
+
+  assert.strictEqual(dailyCash.employeeAdvances, 6000);
+  assert.strictEqual(dailyCash.expectedCash, 4000); // 10,000 - 1,000 advance - 5,000 salary payment
+  assert.strictEqual(drawerCash.expectedCash, 4000);
+  assert.strictEqual(dailyCash.expectedCash, drawerCash.expectedCash);
 });

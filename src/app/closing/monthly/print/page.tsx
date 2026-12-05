@@ -286,7 +286,7 @@ export default function PrintableMonthlyReportPage() {
           {monthSalaryRun && monthSalaryRun.items.length > 0 && (
             <div>
               <h3 className="text-sm font-black text-ink-strong mb-2">
-                مسير مرتبات الشهر ({monthSalaryRun.status === 'approved' ? 'معتمد' : 'قيد الانتظار'} — المتبقي المعتمد: {formatCurrency(monthSalaryRun.totalNetPayable)} + مدفوع مسبقاً: {formatCurrency(monthSalaryRun.totalAlreadyPaid)})
+                مسير مرتبات الشهر ({monthSalaryRun.status === 'approved' ? 'معتمد' : 'قيد الانتظار'} — إجمالي المرتبات: {formatCurrency(monthSalaryRun.totalGrossSalary)} | المتبقي المعتمد: {formatCurrency(monthSalaryRun.totalNetPayable)} | مدفوع مسبقاً: {formatCurrency(monthSalaryRun.totalAlreadyPaid)})
               </h3>
               <table className="w-full text-right text-xs border border-line">
                 <thead className="bg-surface-alt text-ink font-bold border-b border-line">

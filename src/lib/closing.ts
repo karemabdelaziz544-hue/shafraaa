@@ -249,29 +249,50 @@ export function getTodayDateKey(): string {
 export function checkDateLockStatus(
   dateStr: string,
   dailyCloses: DailyCloseRecord[],
-  monthlyCloses: MonthlyCloseRecord[]
-): { locked: boolean; scope?: 'daily' | 'monthly'; reason?: string } {
+  monthlyCloses: MonthlyCloseRecord[],
+  todayKey: string = getTodayDateKey()
+): {
+  locked: boolean;
+  scope?: 'daily' | 'monthly';
+  isToday?: boolean;
+  lockedDate?: string;
+  reason?: string;
+} {
   const dayKey = (dateStr || '').slice(0, 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey)) {
     return { locked: false };
   }
   const monthKey = dayKey.slice(0, 7);
+  const isToday = dayKey === todayKey;
 
   const closedMonth = monthlyCloses.find((m) => m.monthKey === monthKey && m.status === 'closed');
   if (closedMonth) {
     return {
       locked: true,
       scope: 'monthly',
-      reason: `شهر ${monthKey} مقفل ضمن الإقفال الشهري ولا يمكن تعديل أي قيود بتاريخه. سجّل قيد تصحيح بتاريخ الشهر الحالي.`,
+      isToday,
+      lockedDate: dayKey,
+      reason: `شهر ${monthKey} مقفل ضمن الإقفال الشهري ولا يمكن تعديل أي قيود بتاريخه. أعد فتح الشهر من حساب المالك أو سجّل قيد تصحيح في شهر مفتوح.`,
     };
   }
 
   const closedDay = dailyCloses.find((d) => d.closeDate === dayKey && d.status === 'closed');
   if (closedDay) {
+    if (isToday) {
+      return {
+        locked: true,
+        scope: 'daily',
+        isToday: true,
+        lockedDate: dayKey,
+        reason: `تم إقفال يوم اليوم (${dayKey}) مسبقاً. اضغط «إعادة فتح اليوم» مع تسجيل السبب لاستكمال العمل على تاريخ اليوم.`,
+      };
+    }
     return {
       locked: true,
       scope: 'daily',
-      reason: `يوم ${dayKey} مقفل ضمن الإقفال اليومي ولا يمكن تعديل قيوده. سجّل قيد تصحيح بتاريخ اليوم مع الإشارة لليوم المغلق، أو أعد فتح اليوم من حساب المالك.`,
+      isToday: false,
+      lockedDate: dayKey,
+      reason: `يوم ${dayKey} مقفل ضمن الإقفال اليومي ولا يمكن تعديل قيوده. أعد فتح اليوم من حساب المالك أو سجّل قيد تصحيح بتاريخ يوم مفتوح.`,
     };
   }
 
@@ -367,6 +388,11 @@ export interface ShippingCompanyDailyBreakdown {
 
 export interface DailyClosePreview {
   closeDate: string;
+  openingCash: number;
+  cashDebtPayments: number;
+  cashWithdrawals: number;
+  walletTotal: number;
+  instapayTotal: number;
   orderCount: number;
   posOrderCount: number;
   onlineOrderCount: number;
@@ -385,12 +411,26 @@ export interface DailyClosePreview {
   employeeAdvances: number;
   cashReturns: number;
   adjustmentsCashDelta: number;
+  totalCashIn: number;
+  totalCashOut: number;
   expectedCash: number;
   byShippingCompany: ShippingCompanyDailyBreakdown[];
 }
 
 export function computeDailyClosePreview(params: {
   closeDate: string;
+  openingCash?: number;
+  drawerSessions?: Array<{
+    openedAt: string;
+    status: 'open' | 'closed';
+    openingCash: number;
+    cashDebtPayments: number;
+  }>;
+  ownerWithdrawals?: Array<{
+    date: string;
+    amount: number;
+    paymentMethod: 'cash' | 'wallet' | 'instapay';
+  }>;
   salesInvoices: Array<{
     createdAt: string;
     subtotal: number;
@@ -429,6 +469,24 @@ export function computeDailyClosePreview(params: {
   closingAdjustments: ClosingAdjustment[];
 }): DailyClosePreview {
   const day = params.closeDate;
+
+  // مصدر نقدية واحد موحد مع الدرج: رصيد الافتتاح + سداد ديون العملاء نقداً من جلسة/جلسات نفس اليوم
+  const dayDrawers = (params.drawerSessions || []).filter((d) => d.openedAt.slice(0, 10) === day);
+  const openingCash = round2(
+    params.openingCash !== undefined
+      ? Number(params.openingCash || 0)
+      : dayDrawers.length > 0
+      ? Number(dayDrawers[dayDrawers.length - 1].openingCash || 0)
+      : 0
+  );
+  const cashDebtPayments = round2(
+    dayDrawers.reduce((s, d) => s + Number(d.cashDebtPayments || 0), 0)
+  );
+  const cashWithdrawals = round2(
+    (params.ownerWithdrawals || [])
+      .filter((w) => w.date === day && w.paymentMethod === 'cash')
+      .reduce((s, w) => s + Number(w.amount || 0), 0)
+  );
 
   const dayPosInvoices = params.salesInvoices.filter(
     (inv) => inv.createdAt.slice(0, 10) === day && inv.status !== 'cancelled'
@@ -524,13 +582,25 @@ export function computeDailyClosePreview(params: {
 
   let posCashCollected = 0;
   let posTransfers = 0;
+  let walletTotal = 0;
+  let instapayTotal = 0;
   for (const inv of dayPosInvoices) {
     if (inv.paymentMethod === 'cash' || inv.paymentMethod === 'split') {
       posCashCollected += Number(inv.paidAmount || 0);
-    } else if (inv.paymentMethod === 'wallet' || inv.paymentMethod === 'instapay') {
+    } else if (inv.paymentMethod === 'wallet') {
       posTransfers += Number(inv.paidAmount || 0);
+      walletTotal += Number(inv.paidAmount || 0);
+    } else if (inv.paymentMethod === 'instapay') {
+      posTransfers += Number(inv.paidAmount || 0);
+      instapayTotal += Number(inv.paidAmount || 0);
     }
   }
+  for (const st of daySettlements) {
+    if (st.paymentMethod === 'wallet') walletTotal += Number(st.amount || 0);
+    if (st.paymentMethod === 'instapay') instapayTotal += Number(st.amount || 0);
+  }
+  walletTotal = round2(walletTotal);
+  instapayTotal = round2(instapayTotal);
 
   const directCashCollected = round2(posCashCollected + directOnlineCash);
   const transfersTotal = round2(posTransfers + shippingSettlementsTransfers);
@@ -567,18 +637,20 @@ export function computeDailyClosePreview(params: {
       .reduce((s, a) => s + Number(a.amountDelta || 0), 0)
   );
 
-  const expectedCash = round2(
-    directCashCollected +
-      shippingSettlementsCash -
-      cashReturns -
-      expensesPaidCash -
-      supplierPaymentsCash -
-      employeeAdvances +
-      adjustmentsCashDelta
+  const totalCashIn = round2(directCashCollected + cashDebtPayments + shippingSettlementsCash);
+  const totalCashOut = round2(
+    cashReturns + expensesPaidCash + supplierPaymentsCash + employeeAdvances + cashWithdrawals
   );
+
+  const expectedCash = round2(openingCash + totalCashIn - totalCashOut + adjustmentsCashDelta);
 
   return {
     closeDate: day,
+    openingCash,
+    cashDebtPayments,
+    cashWithdrawals,
+    walletTotal,
+    instapayTotal,
     orderCount,
     posOrderCount,
     onlineOrderCount,
@@ -597,6 +669,8 @@ export function computeDailyClosePreview(params: {
     employeeAdvances,
     cashReturns,
     adjustmentsCashDelta,
+    totalCashIn,
+    totalCashOut,
     expectedCash,
     byShippingCompany,
   };
@@ -944,6 +1018,357 @@ export interface MonthlyClosePreview {
   carryForward: MonthlyCarryForwardBalances;
 }
 
+export interface PeriodPnLResult {
+  grossSales: number;
+  returnsAndDiscounts: number;
+  netRevenue: number;
+  cogs: number;
+  unknownCostProductsCount: number;
+  unknownCostProductNames: string[];
+  unknownCostUnitsCount: number;
+  grossProfit: number;
+  variableCosts: number;
+  damagesLossAtCost: number;
+  damagesUnknownCostUnits: number;
+  contributionMargin: number;
+  fixedCosts: number;
+  netProfit: number;
+  netProfitMarginPct: number;
+  variableBreakdown: Array<{ category: string; amount: number }>;
+  fixedBreakdown: Array<{ category: string; amount: number }>;
+  salaryRunStatus: 'pending' | 'approved';
+  salaryRunApprovedTotal: number;
+  salaryAlreadyPaidTotal: number;
+  totalSalaryCostInPnL: number;
+  hasRentEntry: boolean;
+  hasSalaryEntry: boolean;
+  uncategorizedExpenseLabels: string[];
+  stockTotalUnits: number;
+  stockKnownCostValue: number;
+  stockUnknownCostProductsCount: number;
+}
+
+/**
+ * مصدر الحقيقة الموحّد لقائمة الدخل والأرباح (يُستخدم في كل من /reports و /closing/monthly).
+ * - يخصم المرتجعات والخصومات ويعكس تكلفة المرتجعات السليمة على COGS بمتوسط تكلفة الشراء المرجح.
+ * - المرتبات تدخل التكاليف الثابتة فقط بعد اعتماد مسير المرتبات الشهري، وباستخدام إجمالي المرتبات
+ *   المجمّد على المسير المعتمد (totalGrossSalary) وليس صافي المتبقي، لأن السلفة حركة نقدية فقط
+ *   ولا تُسجَّل في جدول المصروفات ولكنها جزء أصيل من تكلفة راتب الموظف،
+ *   بحيث لا يظهر أي راتب قبل الاعتماد ولا تضيع السلف ولا تتكرر أي دفعة تُسجَّل بعد الاعتماد.
+ */
+export function computePeriodPnL(params: {
+  periodMode: 'month' | 'year' | 'all';
+  periodKey: string; // YYYY-MM when month, YYYY when year, '' when all
+  products: Array<{
+    id: string;
+    name: string;
+    costPrice: number;
+    extraCost: number;
+    currentStock: number;
+  }>;
+  salesInvoices: Array<{
+    createdAt: string;
+    subtotal: number;
+    discount: number;
+    status: string;
+    items: Array<{ productId: string; productName: string; quantity: number; discount: number }>;
+  }>;
+  salesReturns: Array<{
+    createdAt: string;
+    refundAmount: number;
+    items: Array<{ productId: string; quantity: number; condition: 'sellable' | 'damaged' }>;
+  }>;
+  onlineOrders: Array<{
+    createdAt: string;
+    deliveredAt?: string | null;
+    status: string;
+    subtotal: number;
+    items: Array<{ productId: string; productName: string; quantity: number }>;
+  }>;
+  purchaseInvoices: Array<{
+    createdAt: string;
+    items: Array<{ productId: string; quantity: number; unitCost: number }>;
+  }>;
+  stockMovements: StockMovement[];
+  expenses: Array<{
+    date: string;
+    type: 'fixed' | 'variable';
+    category: string;
+    amount: number;
+    salaryRunId?: string | null;
+    salaryRunMonth?: string | null;
+  }>;
+  expenseCategories: ExpenseCategory[];
+  salaryRuns?: MonthlySalaryRun[];
+}): PeriodPnLResult {
+  const { periodMode, periodKey } = params;
+  const matchesPeriod = (dateOrIso: string): boolean => {
+    if (periodMode === 'all') return true;
+    if (periodMode === 'month') return (dateOrIso || '').startsWith(periodKey);
+    return (dateOrIso || '').startsWith(periodKey.slice(0, 4));
+  };
+
+  const productMap = new Map(params.products.map((p) => [p.id, p]));
+
+  const periodPosSales = params.salesInvoices.filter(
+    (inv) => matchesPeriod(inv.createdAt) && inv.status !== 'cancelled'
+  );
+  const periodReturns = params.salesReturns.filter((r) => matchesPeriod(r.createdAt));
+  const periodOnlineDelivered = params.onlineOrders.filter(
+    (o) => o.status === 'delivered' && matchesPeriod(o.deliveredAt || o.createdAt)
+  );
+
+  let grossSales = 0;
+  let lineAndInvoiceDiscounts = 0;
+  let cogs = 0;
+  let unknownCostUnitsCount = 0;
+  const unknownCostProductNameSet = new Set<string>();
+
+  for (const inv of periodPosSales) {
+    grossSales += Number(inv.subtotal || 0);
+    lineAndInvoiceDiscounts += Number(inv.discount || 0);
+    for (const item of inv.items) {
+      const prod = productMap.get(item.productId);
+      const fallback = prod ? round2(prod.costPrice + prod.extraCost) : 0;
+      const costRes = computeWeightedAverageUnitCostAtDate({
+        productId: item.productId,
+        asOfIso: inv.createdAt,
+        purchaseInvoices: params.purchaseInvoices,
+        stockMovements: params.stockMovements,
+        productFallbackCost: fallback,
+      });
+      if (costRes.isUnknown || costRes.unitCost === null) {
+        unknownCostUnitsCount += item.quantity;
+        unknownCostProductNameSet.add(item.productName || prod?.name || item.productId);
+      } else {
+        cogs += item.quantity * costRes.unitCost;
+      }
+    }
+  }
+
+  for (const ord of periodOnlineDelivered) {
+    grossSales += Number(ord.subtotal || 0);
+    const saleIso = ord.deliveredAt || ord.createdAt;
+    for (const item of ord.items) {
+      const prod = productMap.get(item.productId);
+      const fallback = prod ? round2(prod.costPrice + prod.extraCost) : 0;
+      const costRes = computeWeightedAverageUnitCostAtDate({
+        productId: item.productId,
+        asOfIso: saleIso,
+        purchaseInvoices: params.purchaseInvoices,
+        stockMovements: params.stockMovements,
+        productFallbackCost: fallback,
+      });
+      if (costRes.isUnknown || costRes.unitCost === null) {
+        unknownCostUnitsCount += item.quantity;
+        unknownCostProductNameSet.add(item.productName || prod?.name || item.productId);
+      } else {
+        cogs += item.quantity * costRes.unitCost;
+      }
+    }
+  }
+
+  let returnsTotal = 0;
+  for (const ret of periodReturns) {
+    returnsTotal += Number(ret.refundAmount || 0);
+    for (const ri of ret.items) {
+      if (ri.condition === 'sellable') {
+        const prod = productMap.get(ri.productId);
+        const fallback = prod ? round2(prod.costPrice + prod.extraCost) : 0;
+        const costRes = computeWeightedAverageUnitCostAtDate({
+          productId: ri.productId,
+          asOfIso: ret.createdAt,
+          purchaseInvoices: params.purchaseInvoices,
+          stockMovements: params.stockMovements,
+          productFallbackCost: fallback,
+        });
+        if (!costRes.isUnknown && costRes.unitCost !== null) {
+          cogs = Math.max(0, cogs - ri.quantity * costRes.unitCost);
+        }
+      }
+    }
+  }
+
+  let stockUnknownCostProductsCount = 0;
+  let stockTotalUnits = 0;
+  let stockKnownCostValue = 0;
+  for (const p of params.products) {
+    stockTotalUnits += Number(p.currentStock || 0);
+    const totalUnitCost = round2((p.costPrice || 0) + (p.extraCost || 0));
+    if (totalUnitCost <= 0) {
+      stockUnknownCostProductsCount += 1;
+      unknownCostProductNameSet.add(p.name);
+    } else {
+      stockKnownCostValue += Number(p.currentStock || 0) * totalUnitCost;
+    }
+  }
+
+  grossSales = round2(grossSales);
+  const returnsAndDiscounts = round2(returnsTotal + lineAndInvoiceDiscounts);
+  const netRevenue = round2(grossSales - returnsAndDiscounts);
+  cogs = round2(cogs);
+  const grossProfit = round2(netRevenue - cogs);
+
+  // خسائر الهوالك بالتكلفة من دفتر حركات المخزون
+  let damagesLossAtCost = 0;
+  let damagesUnknownCostUnits = 0;
+  const periodDamageMovements = params.stockMovements.filter(
+    (m) => m.movementType === 'damage' && matchesPeriod(m.createdAt)
+  );
+  for (const mv of periodDamageMovements) {
+    const qty = Math.abs(Number(mv.quantityDelta || 0));
+    if (mv.unitCost !== null && mv.unitCost > 0) {
+      damagesLossAtCost += qty * mv.unitCost;
+    } else {
+      const prod = productMap.get(mv.productId);
+      const fallback = prod ? round2(prod.costPrice + prod.extraCost) : 0;
+      const costRes = computeWeightedAverageUnitCostAtDate({
+        productId: mv.productId,
+        asOfIso: mv.createdAt,
+        purchaseInvoices: params.purchaseInvoices,
+        stockMovements: params.stockMovements,
+        productFallbackCost: fallback,
+      });
+      if (!costRes.isUnknown && costRes.unitCost !== null) {
+        damagesLossAtCost += qty * costRes.unitCost;
+      } else {
+        damagesUnknownCostUnits += qty;
+        if (prod) unknownCostProductNameSet.add(prod.name);
+      }
+    }
+  }
+  damagesLossAtCost = round2(damagesLossAtCost);
+
+  // مسيرات المرتبات المعتمدة في الفترة (الأرقام المجمّدة على المسير فقط)
+  const approvedRunsInPeriod = (params.salaryRuns || []).filter(
+    (r) => r.status === 'approved' && matchesPeriod(r.monthKey)
+  );
+  const approvedRunIdSet = new Set(approvedRunsInPeriod.map((r) => r.id));
+  const approvedRunMonthSet = new Set(approvedRunsInPeriod.map((r) => r.monthKey));
+
+  // المصروفات المتغيرة والثابتة (مع استثناء مصروف مسير المرتبات المرتبط لأننا نقرأ الأرقام المجمّدة للمسير)
+  const periodExpenses = params.expenses.filter((e) => matchesPeriod(e.date));
+  const categoryTypeMap = new Map<string, ExpenseCostType>();
+  for (const cat of params.expenseCategories) {
+    categoryTypeMap.set(cat.name.trim(), cat.costType);
+  }
+
+  const varMap = new Map<string, number>();
+  const fixMap = new Map<string, number>();
+  let variableCosts = 0;
+  let fixedCosts = 0;
+  const uncategorizedExpenseLabels: string[] = [];
+  let hasRentEntry = false;
+  let hasManualSalaryExpenseEntry = false;
+
+  for (const exp of periodExpenses) {
+    // مصروف مرتبط بمسير مرتبات يُحتسب حصراً عبر الأرقام المجمّدة للمسير المعتمد (لا قبل الاعتماد ولا بشكل مزدوج)
+    if (exp.salaryRunId) {
+      if (approvedRunIdSet.has(exp.salaryRunId)) {
+        continue;
+      }
+      // إن كان مرتبطاً بمسير غير معتمد لا يدخل في التكاليف الثابتة قبل الاعتماد
+      continue;
+    }
+
+    const catName = (exp.category || '').trim();
+    const knownType = catName ? categoryTypeMap.get(catName) : undefined;
+    if (!catName || !knownType) {
+      uncategorizedExpenseLabels.push(catName || `مصروف بدون تصنيف (${exp.date})`);
+    }
+    const effectiveType: ExpenseCostType = knownType || exp.type || 'variable';
+    const label = catName || 'غير مصنف';
+
+    if (catName.includes('إيجار') || catName.includes('ايجار')) {
+      hasRentEntry = true;
+    }
+    if (catName.includes('مرتب') || catName.includes('راتب') || catName.includes('رواتب')) {
+      hasManualSalaryExpenseEntry = true;
+    }
+
+    if (effectiveType === 'fixed') {
+      fixedCosts += Number(exp.amount || 0);
+      fixMap.set(label, round2((fixMap.get(label) || 0) + Number(exp.amount || 0)));
+    } else {
+      variableCosts += Number(exp.amount || 0);
+      varMap.set(label, round2((varMap.get(label) || 0) + Number(exp.amount || 0)));
+    }
+  }
+
+  // إضافة إجمالي المرتبات المجمّد لمسيرات المرتبات المعتمدة فقط (totalGrossSalary).
+  // السلفة حركة نقدية فقط (تُخصم من صافي ما يُصرف للموظف ولا تُكتب في expenses) لكنها تظل جزءاً من
+  // تكلفة الراتب الكاملة في قائمة الدخل، وأي دفعة راتب تُسجَّل بعد الاعتماد لا تغيّر هذا الرقم المجمّد.
+  let salaryAlreadyPaidTotal = 0;
+  let salaryRunApprovedTotal = 0;
+  for (const run of approvedRunsInPeriod) {
+    const frozenAlreadyPaid = round2(Number(run.totalAlreadyPaid || 0));
+    const frozenNetPayable = round2(Number(run.totalNetPayable || 0));
+    const frozenGrossSalary = round2(Number(run.totalGrossSalary || 0));
+    salaryAlreadyPaidTotal = round2(salaryAlreadyPaidTotal + frozenAlreadyPaid);
+    salaryRunApprovedTotal = round2(salaryRunApprovedTotal + frozenNetPayable);
+    if (frozenGrossSalary > 0) {
+      fixedCosts += frozenGrossSalary;
+      fixMap.set('مرتبات', round2((fixMap.get('مرتبات') || 0) + frozenGrossSalary));
+    }
+  }
+
+  const salaryRunStatus: 'pending' | 'approved' =
+    periodMode === 'month'
+      ? approvedRunMonthSet.has(periodKey)
+        ? 'approved'
+        : 'pending'
+      : approvedRunsInPeriod.length > 0
+      ? 'approved'
+      : 'pending';
+
+  const totalSalaryCostInPnL = round2(fixMap.get('مرتبات') || 0);
+  const hasSalaryEntry = hasManualSalaryExpenseEntry || approvedRunsInPeriod.length > 0;
+
+  variableCosts = round2(variableCosts);
+  fixedCosts = round2(fixedCosts);
+
+  const contributionMargin = round2(grossProfit - variableCosts - damagesLossAtCost);
+  const netProfit = round2(contributionMargin - fixedCosts);
+  const netProfitMarginPct = netRevenue > 0 ? round2((netProfit / netRevenue) * 100) : 0;
+  const unknownCostProductNames = Array.from(unknownCostProductNameSet);
+
+  return {
+    grossSales,
+    returnsAndDiscounts,
+    netRevenue,
+    cogs,
+    unknownCostProductsCount: unknownCostProductNames.length,
+    unknownCostProductNames,
+    unknownCostUnitsCount: round2(unknownCostUnitsCount),
+    grossProfit,
+    variableCosts,
+    damagesLossAtCost,
+    damagesUnknownCostUnits: round2(damagesUnknownCostUnits),
+    contributionMargin,
+    fixedCosts,
+    netProfit,
+    netProfitMarginPct,
+    variableBreakdown: Array.from(varMap.entries()).map(([category, amount]) => ({
+      category,
+      amount,
+    })),
+    fixedBreakdown: Array.from(fixMap.entries()).map(([category, amount]) => ({
+      category,
+      amount,
+    })),
+    salaryRunStatus,
+    salaryRunApprovedTotal,
+    salaryAlreadyPaidTotal,
+    totalSalaryCostInPnL,
+    hasRentEntry,
+    hasSalaryEntry,
+    uncategorizedExpenseLabels,
+    stockTotalUnits: round2(stockTotalUnits),
+    stockKnownCostValue: round2(stockKnownCostValue),
+    stockUnknownCostProductsCount,
+  };
+}
+
 export function computeMonthlyClosePreview(params: {
   monthKey: string;
   todayKey?: string;
@@ -995,7 +1420,6 @@ export function computeMonthlyClosePreview(params: {
 }): MonthlyClosePreview {
   const monthKey = params.monthKey;
   const todayKey = params.todayKey || getTodayDateKey();
-  const productMap = new Map(params.products.map((p) => [p.id, p]));
 
   // 1. الأيام المفتوحة في الشهر
   const trackedDays = getDaysInMonthUpToCutoff(monthKey, todayKey);
@@ -1006,207 +1430,22 @@ export function computeMonthlyClosePreview(params: {
   );
   const openDays = trackedDays.filter((d) => !closedDaySet.has(d));
 
-  // 2. المبيعات والمرتجعات والخصومات وتكلفة البضاعة المبيعة بمتوسط الشراء المرجح حتى تاريخ البيع
-  const monthPosSales = params.salesInvoices.filter(
-    (inv) => inv.createdAt.startsWith(monthKey) && inv.status !== 'cancelled'
-  );
-  const monthReturns = params.salesReturns.filter((r) => r.createdAt.startsWith(monthKey));
-  const monthOnlineDelivered = params.onlineOrders.filter(
-    (o) => o.status === 'delivered' && (o.deliveredAt || o.createdAt).startsWith(monthKey)
-  );
+  // 2. حساب قائمة الدخل من الدالة الموحدة (نفس الأرقام تماماً في /reports و /closing/monthly)
+  const pnl = computePeriodPnL({
+    periodMode: 'month',
+    periodKey: monthKey,
+    products: params.products,
+    salesInvoices: params.salesInvoices,
+    salesReturns: params.salesReturns,
+    onlineOrders: params.onlineOrders,
+    purchaseInvoices: params.purchaseInvoices,
+    stockMovements: params.stockMovements,
+    expenses: params.expenses,
+    expenseCategories: params.expenseCategories,
+    salaryRuns: params.salaryRuns,
+  });
 
-  let grossSales = 0;
-  let lineAndInvoiceDiscounts = 0;
-  let cogs = 0;
-  let unknownCostUnitsCount = 0;
-  const unknownCostProductNameSet = new Set<string>();
-
-  for (const inv of monthPosSales) {
-    grossSales += Number(inv.subtotal || 0);
-    lineAndInvoiceDiscounts += Number(inv.discount || 0);
-    for (const item of inv.items) {
-      const prod = productMap.get(item.productId);
-      const fallback = prod ? round2(prod.costPrice + prod.extraCost) : 0;
-      const costRes = computeWeightedAverageUnitCostAtDate({
-        productId: item.productId,
-        asOfIso: inv.createdAt,
-        purchaseInvoices: params.purchaseInvoices,
-        stockMovements: params.stockMovements,
-        productFallbackCost: fallback,
-      });
-      if (costRes.isUnknown || costRes.unitCost === null) {
-        unknownCostUnitsCount += item.quantity;
-        unknownCostProductNameSet.add(item.productName || prod?.name || item.productId);
-      } else {
-        cogs += item.quantity * costRes.unitCost;
-      }
-    }
-  }
-
-  for (const ord of monthOnlineDelivered) {
-    grossSales += Number(ord.subtotal || 0);
-    const saleIso = ord.deliveredAt || ord.createdAt;
-    for (const item of ord.items) {
-      const prod = productMap.get(item.productId);
-      const fallback = prod ? round2(prod.costPrice + prod.extraCost) : 0;
-      const costRes = computeWeightedAverageUnitCostAtDate({
-        productId: item.productId,
-        asOfIso: saleIso,
-        purchaseInvoices: params.purchaseInvoices,
-        stockMovements: params.stockMovements,
-        productFallbackCost: fallback,
-      });
-      if (costRes.isUnknown || costRes.unitCost === null) {
-        unknownCostUnitsCount += item.quantity;
-        unknownCostProductNameSet.add(item.productName || prod?.name || item.productId);
-      } else {
-        cogs += item.quantity * costRes.unitCost;
-      }
-    }
-  }
-
-  let returnsTotal = 0;
-  for (const ret of monthReturns) {
-    returnsTotal += Number(ret.refundAmount || 0);
-    for (const ri of ret.items) {
-      if (ri.condition === 'sellable') {
-        const prod = productMap.get(ri.productId);
-        const fallback = prod ? round2(prod.costPrice + prod.extraCost) : 0;
-        const costRes = computeWeightedAverageUnitCostAtDate({
-          productId: ri.productId,
-          asOfIso: ret.createdAt,
-          purchaseInvoices: params.purchaseInvoices,
-          stockMovements: params.stockMovements,
-          productFallbackCost: fallback,
-        });
-        if (!costRes.isUnknown && costRes.unitCost !== null) {
-          cogs = Math.max(0, cogs - ri.quantity * costRes.unitCost);
-        }
-      }
-    }
-  }
-
-  // إضافة أي أصناف حالية بالمخزون بلا تكلفة معروفة لقائمة التنبيهات
-  let stockUnknownCostProductsCount = 0;
-  let stockTotalUnits = 0;
-  let stockKnownCostValue = 0;
-  for (const p of params.products) {
-    stockTotalUnits += Number(p.currentStock || 0);
-    const totalUnitCost = round2((p.costPrice || 0) + (p.extraCost || 0));
-    if (totalUnitCost <= 0) {
-      stockUnknownCostProductsCount += 1;
-      unknownCostProductNameSet.add(p.name);
-    } else {
-      stockKnownCostValue += Number(p.currentStock || 0) * totalUnitCost;
-    }
-  }
-
-  grossSales = round2(grossSales);
-  const returnsAndDiscounts = round2(returnsTotal + lineAndInvoiceDiscounts);
-  const netRevenue = round2(grossSales - returnsAndDiscounts);
-  cogs = round2(cogs);
-  const grossProfit = round2(netRevenue - cogs);
-
-  // 3. الهوالك من دفتر حركات المخزون (سطر مستقل بالتكلفة)
-  let damagesLossAtCost = 0;
-  let damagesUnknownCostUnits = 0;
-  const monthDamageMovements = params.stockMovements.filter(
-    (m) => m.movementType === 'damage' && m.createdAt.startsWith(monthKey)
-  );
-  for (const mv of monthDamageMovements) {
-    const qty = Math.abs(Number(mv.quantityDelta || 0));
-    if (mv.unitCost !== null && mv.unitCost > 0) {
-      damagesLossAtCost += qty * mv.unitCost;
-    } else {
-      const prod = productMap.get(mv.productId);
-      const fallback = prod ? round2(prod.costPrice + prod.extraCost) : 0;
-      const costRes = computeWeightedAverageUnitCostAtDate({
-        productId: mv.productId,
-        asOfIso: mv.createdAt,
-        purchaseInvoices: params.purchaseInvoices,
-        stockMovements: params.stockMovements,
-        productFallbackCost: fallback,
-      });
-      if (!costRes.isUnknown && costRes.unitCost !== null) {
-        damagesLossAtCost += qty * costRes.unitCost;
-      } else {
-        damagesUnknownCostUnits += qty;
-        if (prod) unknownCostProductNameSet.add(prod.name);
-      }
-    }
-  }
-  damagesLossAtCost = round2(damagesLossAtCost);
-
-  // 4. المصروفات المتغيرة والثابتة + فحص التصنيفات والتحذيرات
-  const monthExpenses = params.expenses.filter((e) => e.date.startsWith(monthKey));
-  const categoryTypeMap = new Map<string, ExpenseCostType>();
-  for (const cat of params.expenseCategories) {
-    categoryTypeMap.set(cat.name.trim(), cat.costType);
-  }
-
-  const varMap = new Map<string, number>();
-  const fixMap = new Map<string, number>();
-  let variableCosts = 0;
-  let fixedCosts = 0;
-  const uncategorizedExpenseLabels: string[] = [];
-  let hasRentEntry = false;
-  let hasSalaryExpenseEntry = false;
-
-  for (const exp of monthExpenses) {
-    const catName = (exp.category || '').trim();
-    const knownType = catName ? categoryTypeMap.get(catName) : undefined;
-    if (!catName || !knownType) {
-      uncategorizedExpenseLabels.push(catName || `مصروف بدون تصنيف (${exp.date})`);
-    }
-    const effectiveType: ExpenseCostType = knownType || exp.type || 'variable';
-    const label = catName || 'غير مصنف';
-
-    if (catName.includes('إيجار') || catName.includes('ايجار')) {
-      hasRentEntry = true;
-    }
-    if (catName.includes('مرتب') || catName.includes('راتب') || catName.includes('رواتب')) {
-      hasSalaryExpenseEntry = true;
-    }
-
-    if (effectiveType === 'fixed') {
-      fixedCosts += Number(exp.amount || 0);
-      fixMap.set(label, round2((fixMap.get(label) || 0) + Number(exp.amount || 0)));
-    } else {
-      variableCosts += Number(exp.amount || 0);
-      varMap.set(label, round2((varMap.get(label) || 0) + Number(exp.amount || 0)));
-    }
-  }
-
-  // إجمالي تكلفة المرتبات في قائمة الدخل = ما صُرف مسبقاً خلال الشهر (salary_payment) + المتبقي المعتمد في مصروف «مرتبات»
-  // وتُجمع في بند «مرتبات» واحد فقط تحت التكاليف الثابتة بدون أي ازدواج، بينما السلف لا تُحسب كمصروف مستقل أبداً.
-  const monthSalaryPayments = round2(
-    params.employeeTransactions
-      .filter((t) => t.date.startsWith(monthKey) && t.type === 'salary_payment')
-      .reduce((s, t) => s + Number(t.amount || 0), 0)
-  );
-
-  if (monthSalaryPayments > 0) {
-    fixedCosts += monthSalaryPayments;
-    fixMap.set('مرتبات', round2((fixMap.get('مرتبات') || 0) + monthSalaryPayments));
-  }
-
-  const approvedSalaryRun = (params.salaryRuns || []).find(
-    (r) => r.monthKey === monthKey && r.status === 'approved'
-  );
-  const salaryRunStatus: 'pending' | 'approved' = approvedSalaryRun ? 'approved' : 'pending';
-  const salaryRunApprovedTotal = approvedSalaryRun ? round2(approvedSalaryRun.totalNetPayable) : 0;
-  const totalSalaryCostInPnL = round2(fixMap.get('مرتبات') || 0);
-  // التحذير يظل ظاهراً قبل اعتماد مسير المرتبات (أو وجود مصروف مرتبات فعلي) ويختفي فور الاعتماد
-  const hasSalaryEntry = hasSalaryExpenseEntry || Boolean(approvedSalaryRun);
-
-  variableCosts = round2(variableCosts);
-  fixedCosts = round2(fixedCosts);
-
-  const contributionMargin = round2(grossProfit - variableCosts - damagesLossAtCost);
-  const netProfit = round2(contributionMargin - fixedCosts);
-  const netProfitMarginPct = netRevenue > 0 ? round2((netProfit / netRevenue) * 100) : 0;
-
-  // 5. بناء تحذيرات ما قبل الإقفال الشهري
+  // 3. بناء تحذيرات ما قبل الإقفال الشهري
   const warnings: MonthlyCloseWarning[] = [];
 
   if (openDays.length > 0) {
@@ -1219,7 +1458,7 @@ export function computeMonthlyClosePreview(params: {
     });
   }
 
-  if (!hasRentEntry) {
+  if (!pnl.hasRentEntry) {
     warnings.push({
       code: 'no_rent',
       severity: 'warning',
@@ -1228,37 +1467,36 @@ export function computeMonthlyClosePreview(params: {
     });
   }
 
-  if (!hasSalaryEntry) {
+  if (!pnl.hasSalaryEntry) {
     warnings.push({
       code: 'no_salary',
       severity: 'warning',
       title: 'لم يتم اعتماد مرتبات هذا الشهر بعد',
-      detail: 'مسير المرتبات قيد الانتظار ولا يوجد مصروف تحت تصنيف «مرتبات» لهذا الشهر. اعتمد مسير المرتبات أعلاه لترحيل قيد المرتبات الثابت قبل الإقفال.',
+      detail: 'مسير المرتبات قيد الانتظار ولا تدخل المرتبات في التكاليف الثابتة قبل اعتماد المسير أعلاه.',
     });
   }
 
-  const unknownCostProductNames = Array.from(unknownCostProductNameSet);
-  if (unknownCostProductNames.length > 0) {
+  if (pnl.unknownCostProductNames.length > 0) {
     warnings.push({
       code: 'unknown_cost_products',
       severity: 'warning',
-      title: `يوجد ${unknownCostProductNames.length} صنف بدون تكلفة معروفة (لم تُخمَّن)`,
+      title: `يوجد ${pnl.unknownCostProductNames.length} صنف بدون تكلفة معروفة (لم تُخمَّن)`,
       detail: 'الأصناف بلا تكلفة شراء لم تُحتسب ضمن تكلفة البضاعة المبيعة، ويُنصح بمراجعة تكلفتها.',
-      items: unknownCostProductNames,
+      items: pnl.unknownCostProductNames,
     });
   }
 
-  if (uncategorizedExpenseLabels.length > 0) {
+  if (pnl.uncategorizedExpenseLabels.length > 0) {
     warnings.push({
       code: 'uncategorized_expenses',
       severity: 'warning',
-      title: `يوجد ${uncategorizedExpenseLabels.length} مصروف بدون تصنيف معتمد`,
+      title: `يوجد ${pnl.uncategorizedExpenseLabels.length} مصروف بدون تصنيف معتمد`,
       detail: 'يفضّل ربط كل مصروف بتصنيف ثابت أو متغير لضمان دقة هامش المساهمة.',
-      items: uncategorizedExpenseLabels,
+      items: pnl.uncategorizedExpenseLabels,
     });
   }
 
-  // 6. الأرصدة المرحلة تلقائياً للشهر الجديد (لا حاجة لإجراء افتتاح شهر جديد)
+  // 4. الأرصدة المرحلة تلقائياً للشهر الجديد
   const suppliersOwedTotal = round2(
     params.suppliers.reduce((s, sup) => s + Number(sup.owedBalance || 0), 0)
   );
@@ -1275,37 +1513,31 @@ export function computeMonthlyClosePreview(params: {
     totalTrackedDays: trackedDays.length,
     canClose: openDays.length === 0,
     warnings,
-    grossSales,
-    returnsAndDiscounts,
-    netRevenue,
-    cogs,
-    unknownCostProductsCount: unknownCostProductNames.length,
-    unknownCostProductNames,
-    unknownCostUnitsCount: round2(unknownCostUnitsCount),
-    grossProfit,
-    variableCosts,
-    damagesLossAtCost,
-    damagesUnknownCostUnits: round2(damagesUnknownCostUnits),
-    contributionMargin,
-    fixedCosts,
-    netProfit,
-    netProfitMarginPct,
-    variableBreakdown: Array.from(varMap.entries()).map(([category, amount]) => ({
-      category,
-      amount,
-    })),
-    fixedBreakdown: Array.from(fixMap.entries()).map(([category, amount]) => ({
-      category,
-      amount,
-    })),
-    salaryRunStatus,
-    salaryRunApprovedTotal,
-    salaryAlreadyPaidTotal: monthSalaryPayments,
-    totalSalaryCostInPnL,
+    grossSales: pnl.grossSales,
+    returnsAndDiscounts: pnl.returnsAndDiscounts,
+    netRevenue: pnl.netRevenue,
+    cogs: pnl.cogs,
+    unknownCostProductsCount: pnl.unknownCostProductsCount,
+    unknownCostProductNames: pnl.unknownCostProductNames,
+    unknownCostUnitsCount: pnl.unknownCostUnitsCount,
+    grossProfit: pnl.grossProfit,
+    variableCosts: pnl.variableCosts,
+    damagesLossAtCost: pnl.damagesLossAtCost,
+    damagesUnknownCostUnits: pnl.damagesUnknownCostUnits,
+    contributionMargin: pnl.contributionMargin,
+    fixedCosts: pnl.fixedCosts,
+    netProfit: pnl.netProfit,
+    netProfitMarginPct: pnl.netProfitMarginPct,
+    variableBreakdown: pnl.variableBreakdown,
+    fixedBreakdown: pnl.fixedBreakdown,
+    salaryRunStatus: pnl.salaryRunStatus,
+    salaryRunApprovedTotal: pnl.salaryRunApprovedTotal,
+    salaryAlreadyPaidTotal: pnl.salaryAlreadyPaidTotal,
+    totalSalaryCostInPnL: pnl.totalSalaryCostInPnL,
     carryForward: {
-      stockTotalUnits: round2(stockTotalUnits),
-      stockKnownCostValue: round2(stockKnownCostValue),
-      stockUnknownCostProductsCount,
+      stockTotalUnits: pnl.stockTotalUnits,
+      stockKnownCostValue: pnl.stockKnownCostValue,
+      stockUnknownCostProductsCount: pnl.stockUnknownCostProductsCount,
       suppliersOwedTotal,
       employeeAdvancesBalance,
     },

@@ -64,6 +64,7 @@ export default function MonthlyClosePage() {
   const [monthNote, setMonthNote] = useState('');
   const [saveState, setSaveState] = useState<SaveButtonState>('idle');
   const [salarySaveState, setSalarySaveState] = useState<SaveButtonState>('idle');
+  const [salaryApprovalStatus, setSalaryApprovalStatus] = useState<'idle' | 'failed'>('idle');
   const [salaryEdits, setSalaryEdits] = useState<Record<string, { approvedNet: string; note: string }>>({});
   const [salaryFormError, setSalaryFormError] = useState<string | null>(null);
   const [showReopenModal, setShowReopenModal] = useState(false);
@@ -111,6 +112,7 @@ export default function MonthlyClosePage() {
     }
     setSalaryEdits(next);
     setSalaryFormError(null);
+    setSalaryApprovalStatus('idle');
   }, [salaryDraft]);
 
   const liveSalaryTotals = useMemo(() => {
@@ -186,6 +188,7 @@ export default function MonthlyClosePage() {
   const handleApproveSalaryRun = async () => {
     if (salaryLockRef.current || !canManage || isMonthClosed) return;
     setSalaryFormError(null);
+    setSalaryApprovalStatus('idle');
 
     const payloadItems: Array<{ employeeId: string; approvedNet: number; note: string }> = [];
     for (const row of salaryDraft.rows) {
@@ -196,10 +199,12 @@ export default function MonthlyClosePage() {
       const note = (edit ? edit.note : row.note || '').trim();
 
       if (!Number.isFinite(cleanNet) || cleanNet < 0) {
+        setSalaryApprovalStatus('failed');
         setSalaryFormError(`صافي راتب الموظف "${row.employeeName}" غير صالح ولا يمكن أن يكون سالباً.`);
         return;
       }
       if (cleanNet !== defaultApproved && note.length < 2) {
+        setSalaryApprovalStatus('failed');
         setSalaryFormError(
           `يجب إدخال ملاحظة توضح سبب تعديل صافي راتب الموظف "${row.employeeName}" قبل الاعتماد.`
         );
@@ -215,11 +220,14 @@ export default function MonthlyClosePage() {
       items: payloadItems,
     });
     if (!res.ok) {
-      setSalaryFormError(res.error || 'تعذر اعتماد مسير المرتبات.');
+      setSalaryApprovalStatus('failed');
+      setSalaryFormError(res.error || 'تعذر اعتماد مسير المرتبات في قاعدة البيانات.');
       setSalarySaveState('idle');
       salaryLockRef.current = false;
       return;
     }
+    setSalaryApprovalStatus('idle');
+    setSalaryFormError(null);
     setSalarySaveState('saved');
     setTimeout(() => {
       setSalarySaveState('idle');
@@ -451,6 +459,11 @@ export default function MonthlyClosePage() {
                 <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 ml-1" />
                 <span>للقراءة فقط — الشهر مقفل</span>
               </Badge>
+            ) : salaryApprovalStatus === 'failed' ? (
+              <Badge variant="danger">
+                <ShieldAlert strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 ml-1" />
+                <span>فشل الاعتماد — لم يُحفَظ</span>
+              </Badge>
             ) : salaryDraft.status === 'approved' ? (
               <Badge variant="success">
                 <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 ml-1" />
@@ -649,55 +662,69 @@ export default function MonthlyClosePage() {
             </div>
           )}
 
-          {/* شريط اعتماد المسير */}
-          <div className="p-4 border-t border-line bg-surface-alt/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="text-xs space-y-1">
-              {salaryFormError && (
-                <p className="font-bold text-danger-text">{salaryFormError}</p>
-              )}
-              {existingSalaryRun?.status === 'approved' ? (
-                <p className="text-ink-muted">
-                  آخر اعتماد في{' '}
-                  <span className="font-bold text-ink">
-                    {existingSalaryRun.approvedAt
-                      ? formatArabicDateTime(existingSalaryRun.approvedAt)
-                      : selectedMonth}
-                  </span>{' '}
-                  بواسطة{' '}
-                  <span className="font-bold text-ink">
-                    {existingSalaryRun.approvedByName || 'الإدارة'}
+          {/* شريط اعتماد المسير مع عرض فوري وواضح للخطأ بجوار الزر عند فشل الحفظ */}
+          <div className="p-4 border-t border-line bg-surface-alt/40 space-y-3">
+            {salaryApprovalStatus === 'failed' && salaryFormError && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-control bg-danger-bg border border-danger-border text-danger-text text-xs flex items-start gap-2.5"
+              >
+                <ShieldAlert strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="space-y-0.5 min-w-0">
+                  <p className="font-black">فشل اعتماد مسير مرتبات الشهر — لم يتم حفظ الاعتماد</p>
+                  <p className="break-words">{salaryFormError}</p>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs space-y-1">
+                {existingSalaryRun?.status === 'approved' ? (
+                  <p className="text-ink-muted">
+                    آخر اعتماد في{' '}
+                    <span className="font-bold text-ink">
+                      {existingSalaryRun.approvedAt
+                        ? formatArabicDateTime(existingSalaryRun.approvedAt)
+                        : selectedMonth}
+                    </span>{' '}
+                    بواسطة{' '}
+                    <span className="font-bold text-ink">
+                      {existingSalaryRun.approvedByName || 'الإدارة'}
+                    </span>
+                    . إعادة الاعتماد بعد أي تعديل تحدّث نفس قيد مصروف «مرتبات» دون تكرار.
+                  </p>
+                ) : (
+                  <p className="text-warning font-semibold">
+                    قبل الاعتماد يظل تحذير «لم يتم اعتماد مرتبات هذا الشهر» ظاهراً ولا يدخل المسير في التكاليف الثابتة.
+                  </p>
+                )}
+              </div>
+
+              {canManage && !isMonthClosed && (
+                <Button
+                  type="button"
+                  variant={salaryApprovalStatus === 'failed' ? 'danger' : 'primary'}
+                  size="md"
+                  saveState={salarySaveState}
+                  disabled={
+                    salaryDraft.rows.length === 0 ||
+                    liveSalaryTotals.missingNoteCount > 0 ||
+                    liveSalaryTotals.invalidAmountCount > 0
+                  }
+                  onClick={() => void handleApproveSalaryRun()}
+                  className="shrink-0 font-bold"
+                >
+                  <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
+                  <span>
+                    {salaryApprovalStatus === 'failed'
+                      ? 'إعادة محاولة اعتماد المرتبات'
+                      : salaryDraft.status === 'approved'
+                      ? 'تحديث اعتماد مرتبات الشهر'
+                      : 'اعتماد مرتبات الشهر'}
                   </span>
-                  . إعادة الاعتماد بعد أي تعديل تحدّث نفس قيد مصروف «مرتبات» دون تكرار.
-                </p>
-              ) : (
-                <p className="text-warning font-semibold">
-                  قبل الاعتماد يظل تحذير «لم يتم اعتماد مرتبات هذا الشهر» ظاهراً ولا يدخل المسير في التكاليف الثابتة.
-                </p>
+                </Button>
               )}
             </div>
-
-            {canManage && !isMonthClosed && (
-              <Button
-                type="button"
-                variant="primary"
-                size="md"
-                saveState={salarySaveState}
-                disabled={
-                  salaryDraft.rows.length === 0 ||
-                  liveSalaryTotals.missingNoteCount > 0 ||
-                  liveSalaryTotals.invalidAmountCount > 0
-                }
-                onClick={() => void handleApproveSalaryRun()}
-                className="shrink-0 font-bold"
-              >
-                <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
-                <span>
-                  {salaryDraft.status === 'approved'
-                    ? 'تحديث اعتماد مرتبات الشهر'
-                    : 'اعتماد مرتبات الشهر'}
-                </span>
-              </Button>
-            )}
           </div>
         </CardContent>
       </Card>

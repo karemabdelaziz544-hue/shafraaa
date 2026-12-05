@@ -161,14 +161,31 @@ export async function loadShopDataFromSupabase(
   const shopRow = Array.isArray(profile.shops) ? profile.shops[0] : profile.shops;
   const shopName = (shopRow as { name?: string } | null)?.name || 'محل شفرة';
   const currentUserName = profile.full_name || 'المستخدم';
-  const ownerName =
-    (shopRow as { owner_name?: string } | null)?.owner_name ||
-    profile.full_name ||
-    'كريم';
   const sessionTimeoutMinutes = Number(
     (shopRow as { session_timeout_minutes?: number } | null)?.session_timeout_minutes || 120
   );
   const userRole = normalizeRoleKey(profile.role as string);
+
+  // توحيد اسم المالك من ملف المالك (profiles.full_name) بدلاً من القيمة القديمة في shops.owner_name
+  let resolvedOwnerName =
+    userRole === 'admin' && profile.full_name
+      ? profile.full_name
+      : (shopRow as { owner_name?: string } | null)?.owner_name || profile.full_name || 'كريم';
+
+  if (userRole !== 'admin') {
+    const { data: ownerProf } = await supabase
+      .from('profiles')
+      .select('full_name')
+      .eq('shop_id', shopId)
+      .in('role', ['admin', 'owner'])
+      .eq('is_active', true)
+      .limit(1)
+      .maybeSingle();
+    if (ownerProf?.full_name) {
+      resolvedOwnerName = ownerProf.full_name;
+    }
+  }
+  const ownerName = resolvedOwnerName;
 
   // تحميل صلاحيات الدور والاستثناءات الخاصة بالمستخدم
   let permissions: Record<PermissionKey, boolean>;
@@ -774,6 +791,7 @@ export async function loadShopDataFromSupabase(
     cashSupplierPayments: Number(d.cash_supplier_payments || 0),
     cashExpenses: Number(d.cash_expenses || 0),
     cashWithdrawals: Number(d.cash_withdrawals || 0),
+    cashEmployeePayments: Number(d.cash_employee_payments || 0),
     expectedCash: Number(d.expected_cash || 0),
     actualCash: d.actual_cash !== null && d.actual_cash !== undefined ? Number(d.actual_cash) : null,
     difference: d.difference !== null && d.difference !== undefined ? Number(d.difference) : null,

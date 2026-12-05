@@ -166,7 +166,10 @@ export async function POST(request: Request) {
       bootstrap = {
         shopId: fin.shopId,
         shopName: fin.shopName || 'محل شفرة',
-        ownerName: fin.ownerName || fin.fullName || 'كريم',
+        ownerName:
+          role === 'admin'
+            ? fin.fullName || fin.ownerName || 'كريم'
+            : fin.ownerName || fin.fullName || 'كريم',
         fullName: fin.fullName || 'المستخدم',
         role,
         sessionTimeoutMinutes: Number(fin.sessionTimeoutMinutes || 120),
@@ -226,7 +229,10 @@ export async function POST(request: Request) {
       bootstrap = {
         shopId: profile.shop_id,
         shopName: (shopRow as any)?.name || 'محل شفرة',
-        ownerName: (shopRow as any)?.owner_name || profile.full_name || 'كريم',
+        ownerName:
+          role === 'admin'
+            ? profile.full_name || (shopRow as any)?.owner_name || 'كريم'
+            : (shopRow as any)?.owner_name || profile.full_name || 'كريم',
         fullName: profile.full_name || 'المستخدم',
         role,
         sessionTimeoutMinutes: Number((shopRow as any)?.session_timeout_minutes || 120),

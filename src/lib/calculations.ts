@@ -197,6 +197,9 @@ export function calculateDrawerExpectedCash(params: {
   cashSupplierPayments: number;
   cashReturns: number;
   cashWithdrawals: number;
+  cashEmployeePayments?: number;
+  cashShippingSettlements?: number;
+  adjustmentsCashDelta?: number;
   actualCash?: number;
 }): {
   openingCash: number;
@@ -208,12 +211,25 @@ export function calculateDrawerExpectedCash(params: {
   status: 'balanced' | 'surplus' | 'shortage' | 'open';
 } {
   const openingCash = Number(params.openingCash.toFixed(2));
-  const totalCashIn = Number((params.cashSales + params.cashDebtPayments).toFixed(2));
+  const cashShippingSettlements = Number((params.cashShippingSettlements || 0).toFixed(2));
+  const cashEmployeePayments = Number((params.cashEmployeePayments || 0).toFixed(2));
+  const adjustmentsCashDelta = Number((params.adjustmentsCashDelta || 0).toFixed(2));
+  const totalCashIn = Number(
+    (params.cashSales + params.cashDebtPayments + cashShippingSettlements).toFixed(2)
+  );
   const totalCashOut = Number(
-    (params.cashExpenses + params.cashSupplierPayments + params.cashReturns + params.cashWithdrawals).toFixed(2)
+    (
+      params.cashExpenses +
+      params.cashSupplierPayments +
+      params.cashReturns +
+      params.cashWithdrawals +
+      cashEmployeePayments
+    ).toFixed(2)
   );
 
-  const expectedCash = Number((openingCash + totalCashIn - totalCashOut).toFixed(2));
+  const expectedCash = Number(
+    (openingCash + totalCashIn - totalCashOut + adjustmentsCashDelta).toFixed(2)
+  );
 
   if (params.actualCash === undefined || params.actualCash === null) {
     return {
@@ -242,6 +258,90 @@ export function calculateDrawerExpectedCash(params: {
     actualCash,
     difference,
     status,
+  };
+}
+
+/**
+ * 7ب. حساب تسوية فاتورة المشتريات ومديونية المورد وحركة الدرج النقدية:
+ * - عند اختيار «آجل بالكامل» (credit): المدفوع = 0 دائماً، المتبقي = كامل الفاتورة دين على حساب المورد، ولا تتحرك أي نقدية.
+ * - عند الدفع الجزئي أو الكلي: يُسجَّل المتبقي ديناً على حساب المورد، ولا يُخصم من الدرج إلا المبلغ المدفوع فعلياً إذا كانت الطريقة «نقداً (cash)».
+ */
+export function computePurchaseInvoiceSettlement(params: {
+  totalAmount: number;
+  paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'bank';
+  paidAmount: number;
+  currentSupplierOwed: number;
+  drawer?: {
+    openingCash: number;
+    cashSales: number;
+    cashDebtPayments: number;
+    cashExpenses: number;
+    cashSupplierPayments: number;
+    cashReturns: number;
+    cashWithdrawals: number;
+    cashEmployeePayments?: number;
+    cashShippingSettlements?: number;
+  } | null;
+}): {
+  totalAmount: number;
+  paidAmount: number;
+  remainingAmount: number;
+  nextSupplierOwed: number;
+  shouldCreateSupplierPayment: boolean;
+  supplierPaymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank' | null;
+  drawerCashDeduction: number;
+  nextDrawerCashSupplierPayments: number | null;
+  nextDrawerExpectedCash: number | null;
+} {
+  const total = Number(Math.max(0, Number(params.totalAmount || 0)).toFixed(2));
+  const rawPaid = Number.isFinite(params.paidAmount) ? Number(params.paidAmount) : 0;
+
+  // في حالة الآجل بالكامل يكون المدفوع صفراً دائماً بغض النظر عن أي قيمة متبقية في النموذج
+  const paid =
+    params.paymentMethod === 'credit'
+      ? 0
+      : Number(Math.min(total, Math.max(0, rawPaid)).toFixed(2));
+
+  const remaining = Number(Math.max(0, total - paid).toFixed(2));
+  const nextSupplierOwed = Number((Number(params.currentSupplierOwed || 0) + remaining).toFixed(2));
+
+  const shouldCreateSupplierPayment = paid > 0 && params.paymentMethod !== 'credit';
+  const supplierPaymentMethod = shouldCreateSupplierPayment
+    ? (params.paymentMethod as 'cash' | 'wallet' | 'instapay' | 'bank')
+    : null;
+
+  const drawerCashDeduction = params.paymentMethod === 'cash' && paid > 0 ? paid : 0;
+
+  let nextDrawerCashSupplierPayments: number | null = null;
+  let nextDrawerExpectedCash: number | null = null;
+
+  if (params.drawer && drawerCashDeduction > 0) {
+    nextDrawerCashSupplierPayments = Number(
+      (params.drawer.cashSupplierPayments + drawerCashDeduction).toFixed(2)
+    );
+    nextDrawerExpectedCash = calculateDrawerExpectedCash({
+      openingCash: params.drawer.openingCash,
+      cashSales: params.drawer.cashSales,
+      cashDebtPayments: params.drawer.cashDebtPayments,
+      cashExpenses: params.drawer.cashExpenses,
+      cashSupplierPayments: nextDrawerCashSupplierPayments,
+      cashReturns: params.drawer.cashReturns,
+      cashWithdrawals: params.drawer.cashWithdrawals,
+      cashEmployeePayments: params.drawer.cashEmployeePayments || 0,
+      cashShippingSettlements: params.drawer.cashShippingSettlements || 0,
+    }).expectedCash;
+  }
+
+  return {
+    totalAmount: total,
+    paidAmount: paid,
+    remainingAmount: remaining,
+    nextSupplierOwed,
+    shouldCreateSupplierPayment,
+    supplierPaymentMethod,
+    drawerCashDeduction,
+    nextDrawerCashSupplierPayments,
+    nextDrawerExpectedCash,
   };
 }
 

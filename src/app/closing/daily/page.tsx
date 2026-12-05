@@ -39,6 +39,8 @@ export default function DailyClosePage() {
     expenses,
     supplierPayments,
     employeeTransactions,
+    drawerSessions,
+    ownerWithdrawals,
     dailyCloses,
     monthlyCloses,
     closingAdjustments,
@@ -89,11 +91,12 @@ export default function DailyClosePage() {
     if (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) {
       setSelectedDate(d);
     }
-    const c = sp.get('counted');
-    if (c !== null && !Number.isNaN(Number(c))) {
-      setCountedCashInput(c);
-    }
   }, []);
+
+  // تفريغ حقل النقدية المعدودة عند تغيير اليوم حتى لا يبقى رقم قديم ويُجبر المستخدم على العد اليدوي
+  useEffect(() => {
+    setCountedCashInput('');
+  }, [selectedDate]);
 
   const existingClose: DailyCloseRecord | null = useMemo(
     () => dailyCloses.find((d) => d.closeDate === selectedDate) || null,
@@ -111,6 +114,8 @@ export default function DailyClosePage() {
     () =>
       computeDailyClosePreview({
         closeDate: selectedDate,
+        drawerSessions,
+        ownerWithdrawals,
         salesInvoices,
         salesReturns,
         onlineOrders,
@@ -122,6 +127,8 @@ export default function DailyClosePage() {
       }),
     [
       selectedDate,
+      drawerSessions,
+      ownerWithdrawals,
       salesInvoices,
       salesReturns,
       onlineOrders,
@@ -144,9 +151,12 @@ export default function DailyClosePage() {
     return Array.from(set);
   }, [onlineOrders, shippingSettlements]);
 
-  // إذا كان اليوم مقفلاً نعرض لقطة اليوم المحفوظة، وإلا نعرض الحساب الحي
+  // إذا كان اليوم مقفلاً نعرض لقطة اليوم المحفوظة، وإلا نعرض الحساب الحي الموحد مع الدرج
   const display = isClosed && existingClose
     ? {
+        openingCash: livePreview.openingCash,
+        cashDebtPayments: livePreview.cashDebtPayments,
+        cashWithdrawals: livePreview.cashWithdrawals,
         orderCount: existingClose.orderCount,
         grossSales: existingClose.grossSales,
         returnsAndCancellations: existingClose.returnsAndCancellations,
@@ -197,6 +207,10 @@ export default function DailyClosePage() {
   const handleCloseDay = async (e: React.FormEvent) => {
     e.preventDefault();
     if (closeLockRef.current || !canManage || isClosed || isMonthClosed) return;
+    if (countedCashInput.trim() === '') {
+      alert('يجب إدخال النقدية المعدودة فعلياً يدوياً قبل اعتماد الإقفال.');
+      return;
+    }
     const counted = parseFloat(countedCashInput);
     if (!Number.isFinite(counted) || counted < 0) {
       alert('أدخل النقدية المعدودة فعلياً (رقم صحيح 0 أو أكثر).');
@@ -350,43 +364,55 @@ export default function DailyClosePage() {
 
       {/* شريط حالة اليوم (مقفل / مفتوح / أعيد فتحه) */}
       {isClosed && existingClose ? (
-        <div className="p-4 rounded-card bg-success-bg border border-success-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5">
-            <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-success shrink-0 mt-0.5" />
-            <div className="text-xs space-y-0.5">
-              <p className="font-black text-success text-sm">
-                يوم {formatArabicDate(selectedDate)} ({selectedDate}) مقفل ومؤمَّن
-              </p>
-              <p className="text-ink">
-                أُقفل في {formatArabicDateTime(existingClose.closedAt)} بواسطة {existingClose.closedByName || 'الإدارة'}.
-                جميع التعديلات على قيود هذا اليوم ممنوعة؛ أي تصحيح يُسجَّل كقيد تصحيح بتاريخ اليوم.
-              </p>
-            </div>
-          </div>
+        (() => {
+          const todayKey = getTodayDateKey();
+          const isSelectedToday = selectedDate === todayKey;
+          const isTodayClosed = dailyCloses.some((d) => d.closeDate === todayKey && d.status === 'closed');
+          const canReopenThisDay = (isOwner || (isSelectedToday && canManage)) && !isMonthClosed;
+          return (
+            <div className="p-4 rounded-card bg-success-bg border border-success-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-success shrink-0 mt-0.5" />
+                <div className="text-xs space-y-0.5">
+                  <p className="font-black text-success text-sm">
+                    يوم {formatArabicDate(selectedDate)} ({selectedDate}) مقفل ومؤمَّن
+                  </p>
+                  <p className="text-ink">
+                    أُقفل في {formatArabicDateTime(existingClose.closedAt)} بواسطة {existingClose.closedByName || 'الإدارة'}.{' '}
+                    {isSelectedToday
+                      ? 'لاستكمال عمليات جديدة على تاريخ اليوم، اضغط «إعادة فتح اليوم» مع تسجيل السبب.'
+                      : 'التعديلات التاريخية محمية؛ يمكنك إعادة فتح اليوم من حساب المالك أو تسجيل قيد تصحيح في يوم مفتوح.'}
+                  </p>
+                </div>
+              </div>
 
-          <div className="flex items-center gap-2 flex-wrap shrink-0">
-            {canManage && (
-              <Button variant="outline" size="sm" onClick={() => setIsAdjOpen(true)}>
-                <Plus strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
-                <span>قيد تصحيح بتاريخ اليوم</span>
-              </Button>
-            )}
-            {isOwner && !isMonthClosed && (
-              <Button
-                variant="danger"
-                size="sm"
-                onClick={() => {
-                  setReopenError(null);
-                  setReopenReason('');
-                  setIsReopenOpen(true);
-                }}
-              >
-                <Unlock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
-                <span>إعادة فتح (للمالك فقط)</span>
-              </Button>
-            )}
-          </div>
-        </div>
+              <div className="flex items-center gap-2 flex-wrap shrink-0">
+                {canManage && !isSelectedToday && !isTodayClosed && (
+                  <Button variant="outline" size="sm" onClick={() => setIsAdjOpen(true)}>
+                    <Plus strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
+                    <span>قيد تصحيح بتاريخ اليوم</span>
+                  </Button>
+                )}
+                {canReopenThisDay && (
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    onClick={() => {
+                      setReopenError(null);
+                      setReopenReason(
+                        isSelectedToday ? 'استكمال عمليات اليوم بعد الإقفال اليومي' : ''
+                      );
+                      setIsReopenOpen(true);
+                    }}
+                  >
+                    <Unlock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
+                    <span>{isSelectedToday ? 'إعادة فتح اليوم' : 'إعادة فتح (للمالك فقط)'}</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+          );
+        })()
       ) : existingClose?.status === 'reopened' ? (
         <div className="p-4 rounded-card bg-warning-bg border border-warning-border text-xs flex items-start gap-2.5">
           <Unlock strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-warning shrink-0 mt-0.5" />
@@ -457,7 +483,9 @@ export default function DailyClosePage() {
             <div className="text-2xl font-black font-mono text-flame">
               {formatCurrency(display.expectedCash)}
             </div>
-            <p className="text-[11px] text-oatmeal mt-1">مباشر + تسويات نقدية - منصرف نقدي</p>
+            <p className="text-[11px] text-oatmeal mt-1">
+              افتتاح الدرج + وارد نقدي - منصرف نقدي (مطابق للدرج)
+            </p>
           </CardContent>
         </Card>
       </div>
@@ -475,14 +503,28 @@ export default function DailyClosePage() {
               <div className="p-3.5 rounded-control bg-surface-alt border border-line space-y-2.5">
                 <p className="text-xs font-black text-ink-strong border-b border-divider pb-1.5 flex items-center gap-1.5">
                   <ArrowLeftRight strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-success" />
-                  <span>التحصيلات والشحن والتحويلات</span>
+                  <span>الرصيد الافتتاحي والتحصيلات</span>
                 </p>
+                <div className="flex justify-between">
+                  <span className="text-ink-muted">رصيد افتتاح الدرج:</span>
+                  <span className="font-mono font-bold text-ink-strong">
+                    {formatCurrency(display.openingCash)}
+                  </span>
+                </div>
                 <div className="flex justify-between">
                   <span className="text-ink-muted">نقدية محصّلة مباشرة (يدي):</span>
                   <span className="font-mono font-bold text-success">
                     +{formatCurrency(display.directCashCollected)}
                   </span>
                 </div>
+                {display.cashDebtPayments > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">سداد ديون عملاء نقداً:</span>
+                    <span className="font-mono font-bold text-success">
+                      +{formatCurrency(display.cashDebtPayments)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between">
                   <span className="text-ink-muted">تحويلات (إنستاباي / محفظة / بنك):</span>
                   <span className="font-mono font-bold text-info">
@@ -525,17 +567,25 @@ export default function DailyClosePage() {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-ink-muted">مدفوعات الموردين (إجمالي):</span>
+                  <span className="text-ink-muted">مدفوعات الموردين النقدية:</span>
                   <span className="font-mono font-bold text-danger-text">
-                    -{formatCurrency(display.supplierPayments)}
+                    -{formatCurrency(display.supplierPaymentsCash)}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-ink-muted">سلف ومصروفات الموظفين:</span>
+                  <span className="text-ink-muted">سلف ورواتب الموظفين النقدية:</span>
                   <span className="font-mono font-bold text-danger-text">
                     -{formatCurrency(display.employeeAdvances)}
                   </span>
                 </div>
+                {display.cashWithdrawals > 0 && (
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">مسحوبات المالك النقدية:</span>
+                    <span className="font-mono font-bold text-danger-text">
+                      -{formatCurrency(display.cashWithdrawals)}
+                    </span>
+                  </div>
+                )}
                 <div className="flex justify-between pt-1.5 border-t border-divider">
                   <span className="text-ink-muted">المرتجعات النقدية:</span>
                   <span className="font-mono font-bold text-danger-text">
@@ -639,8 +689,8 @@ export default function DailyClosePage() {
                     required
                     value={countedCashInput}
                     onChange={(e) => setCountedCashInput(e.target.value)}
-                    placeholder={String(display.expectedCash)}
-                    className="w-full h-11 px-3 text-base font-mono font-black border border-line bg-surface text-ink-strong rounded-control focus:outline-none focus:border-primary"
+                    placeholder="اكتب المبلغ المعدود فعلياً يدوياً..."
+                    className="w-full h-11 px-3 text-base font-mono font-black border border-line bg-surface text-ink-strong placeholder:text-ink-muted placeholder:text-xs placeholder:font-sans rounded-control focus:outline-none focus:border-primary"
                   />
                 )}
               </div>
@@ -704,6 +754,7 @@ export default function DailyClosePage() {
                   variant={isShortCash ? 'danger' : 'primary'}
                   size="lg"
                   saveState={closeSaveState}
+                  disabled={!hasCountedInput}
                   className="w-full font-bold"
                 >
                   <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />

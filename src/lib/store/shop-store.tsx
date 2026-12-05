@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   calculateInvoiceTotals,
   calculateDrawerExpectedCash,
+  computePurchaseInvoiceSettlement,
   checkCustomerCreditLimit,
   validateSaleReturnRequest,
   determineInvoiceReturnStatus,
@@ -295,6 +296,7 @@ export interface DrawerSession {
   cashSupplierPayments: number;
   cashExpenses: number;
   cashWithdrawals: number;
+  cashEmployeePayments?: number;
   expectedCash: number;
   actualCash?: number | null;
   difference?: number | null;
@@ -392,6 +394,8 @@ interface ShopContextType {
   cloudError: string | null;
   syncError: string | null;
   clearSyncError: () => void;
+  closedTodayPrompt: { closeDate: string; message: string } | null;
+  dismissClosedTodayPrompt: () => void;
   isSaving: boolean;
   isInitialLoading: boolean;
   isAuthChecking: boolean;
@@ -1462,6 +1466,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(!supabase);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [closedTodayPrompt, setClosedTodayPrompt] = useState<{
+    closeDate: string;
+    message: string;
+  } | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
   const can = useCallback(
@@ -1507,6 +1515,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     : 'connected';
 
   const clearSyncError = useCallback(() => setSyncError(null), []);
+  const dismissClosedTodayPrompt = useCallback(() => setClosedTodayPrompt(null), []);
 
   const clearShopState = useCallback(() => {
     setShopId(null);
@@ -2050,16 +2059,19 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   };
 
   const isDateLocked = useCallback(
-    (dateStr: string) => checkDateLockStatus(dateStr, dailyCloses, monthlyCloses),
+    (dateStr: string) => checkDateLockStatus(dateStr, dailyCloses, monthlyCloses, getTodayDateKey()),
     [dailyCloses, monthlyCloses]
   );
 
   const denyIfDateLocked = (dateStr: string): ActionResult | null => {
-    const check = checkDateLockStatus(dateStr, dailyCloses, monthlyCloses);
+    const check = checkDateLockStatus(dateStr, dailyCloses, monthlyCloses, getTodayDateKey());
     if (check.locked) {
       const msg =
         check.reason ||
-        'هذا التاريخ مقفل ضمن الإقفال اليومي أو الشهري. يرجى تسجيل قيد تصحيح بتاريخ اليوم.';
+        'هذا التاريخ مقفل ضمن الإقفال اليومي أو الشهري.';
+      if (check.isToday && check.scope === 'daily' && check.lockedDate) {
+        setClosedTodayPrompt({ closeDate: check.lockedDate, message: msg });
+      }
       errorToast(msg);
       return { ok: false, error: msg };
     }
@@ -2248,11 +2260,30 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('products.create');
     if (denied) return denied;
-    const prodId = generateUuid();
+
+    const cleanBarcode = (data.barcode || '').trim();
+    if (cleanBarcode) {
+      const dup = products.find(
+        (p) => !p.deletedAt && (p.barcode || '').trim().toLowerCase() === cleanBarcode.toLowerCase()
+      );
+      if (dup) {
+        const msg = `الباركود "${cleanBarcode}" مستخدم بالفعل للصنف "${dup.name}". لا يمكن تكرار نفس الباركود داخل المتجر.`;
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+
     const openingQty = Number((data.openingStock || 0).toFixed(2));
+    if (openingQty > 0) {
+      const locked = denyIfDateLocked(getTodayDateKey());
+      if (locked) return locked;
+    }
+
+    const prodId = generateUuid();
     const unitCost = Number(((data.costPrice || 0) + (data.extraCost || 0)).toFixed(2));
     const newProduct: Product = {
       ...data,
+      barcode: cleanBarcode,
       id: prodId,
       openingStock: openingQty,
       currentStock: openingQty,
@@ -2283,38 +2314,21 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const prevProducts = products;
     setProducts((prev) => [newProduct, ...prev]);
 
-    const res = await runSupabaseWrite('إضافة منتج', async (sb, sId, uId) => {
+    const res = await runSupabaseWrite('إضافة منتج', async (sb) => {
       assertSupabaseOk(
-        await sb.from('products').insert({
-          id: prodId,
-          shop_id: sId,
-          name: newProduct.name,
-          barcode: newProduct.barcode || null,
-          category_name: newProduct.category || 'عام',
-          cost_price: newProduct.costPrice,
-          extra_cost: newProduct.extraCost,
-          sale_price: newProduct.salePrice,
-          opening_stock: newProduct.openingStock,
-          current_stock: 0,
-          min_stock_alert: newProduct.minStockAlert,
-          unit: newProduct.unit || 'قطعة',
+        await sb.rpc('create_product_with_opening_stock', {
+          p_name: newProduct.name,
+          p_barcode: cleanBarcode || null,
+          p_category_name: newProduct.category || 'عام',
+          p_cost_price: newProduct.costPrice,
+          p_extra_cost: newProduct.extraCost,
+          p_sale_price: newProduct.salePrice,
+          p_opening_stock: newProduct.openingStock,
+          p_min_stock_alert: newProduct.minStockAlert,
+          p_unit: newProduct.unit || 'قطعة',
         }),
-        'إضافة المنتج'
+        'إضافة المنتج وتسجيل رصيد أول المدة ذرياً'
       );
-      if (openingQty > 0) {
-        await applyStockMovementOnServer(sb, {
-          productId: prodId,
-          movementType: 'adjustment',
-          quantityDelta: openingQty,
-          unitCost,
-          referenceType: 'opening_balance',
-          referenceId: prodId,
-          note: 'رصيد أول المدة عند إنشاء الصنف',
-          allowZeroBase: true,
-          actionLabel: 'تسجيل رصيد أول المدة في سجل الحركات',
-        });
-      }
-      await insertAuditRow(sb, sId, uId, 'CREATE', 'products', `إضافة منتج جديد: ${newProduct.name}`, prodId);
     });
     if (!res.ok) setProducts(prevProducts);
     return res;
@@ -2413,6 +2427,22 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const updateProduct = async (id: string, updates: Partial<Product>): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('products.edit');
     if (denied) return denied;
+    if (updates.barcode !== undefined) {
+      const cleanBarcode = updates.barcode.trim();
+      if (cleanBarcode) {
+        const dup = products.find(
+          (p) =>
+            !p.deletedAt &&
+            p.id !== id &&
+            (p.barcode || '').trim().toLowerCase() === cleanBarcode.toLowerCase()
+        );
+        if (dup) {
+          const msg = `الباركود "${cleanBarcode}" مستخدم بالفعل للصنف "${dup.name}". لا يمكن تكرار نفس الباركود داخل المتجر.`;
+          errorToast(msg);
+          return { ok: false, error: msg };
+        }
+      }
+    }
     // منع تمرير currentStock عند تعديل بيانات/سعر الصنف حتى لا يمسح خصومات البيع أو الأونلاين بالخطأ
     const { currentStock: _omitCurrentStock, ...safeUpdates } = updates;
     if (!supabase) {
@@ -3215,7 +3245,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         for (const comp of [...deductedSoFar].reverse()) {
           await applyStockMovementOnServer(sb, {
             productId: comp.id,
-            movementType: 'adjustment',
+            movementType: 'return_in',
             quantityDelta: Number(comp.quantity.toFixed(2)),
             unitCost: comp.unitCost,
             referenceType: 'sales_invoice',
@@ -3580,8 +3610,28 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     total = Number(total.toFixed(2));
-    const paid = Number(data.paidAmount.toFixed(2));
-    const remaining = Number((total - paid).toFixed(2));
+    const supp = data.supplierId ? suppliers.find((s) => s.id === data.supplierId) : null;
+    const settlement = computePurchaseInvoiceSettlement({
+      totalAmount: total,
+      paymentMethod: data.paymentMethod,
+      paidAmount: data.paidAmount,
+      currentSupplierOwed: supp ? supp.owedBalance : 0,
+      drawer: activeDrawer
+        ? {
+            openingCash: activeDrawer.openingCash,
+            cashSales: activeDrawer.cashSales,
+            cashDebtPayments: activeDrawer.cashDebtPayments,
+            cashExpenses: activeDrawer.cashExpenses,
+            cashSupplierPayments: activeDrawer.cashSupplierPayments,
+            cashReturns: activeDrawer.cashReturns,
+            cashWithdrawals: activeDrawer.cashWithdrawals,
+            cashEmployeePayments: activeDrawer.cashEmployeePayments || 0,
+          }
+        : null,
+    });
+    const paid = settlement.paidAmount;
+    const remaining = settlement.remainingAmount;
+    const nextSupplierOwed = settlement.nextSupplierOwed;
 
     const invoiceNumber = `PUR-${new Date().getFullYear()}-${String(purchaseInvoices.length + 1).padStart(5, '0')}`;
     const purId = generateUuid();
@@ -3594,9 +3644,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       items: processedItems,
       totalAmount: total,
       paidAmount: paid,
-      remainingAmount: Math.max(0, remaining),
+      remainingAmount: remaining,
       paymentMethod: data.paymentMethod,
-      drawerSessionId: activeDrawer?.id || null,
+      drawerSessionId: settlement.drawerCashDeduction > 0 ? activeDrawer?.id || null : null,
       notes: data.notes || '',
       invoicePhotoUrl: data.invoicePhotoUrl || null,
       createdAt: new Date().toISOString(),
@@ -3612,39 +3662,39 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       };
     });
 
-    const supp = data.supplierId ? suppliers.find((s) => s.id === data.supplierId) : null;
-    const nextSupplierOwed = supp
-      ? Number((supp.owedBalance + (total - paid)).toFixed(2))
-      : Number((total - paid).toFixed(2));
-
     const immediatePayment: SupplierPayment | null =
-      data.supplierId && paid > 0
+      data.supplierId && settlement.shouldCreateSupplierPayment && settlement.supplierPaymentMethod
         ? {
             id: generateUuid(),
             supplierId: data.supplierId,
             supplierName: data.supplierName,
             amount: paid,
-            paymentMethod: data.paymentMethod === 'credit' ? 'cash' : data.paymentMethod,
+            paymentMethod: settlement.supplierPaymentMethod,
             paymentDate: new Date().toISOString().split('T')[0],
             notes: `سداد فوري مع فاتورة توريد رقم #${invoiceNumber}`,
-            drawerSessionId: activeDrawer?.id || null,
+            drawerSessionId: settlement.drawerCashDeduction > 0 ? activeDrawer?.id || null : null,
             createdAt: new Date().toISOString(),
           }
         : null;
 
-    let purDrawerUpdate: { cash_supplier_payments: number; expected_cash: number } | null = null;
-    if (activeDrawer && data.paymentMethod === 'cash' && paid > 0) {
-      const newSupPay = activeDrawer.cashSupplierPayments + paid;
-      const expected = calculateDrawerExpectedCash({
-        openingCash: activeDrawer.openingCash,
-        cashSales: activeDrawer.cashSales,
-        cashDebtPayments: activeDrawer.cashDebtPayments,
-        cashExpenses: activeDrawer.cashExpenses,
-        cashSupplierPayments: newSupPay,
-        cashReturns: activeDrawer.cashReturns,
-        cashWithdrawals: activeDrawer.cashWithdrawals,
-      }).expectedCash;
-      purDrawerUpdate = { cash_supplier_payments: newSupPay, expected_cash: expected };
+    let purDrawerUpdate: {
+      cash_supplier_payments: number;
+      expected_cash: number;
+      actual_cash: null;
+      difference: null;
+    } | null = null;
+    if (
+      activeDrawer &&
+      settlement.drawerCashDeduction > 0 &&
+      settlement.nextDrawerCashSupplierPayments !== null &&
+      settlement.nextDrawerExpectedCash !== null
+    ) {
+      purDrawerUpdate = {
+        cash_supplier_payments: settlement.nextDrawerCashSupplierPayments,
+        expected_cash: settlement.nextDrawerExpectedCash,
+        actual_cash: null,
+        difference: null,
+      };
     }
 
     if (!supabase) {
@@ -4494,8 +4544,24 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     if (denied) return denied;
     if (!activeDrawer) return { ok: false, error: 'لا توجد وردية درج مفتوحة لإغلاقها' };
 
+    const drawerDate = activeDrawer.openedAt.slice(0, 10);
+    const unified = computeDailyClosePreview({
+      closeDate: drawerDate,
+      openingCash: activeDrawer.openingCash,
+      drawerSessions,
+      ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
+      salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
+      salesReturns,
+      onlineOrders,
+      shippingSettlements,
+      expenses: expenses.filter((e) => !e.deletedAt),
+      supplierPayments,
+      employeeTransactions,
+      closingAdjustments,
+    });
+    const unifiedExpected = unified.expectedCash;
     const actual = Number(actualCash.toFixed(2));
-    const difference = Number((actual - activeDrawer.expectedCash).toFixed(2));
+    const difference = Number((actual - unifiedExpected).toFixed(2));
     const closedAt = new Date().toISOString();
     const targetId = activeDrawer.id;
 
@@ -4507,6 +4573,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
                 ...d,
                 status: 'closed',
                 closedAt,
+                expectedCash: unifiedExpected,
+                cashEmployeePayments: unified.employeeAdvances,
                 actualCash: actual,
                 difference,
                 closingNotes: closingNotes || '',
@@ -4527,6 +4595,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
               ...d,
               status: 'closed',
               closedAt,
+              expectedCash: unifiedExpected,
+              cashEmployeePayments: unified.employeeAdvances,
               actualCash: actual,
               difference,
               closingNotes: closingNotes || '',
@@ -4542,6 +4612,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           .update({
             status: 'closed',
             closed_at: closedAt,
+            expected_cash: unifiedExpected,
             actual_cash: actual,
             difference,
             closing_notes: closingNotes || null,
@@ -4558,7 +4629,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         uId,
         'CLOSE',
         'drawer_sessions',
-        `إغلاق الدرج: المتوقع ${activeDrawer.expectedCash} ج.م، الفعلي ${actual} ج.م (الفارق: ${difference} ج.م)`,
+        `إغلاق الدرج: المتوقع ${unifiedExpected} ج.م، الفعلي ${actual} ج.م (الفارق: ${difference} ج.م)`,
         targetId
       );
     });
@@ -4583,11 +4654,19 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setDrawerSessions((prev) =>
         prev.map((d) =>
           d.id === targetId
-            ? { ...d, status: 'open', reopenedAt: timestamp, reopenedBy: ownerName, closedAt: null }
+            ? {
+                ...d,
+                status: 'open',
+                reopenedAt: timestamp,
+                reopenedBy: currentUserName || ownerName,
+                closedAt: null,
+                actualCash: null,
+                difference: null,
+              }
             : d
         )
       );
-      pushLocalAudit('REOPEN', 'drawer_sessions', `إعادة فتح الدرج المغلق بواسطة ${ownerName}`);
+      pushLocalAudit('REOPEN', 'drawer_sessions', `إعادة فتح الدرج المغلق بواسطة ${currentUserName || ownerName}`);
       successToast('تم إعادة فتح الدرج بنجاح');
       return { ok: true };
     }
@@ -4596,7 +4675,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setDrawerSessions((prev) =>
       prev.map((d) =>
         d.id === targetId
-          ? { ...d, status: 'open', reopenedAt: timestamp, reopenedBy: ownerName, closedAt: null }
+          ? {
+              ...d,
+              status: 'open',
+              reopenedAt: timestamp,
+              reopenedBy: currentUserName || ownerName,
+              closedAt: null,
+              actualCash: null,
+              difference: null,
+            }
           : d
       )
     );
@@ -4611,6 +4698,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             reopened_by: uId,
             reopened_by_name: currentUserName,
             closed_at: null,
+            actual_cash: null,
+            difference: null,
           })
           .eq('id', targetId)
           .eq('shop_id', sId),
@@ -5071,8 +5160,46 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       createdAt: new Date().toISOString(),
     };
 
+    const isEmpCashOut =
+      newTx.type === 'advance' || newTx.type === 'expense' || newTx.type === 'salary_payment';
+    const shouldAffectActiveDrawer =
+      Boolean(activeDrawer) &&
+      isEmpCashOut &&
+      newTx.date === activeDrawer!.openedAt.slice(0, 10);
+    const nextEmpDrawerOut = shouldAffectActiveDrawer
+      ? round2((activeDrawer!.cashEmployeePayments || 0) + amount)
+      : null;
+    const nextEmpDrawerExpected =
+      shouldAffectActiveDrawer && nextEmpDrawerOut !== null
+        ? calculateDrawerExpectedCash({
+            openingCash: activeDrawer!.openingCash,
+            cashSales: activeDrawer!.cashSales,
+            cashDebtPayments: activeDrawer!.cashDebtPayments,
+            cashExpenses: activeDrawer!.cashExpenses,
+            cashSupplierPayments: activeDrawer!.cashSupplierPayments,
+            cashReturns: activeDrawer!.cashReturns,
+            cashWithdrawals: activeDrawer!.cashWithdrawals,
+            cashEmployeePayments: nextEmpDrawerOut,
+          }).expectedCash
+        : null;
+
     if (!supabase) {
       setEmployeeTransactions((prev) => [newTx, ...prev]);
+      if (shouldAffectActiveDrawer && nextEmpDrawerOut !== null && nextEmpDrawerExpected !== null) {
+        setDrawerSessions((prev) =>
+          prev.map((d) =>
+            d.id === activeDrawer!.id
+              ? {
+                  ...d,
+                  cashEmployeePayments: nextEmpDrawerOut,
+                  expectedCash: nextEmpDrawerExpected,
+                  actualCash: null,
+                  difference: null,
+                }
+              : d
+          )
+        );
+      }
       pushLocalAudit(
         'CREATE',
         'employee_transactions',
@@ -5085,6 +5212,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const prevTx = employeeTransactions;
     setEmployeeTransactions((prev) => [newTx, ...prev]);
 
+    const activeDrawerId = activeDrawer?.id || null;
     const res = await runSupabaseWrite('تسجيل حركة موظف', async (sb, sId, uId) => {
       assertSupabaseOk(
         await sb.from('employee_transactions').insert({
@@ -5100,6 +5228,30 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }),
         'تسجيل حركة الموظف'
       );
+      if (activeDrawerId && shouldAffectActiveDrawer && nextEmpDrawerExpected !== null) {
+        const updRes = await sb
+          .from('drawer_sessions')
+          .update({
+            cash_employee_payments: nextEmpDrawerOut,
+            expected_cash: nextEmpDrawerExpected,
+            actual_cash: null,
+            difference: null,
+          })
+          .eq('id', activeDrawerId)
+          .eq('shop_id', sId);
+        // التراجع الآمن قبل تطبيق ميجريشن 13 إن لم يكن عمود cash_employee_payments قد أُضيف بعد
+        if (updRes.error && updRes.error.code === '42703') {
+          await sb
+            .from('drawer_sessions')
+            .update({
+              expected_cash: nextEmpDrawerExpected,
+              actual_cash: null,
+              difference: null,
+            })
+            .eq('id', activeDrawerId)
+            .eq('shop_id', sId);
+        }
+      }
       await insertAuditRow(
         sb,
         sId,
@@ -5569,6 +5721,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     const preview = computeDailyClosePreview({
       closeDate: data.closeDate,
+      drawerSessions,
+      ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
       salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
       salesReturns,
       onlineOrders,
@@ -5687,13 +5841,17 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     return res;
   };
 
-  // إعادة فتح يوم مغلق (للمالك Admin فقط + سبب إلزامي مسجل)
+  // إعادة فتح يوم مغلق (للمالك Admin دائماً، أو لصلاحية closing.manage ليوم اليوم مع سبب مسجل)
   const reopenClosedDay = async (data: {
     closeDate: string;
     reason: string;
   }): Promise<ActionResult> => {
-    if (userRole !== 'admin') {
-      const msg = 'إعادة فتح اليوم المغلق متاحة للمالك (Admin) فقط.';
+    const isReopeningToday = data.closeDate === getTodayDateKey();
+    const allowed = userRole === 'admin' || (isReopeningToday && can('closing.manage'));
+    if (!allowed) {
+      const msg = isReopeningToday
+        ? 'ليس لديك صلاحية إعادة فتح يوم اليوم.'
+        : 'إعادة فتح يوم تاريخي مغلق متاحة للمالك (Admin) فقط.';
       errorToast(msg);
       return { ok: false, error: msg };
     }
@@ -5727,12 +5885,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             : d
         )
       );
+      setClosedTodayPrompt(null);
       pushLocalAudit('REOPEN', 'daily_closes', `إعادة فتح يوم ${data.closeDate} — السبب: ${reason}`);
       successToast(`تم إعادة فتح يوم ${data.closeDate} وتسجيل السبب في السجل`);
       return { ok: true };
     }
 
-    return runSupabaseWrite('إعادة فتح اليوم المغلق', async (sb) => {
+    const res = await runSupabaseWrite('إعادة فتح اليوم المغلق', async (sb) => {
       assertSupabaseOk(
         await sb.rpc('reopen_daily_close', {
           p_close_date: data.closeDate,
@@ -5741,6 +5900,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         'إعادة فتح اليوم المغلق'
       );
     });
+    if (res.ok) setClosedTodayPrompt(null);
+    return res;
   };
 
   // قيد تصحيح بتاريخ اليوم يشير إلى يوم أو شهر مغلق
@@ -6184,6 +6345,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         cloudError,
         syncError,
         clearSyncError,
+        closedTodayPrompt,
+        dismissClosedTodayPrompt,
         isSaving,
         isInitialLoading: !isLoaded || isAuthChecking,
         isAuthChecking,

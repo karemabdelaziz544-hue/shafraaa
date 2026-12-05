@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import * as XLSX from 'xlsx';
@@ -17,7 +17,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton, FormReportSkeleton } from '@/components/ui/skeleton';
 import { AnimatedNumber } from '@/components/motion/animated-number';
-import { calculatePeriodNetProfit } from '@/lib/calculations';
+import { computePeriodPnL, round2 } from '@/lib/closing';
 import { formatCurrency } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
@@ -37,7 +37,13 @@ export default function ReportsPage() {
     customers,
     suppliers,
     salesInvoices,
+    salesReturns,
+    onlineOrders,
+    purchaseInvoices,
+    stockMovements,
     expenses,
+    expenseCategories,
+    monthlySalaryRuns,
     ownerWithdrawals,
     damagedItems,
     can,
@@ -49,20 +55,46 @@ export default function ReportsPage() {
   const [selectedPeriod, setSelectedPeriod] = useState<'month' | 'year' | 'all'>('month');
   const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7));
 
+  // مصدر حقيقة موحّد تماماً مع الإقفال الشهري وقائمة الدخل (يخصم المرتجعات والخصومات ويستخدم COGS المرجح والمرتبات المعتمدة فقط)
+  const pnl = useMemo(
+    () =>
+      computePeriodPnL({
+        periodMode: selectedPeriod,
+        periodKey: selectedMonth,
+        products,
+        salesInvoices,
+        salesReturns,
+        onlineOrders,
+        purchaseInvoices,
+        stockMovements,
+        expenses,
+        expenseCategories,
+        salaryRuns: monthlySalaryRuns,
+      }),
+    [
+      selectedPeriod,
+      selectedMonth,
+      products,
+      salesInvoices,
+      salesReturns,
+      onlineOrders,
+      purchaseInvoices,
+      stockMovements,
+      expenses,
+      expenseCategories,
+      monthlySalaryRuns,
+    ]
+  );
+
   if (isInitialLoading) {
     return <FormReportSkeleton />;
   }
 
   const filteredSales = salesInvoices.filter((inv) => {
+    if (inv.status === 'cancelled') return false;
     if (selectedPeriod === 'all') return true;
     if (selectedPeriod === 'month') return inv.createdAt.startsWith(selectedMonth);
     return inv.createdAt.startsWith(selectedMonth.slice(0, 4));
-  });
-
-  const filteredExpenses = expenses.filter((e) => {
-    if (selectedPeriod === 'all') return true;
-    if (selectedPeriod === 'month') return e.date.startsWith(selectedMonth);
-    return e.date.startsWith(selectedMonth.slice(0, 4));
   });
 
   const filteredWithdrawals = ownerWithdrawals.filter((w) => {
@@ -77,27 +109,18 @@ export default function ReportsPage() {
     return d.date.startsWith(selectedMonth.slice(0, 4));
   });
 
-  const totalSalesRevenue = filteredSales.reduce((sum, inv) => sum + inv.totalAmount, 0);
-  const totalCostOfGoodsSold = filteredSales.reduce((sum, inv) => sum + inv.totalCost, 0);
-  const totalGrossProfit = filteredSales.reduce((sum, inv) => sum + inv.grossProfit, 0);
-
-  const variableExpenses = filteredExpenses
-    .filter((e) => e.type === 'variable')
-    .reduce((sum, e) => sum + e.amount, 0);
-
-  const fixedExpenses = filteredExpenses
-    .filter((e) => e.type === 'fixed')
-    .reduce((sum, e) => sum + e.amount, 0);
-
+  const totalSalesRevenue = pnl.netRevenue;
+  const totalCostOfGoodsSold = pnl.cogs;
+  const totalGrossProfit = pnl.grossProfit;
+  const variableExpenses = pnl.variableCosts;
+  const fixedExpenses = pnl.fixedCosts;
+  const totalExpenses = round2(variableExpenses + fixedExpenses);
+  const totalDamagedLoss = pnl.damagesLossAtCost;
+  const netProfitResult = {
+    netProfit: pnl.netProfit,
+    totalExpenses,
+  };
   const totalWithdrawals = filteredWithdrawals.reduce((sum, w) => sum + w.amount, 0);
-  const totalDamagedLoss = filteredDamaged.reduce((sum, d) => sum + d.totalLoss, 0);
-
-  const netProfitResult = calculatePeriodNetProfit({
-    totalGrossProfit,
-    variableExpenses,
-    fixedExpenses,
-    damagedLoss: totalDamagedLoss,
-  });
 
   const totalStockCostValue = products.reduce(
     (sum, p) => sum + p.currentStock * (p.costPrice + p.extraCost),
@@ -300,11 +323,13 @@ export default function ReportsPage() {
 
         <Card>
           <CardContent className="p-5">
-            <span className="text-xs font-bold text-ink-muted block mb-1">إجمالي المبيعات</span>
+            <span className="text-xs font-bold text-ink-muted block mb-1">صافي إيراد المبيعات</span>
             <div className="text-2xl font-black text-ink-kpi font-mono">
               <AnimatedNumber value={totalSalesRevenue} />
             </div>
-            <p className="text-xs text-ink-muted mt-1">عدد الفواتير: {filteredSales.length}</p>
+            <p className="text-xs text-ink-muted mt-1">
+              إجمالي: {formatCurrency(pnl.grossSales)} • مرتجعات وخصومات: -{formatCurrency(pnl.returnsAndDiscounts)}
+            </p>
           </CardContent>
         </Card>
 

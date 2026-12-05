@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { AlertTriangle, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, RefreshCw, Unlock, X } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
 import { canAccessRoute } from '@/lib/rbac';
 import { DesktopSidebar } from '@/components/layout/desktop-sidebar';
@@ -26,8 +26,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     cloudError,
     syncError,
     clearSyncError,
+    closedTodayPrompt,
+    dismissClosedTodayPrompt,
+    reopenClosedDay,
+    can,
+    userRole,
     refreshFromCloud,
   } = useShop();
+
+  const [reopenTodayReason, setReopenTodayReason] = useState('استكمال عمليات اليوم بعد الإقفال اليومي');
+  const [isReopeningToday, setIsReopeningToday] = useState(false);
+  const canReopenToday = userRole === 'admin' || can('closing.manage');
 
   const routeAllowed = canAccessRoute(pathname, permissions);
 
@@ -137,6 +146,85 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <RouteTransition>{children}</RouteTransition>
         </main>
       </div>
+
+      {/* نافذة إعادة فتح يوم اليوم بضغطة واحدة مع تسجيل السبب (بدلاً من تجميد اليوم) */}
+      {closedTodayPrompt && (
+        <div className="fixed inset-0 z-50 bg-ink-strong/45 flex items-center justify-center p-4 no-print">
+          <div className="bg-surface border border-line rounded-card max-w-md w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-line pb-3">
+              <h2 className="text-base font-black text-ink-strong flex items-center gap-2">
+                <Unlock strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-warning" />
+                <span>اليوم ({closedTodayPrompt.closeDate}) مقفل مسبقاً</span>
+              </h2>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={dismissClosedTodayPrompt}
+                className="text-ink-muted hover:text-ink-strong"
+              >
+                <X strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-ink leading-relaxed">{closedTodayPrompt.message}</p>
+
+            {canReopenToday ? (
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs font-bold text-ink block mb-1">
+                    سبب إعادة فتح اليوم (يُسجَّل تلقائياً في سجل التدقيق)
+                  </label>
+                  <input
+                    type="text"
+                    value={reopenTodayReason}
+                    onChange={(e) => setReopenTodayReason(e.target.value)}
+                    placeholder="مثال: استكمال المبيعات والعمليات بعد الإقفال..."
+                    className="w-full h-10 px-3 text-xs border border-line bg-surface text-ink-strong rounded-control focus:outline-none focus:border-primary"
+                  />
+                </div>
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={dismissClosedTodayPrompt}
+                    className="px-3.5 py-2 rounded-control border border-line text-xs font-bold text-ink hover:bg-surface-alt"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isReopeningToday || reopenTodayReason.trim().length < 3}
+                    onClick={async () => {
+                      setIsReopeningToday(true);
+                      const res = await reopenClosedDay({
+                        closeDate: closedTodayPrompt.closeDate,
+                        reason: reopenTodayReason.trim(),
+                      });
+                      setIsReopeningToday(false);
+                      if (res.ok) {
+                        dismissClosedTodayPrompt();
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-control bg-primary text-primary-fg text-xs font-bold hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Unlock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                    <span>{isReopeningToday ? 'جاري إعادة الفتح...' : 'إعادة فتح اليوم وإكمال العمل'}</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={dismissClosedTodayPrompt}
+                  className="px-4 py-2 rounded-control bg-primary text-primary-fg text-xs font-bold"
+                >
+                  حسناً
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* شريط التنقل السفلي للهواتف الذكية */}
       <MobileBottomNav />
