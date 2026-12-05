@@ -47,7 +47,11 @@ export type PermissionKey =
   | 'audit.view'
   | 'online_orders.view'
   | 'online_orders.manage'
-  | 'store_settings.manage';
+  | 'store_settings.manage'
+  | 'employees.view'
+  | 'employees.manage'
+  | 'closing.view'
+  | 'closing.manage';
 
 export interface PermissionDefinition {
   key: PermissionKey;
@@ -118,6 +122,14 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'online_orders.view', label: 'عرض الطلبات الأونلاين', group: 'المتجر الإلكتروني', description: 'عرض الطلبات الأونلاين وعداد الطلبات الجديدة لكل أدوار اللوحة' },
   { key: 'online_orders.manage', label: 'تأكيد وشحن وإلغاء الطلبات الأونلاين', group: 'المتجر الإلكتروني', description: 'تغيير حالة الطلبات الأونلاين أو إلغاؤها (حصراً لمدير النظام Admin)' },
   { key: 'store_settings.manage', label: 'إدارة إعدادات المتجر الإلكتروني', group: 'المتجر الإلكتروني', description: 'فتح/غلق المتجر وإدارة الأقسام والمنتجات المعروضة وأسعار التوصيل (حصراً لمدير النظام Admin)' },
+
+  // الموظفون والرواتب
+  { key: 'employees.view', label: 'عرض الموظفين وكشف الرواتب', group: 'الموظفون والرواتب', description: 'الاطلاع على قائمة الموظفين وحركاتهم وكشف الرواتب الشهري' },
+  { key: 'employees.manage', label: 'إدارة الموظفين وصرف الرواتب', group: 'الموظفون والرواتب', description: 'إضافة وتعديل الموظفين وتسجيل السلف والمكافآت والخصومات وصرف الرواتب' },
+
+  // الإقفال اليومي والشهري
+  { key: 'closing.view', label: 'عرض الإقفال اليومي والشهري', group: 'الإقفال والمحاسبة', description: 'الاطلاع على تقارير الإقفال اليومي والشهري وتسويات شركات الشحن' },
+  { key: 'closing.manage', label: 'تنفيذ الإقفال اليومي والشهري', group: 'الإقفال والمحاسبة', description: 'اعتماد الإقفال اليومي والشهري وتسجيل تسويات الشحن وقيود التصحيح (إعادة الفتح للمالك فقط)' },
 ];
 
 export const ALL_PERMISSIONS: PermissionKey[] = PERMISSION_DEFINITIONS.map((p) => p.key);
@@ -144,6 +156,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
     'finance.view_cost_profit',
     'export.data',
     'online_orders.view',
+    'employees.view',
+    'closing.view',
   ],
 };
 
@@ -225,6 +239,8 @@ export const ROUTE_PERMISSION_MAP: Array<{ prefix: string; exact?: boolean; perm
   { prefix: '/audit-log', permission: 'audit.view' },
   { prefix: '/online-orders', permission: 'online_orders.view' },
   { prefix: '/store-settings', permission: 'store_settings.manage' },
+  { prefix: '/employees', permission: 'employees.view' },
+  { prefix: '/closing', permission: 'closing.view' },
 ];
 
 export const PUBLIC_ROUTES = ['/login', '/no-permission', '/auth/callback'];

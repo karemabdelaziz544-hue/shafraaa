@@ -22,6 +22,10 @@ import {
   ClipboardList,
   ShoppingBag,
   Store,
+  UserCheck,
+  Banknote,
+  CalendarCheck,
+  CalendarRange,
   LogOut,
   PanelRightClose,
   PanelRightOpen,
@@ -53,7 +57,11 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { href: '/inventory', label: 'المخزون والجرد', icon: Boxes, permission: 'inventory.view' },
   { href: '/inventory/damaged', label: 'الهالك والتوالف', icon: AlertOctagon, permission: 'inventory.view' },
   { href: '/expenses', label: 'المصروفات', icon: Receipt, permission: 'expenses.view' },
+  { href: '/employees', label: 'الموظفون والرواتب', icon: UserCheck, permission: 'employees.view' },
+  { href: '/employees/payroll', label: 'كشف الرواتب الشهري', icon: Banknote, permission: 'employees.view' },
   { href: '/drawer', label: 'تقفيل الدرج اليومي', icon: Vault, permission: 'drawer.view' },
+  { href: '/closing/daily', label: 'الإقفال اليومي', icon: CalendarCheck, permission: 'closing.view' },
+  { href: '/closing/monthly', label: 'الإقفال الشهري', icon: CalendarRange, permission: 'closing.view' },
   { href: '/reports', label: 'التقارير والأرباح', icon: BarChart3, permission: 'reports.view' },
   { href: '/withdrawals', label: 'مسحوبات المالك', icon: WalletCards, permission: 'withdrawals.view' },
   { href: '/import', label: 'استيراد شيت إكسيل', icon: FileSpreadsheet, permission: 'import.view' },
@@ -151,7 +159,14 @@ export function DesktopSidebar() {
       {/* Navigation items */}
       <nav className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-1">
         {visibleItems.map((item) => {
-          const isActive = pathname === item.href;
+          const isActive =
+            pathname === item.href ||
+            (item.href === '/products' && pathname.startsWith('/products/')) ||
+            (item.href === '/employees' &&
+              pathname.startsWith('/employees/') &&
+              !pathname.startsWith('/employees/payroll')) ||
+            (item.href === '/reports' && pathname.startsWith('/reports/')) ||
+            (item.href === '/closing/monthly' && pathname.startsWith('/closing/monthly'));
           const Icon = item.icon;
 
           return (

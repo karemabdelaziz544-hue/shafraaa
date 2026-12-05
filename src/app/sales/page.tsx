@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import {
@@ -47,6 +47,21 @@ export default function SalesHistoryPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
   const [printInvoice, setPrintInvoice] = useState<SaleInvoice | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    const invParam = sp.get('invoiceId');
+    const retParam = sp.get('returnId');
+    if (invParam && salesInvoices.some((inv) => inv.id === invParam)) {
+      setSelectedInvoiceId(invParam);
+    } else if (retParam) {
+      const foundRet = salesReturns.find((r) => r.id === retParam);
+      if (foundRet?.invoiceId) {
+        setSelectedInvoiceId(foundRet.invoiceId);
+      }
+    }
+  }, [salesInvoices, salesReturns]);
 
   const [isReturnModalOpen, setIsReturnModalOpen] = useState(false);
   const [returnSaveState, setReturnSaveState] = useState<SaveButtonState>('idle');

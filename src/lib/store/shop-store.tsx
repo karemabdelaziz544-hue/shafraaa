@@ -30,6 +30,43 @@ import {
   type RoleKey,
 } from '@/lib/rbac';
 import { isSessionTimedOut } from '@/lib/auth-security';
+import type { StockMovement, StockMovementType, StockReferenceType } from '@/lib/stock-ledger';
+import type { Employee, EmployeeTransaction, EmployeeTransactionType } from '@/lib/payroll';
+import {
+  DEFAULT_EXPENSE_CATEGORIES,
+  applySalaryRunApprovalToLocalState,
+  checkDateLockStatus,
+  computeDailyClosePreview,
+  computeMonthlyClosePreview,
+  getTodayDateKey,
+  round2,
+  type ExpenseCategory,
+  type ExpenseCostType,
+  type RecurringExpenseTemplate,
+  type ShippingSettlement,
+  type DailyCloseRecord,
+  type MonthlyCloseRecord,
+  type MonthlySalaryRun,
+  type MonthlySalaryRunItem,
+  type SalaryRunOverrideInput,
+  type ClosingAdjustment,
+} from '@/lib/closing';
+
+export type { StockMovement, StockMovementType, StockReferenceType } from '@/lib/stock-ledger';
+export type { Employee, EmployeeTransaction, EmployeeTransactionType } from '@/lib/payroll';
+export type {
+  ExpenseCategory,
+  ExpenseCostType,
+  RecurringExpenseTemplate,
+  ShippingSettlement,
+  DailyCloseRecord,
+  MonthlyCloseRecord,
+  MonthlySalaryRun,
+  MonthlySalaryRunItem,
+  SalaryRunSettlementStatus,
+  SalaryRunOverrideInput,
+  ClosingAdjustment,
+} from '@/lib/closing';
 
 export interface Product {
   id: string;
@@ -196,6 +233,7 @@ export interface Expense {
   category: string;
   amount: number;
   paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank';
+  isCash?: boolean;
   date: string;
   notes?: string;
   drawerSessionId?: string | null;
@@ -203,6 +241,8 @@ export interface Expense {
   createdByName?: string;
   createdAt: string;
   deletedAt?: string | null;
+  salaryRunId?: string | null;
+  salaryRunMonth?: string | null;
 }
 
 export interface OwnerWithdrawal {
@@ -311,6 +351,7 @@ export interface OnlineOrder {
   deliveredAt?: string | null;
   cancelledAt?: string | null;
   cancelledReason?: string | null;
+  shippingCompany?: string;
   createdAt: string;
   items: OnlineOrderItem[];
 }
@@ -373,14 +414,35 @@ interface ShopContextType {
   auditLogs: AuditLog[];
   onlineOrders: OnlineOrder[];
   newOnlineOrdersCount: number;
+  stockMovements: StockMovement[];
+  employees: Employee[];
+  employeeTransactions: EmployeeTransaction[];
+  expenseCategories: ExpenseCategory[];
+  recurringExpenseTemplates: RecurringExpenseTemplate[];
+  shippingSettlements: ShippingSettlement[];
+  dailyCloses: DailyCloseRecord[];
+  monthlyCloses: MonthlyCloseRecord[];
+  monthlySalaryRuns: MonthlySalaryRun[];
+  closingAdjustments: ClosingAdjustment[];
   updateOnlineOrderStatus: (
     orderId: string,
     newStatus: Exclude<OnlineOrderStatus, 'new'>
+  ) => Promise<ActionResult>;
+  updateOnlineOrderShippingCompany: (
+    orderId: string,
+    shippingCompany: string
   ) => Promise<ActionResult>;
 
   // Actions
   addProduct: (product: Omit<Product, 'id' | 'createdAt' | 'currentStock'>) => Promise<ActionResult>;
   updateProduct: (id: string, updates: Partial<Product>) => Promise<ActionResult>;
+  adjustProductStock: (data: {
+    productId: string;
+    quantityDelta: number;
+    note: string;
+    movementType?: StockMovementType;
+    unitCost?: number | null;
+  }) => Promise<ActionResult>;
   deleteProduct: (id: string) => Promise<ActionResult>;
 
   addCustomer: (
@@ -462,7 +524,68 @@ interface ShopContextType {
   }) => Promise<ActionResult>;
 
   addExpense: (data: Omit<Expense, 'id' | 'createdAt'>) => Promise<ActionResult>;
+  updateExpense: (
+    id: string,
+    updates: Partial<Pick<Expense, 'type' | 'category' | 'amount' | 'paymentMethod' | 'date' | 'notes'>>
+  ) => Promise<ActionResult>;
+  addExpenseCategory: (data: { name: string; costType: ExpenseCostType }) => Promise<ActionResult>;
+  updateExpenseCategory: (
+    id: string,
+    updates: Partial<Pick<ExpenseCategory, 'name' | 'costType' | 'isActive'>>
+  ) => Promise<ActionResult>;
+  deleteExpenseCategory: (id: string) => Promise<ActionResult>;
+  addRecurringExpenseTemplate: (
+    data: Omit<RecurringExpenseTemplate, 'id' | 'createdAt' | 'lastPostedMonth'>
+  ) => Promise<ActionResult>;
+  updateRecurringExpenseTemplate: (
+    id: string,
+    updates: Partial<RecurringExpenseTemplate>
+  ) => Promise<ActionResult>;
+  deleteRecurringExpenseTemplate: (id: string) => Promise<ActionResult>;
+  postDueRecurringExpenses: () => Promise<ActionResult & { postedCount?: number }>;
+
+  addShippingSettlement: (data: {
+    settlementDate: string;
+    shippingCompany: string;
+    amount: number;
+    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank';
+    note?: string;
+  }) => Promise<ActionResult>;
+  closeDay: (data: {
+    closeDate: string;
+    countedCash: number;
+    note?: string;
+  }) => Promise<ActionResult>;
+  reopenClosedDay: (data: { closeDate: string; reason: string }) => Promise<ActionResult>;
+  addClosingAdjustment: (data: {
+    referenceCloseDate?: string | null;
+    referenceMonth?: string | null;
+    targetType: ClosingAdjustment['targetType'];
+    amountDelta: number;
+    affectsCash?: boolean;
+    note: string;
+  }) => Promise<ActionResult>;
+  closeMonth: (data: { monthKey: string; note?: string }) => Promise<ActionResult>;
+  reopenClosedMonth: (data: { monthKey: string; reason: string }) => Promise<ActionResult>;
+  approveMonthlySalaryRun: (data: {
+    monthKey: string;
+    items: SalaryRunOverrideInput[];
+  }) => Promise<ActionResult>;
+  isDateLocked: (dateStr: string) => { locked: boolean; scope?: 'daily' | 'monthly'; reason?: string };
+
   addOwnerWithdrawal: (data: Omit<OwnerWithdrawal, 'id' | 'createdAt' | 'ownerName'>) => Promise<ActionResult>;
+
+  addEmployee: (data: Omit<Employee, 'id' | 'createdAt' | 'deletedAt'>) => Promise<ActionResult & { employee?: Employee }>;
+  updateEmployee: (id: string, updates: Partial<Employee>) => Promise<ActionResult>;
+  deleteEmployee: (id: string) => Promise<ActionResult>;
+  addEmployeeTransaction: (data: {
+    employeeId: string;
+    date: string;
+    type: EmployeeTransactionType;
+    amount: number;
+    note?: string;
+  }) => Promise<ActionResult>;
+  deleteEmployeeTransaction: (id: string) => Promise<ActionResult>;
 
   savePhysicalCountDraft: (
     items: Array<{ productId: string; countedStock: number }>,
@@ -558,6 +681,20 @@ const defaultProducts: Product[] = [
     unit: 'قطعة',
     createdAt: new Date().toISOString(),
   },
+  {
+    id: 'prod-5',
+    name: 'ميدالية جلد طبيعي بشعار سيارة (تكلفة غير مسجلة)',
+    barcode: '6221001005',
+    category: 'ميداليات',
+    costPrice: 0,
+    extraCost: 0,
+    salePrice: 85,
+    openingStock: 10,
+    currentStock: 8,
+    minStockAlert: 3,
+    unit: 'قطعة',
+    createdAt: new Date().toISOString(),
+  },
 ];
 
 const defaultCustomers: Customer[] = [
@@ -621,6 +758,685 @@ const defaultDamagedItems: DamagedItem[] = [
   },
 ];
 
+const _now = Date.now();
+const _dayMs = 86400000;
+const _curMonth = new Date().toISOString().slice(0, 7);
+
+const defaultStockMovements: StockMovement[] = [
+  {
+    id: 'mov-1',
+    productId: 'prod-1',
+    createdAt: new Date(_now - 12 * _dayMs).toISOString(),
+    movementType: 'adjustment',
+    quantityDelta: 10,
+    unitCost: 185,
+    referenceType: 'opening_balance',
+    referenceId: 'prod-1',
+    balanceAfter: 10,
+    note: 'رصيد أول المدة عند التأسيس',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-2',
+    productId: 'prod-1',
+    createdAt: new Date(_now - 9 * _dayMs).toISOString(),
+    movementType: 'purchase_in',
+    quantityDelta: 25,
+    unitCost: 180,
+    referenceType: 'purchase_invoice',
+    referenceId: 'pur-demo-1',
+    balanceAfter: 35,
+    note: 'فاتورة توريد #PUR-2026-00001 - شركة النور للإلكترونيات',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-3',
+    productId: 'prod-1',
+    createdAt: new Date(_now - 7 * _dayMs).toISOString(),
+    movementType: 'sale_out',
+    quantityDelta: -4,
+    unitCost: 185,
+    referenceType: 'sales_invoice',
+    referenceId: 'inv-demo-1',
+    balanceAfter: 31,
+    note: 'فاتورة بيع #INV-2026-00012 - عميل نقدي',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-4',
+    productId: 'prod-1',
+    createdAt: new Date(_now - 5 * _dayMs).toISOString(),
+    movementType: 'sale_out',
+    quantityDelta: -3,
+    unitCost: 185,
+    referenceType: 'sales_invoice',
+    referenceId: 'inv-demo-2',
+    balanceAfter: 28,
+    note: 'فاتورة بيع #INV-2026-00015 - أحمد محمود',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-5',
+    productId: 'prod-1',
+    createdAt: new Date(_now - 4 * _dayMs).toISOString(),
+    movementType: 'return_in',
+    quantityDelta: 1,
+    unitCost: 185,
+    referenceType: 'sales_return',
+    referenceId: 'ret-demo-1',
+    balanceAfter: 29,
+    note: 'مرتجع سليم من فاتورة #INV-2026-00015',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-6',
+    productId: 'prod-1',
+    createdAt: new Date(_now - 2 * _dayMs).toISOString(),
+    movementType: 'sale_out',
+    quantityDelta: -5,
+    unitCost: 185,
+    referenceType: 'online_order',
+    referenceId: 'ord-demo-1',
+    balanceAfter: 24,
+    note: 'طلب أونلاين #SHF-9A4B2C11',
+    createdBy: null,
+    createdByName: 'المتجر الإلكتروني',
+  },
+  {
+    id: 'mov-7',
+    productId: 'prod-1',
+    createdAt: new Date(_now - 1 * _dayMs).toISOString(),
+    movementType: 'damage',
+    quantityDelta: -1,
+    unitCost: 185,
+    referenceType: 'damaged_item',
+    referenceId: 'dmg-demo-1',
+    balanceAfter: 23,
+    note: 'تلف كابل الشاحن أثناء الفحص بالمحل',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-8',
+    productId: 'prod-1',
+    createdAt: new Date(_now - 3600000 * 4).toISOString(),
+    movementType: 'sale_out',
+    quantityDelta: -1,
+    unitCost: 185,
+    referenceType: 'sales_invoice',
+    referenceId: 'inv-demo-3',
+    balanceAfter: 22,
+    note: 'فاتورة بيع #INV-2026-00019 - عميل نقدي',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-9',
+    productId: 'prod-2',
+    createdAt: new Date(_now - 8 * _dayMs).toISOString(),
+    movementType: 'purchase_in',
+    quantityDelta: 15,
+    unitCost: 120,
+    referenceType: 'purchase_invoice',
+    referenceId: 'pur-demo-1',
+    balanceAfter: 15,
+    note: 'فاتورة توريد #PUR-2026-00001',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-10',
+    productId: 'prod-2',
+    createdAt: new Date(_now - 3 * _dayMs).toISOString(),
+    movementType: 'sale_out',
+    quantityDelta: -1,
+    unitCost: 120,
+    referenceType: 'sales_invoice',
+    referenceId: 'inv-demo-2',
+    balanceAfter: 14,
+    note: 'فاتورة بيع #INV-2026-00015',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-11',
+    productId: 'prod-3',
+    createdAt: new Date(_now - 10 * _dayMs).toISOString(),
+    movementType: 'purchase_in',
+    quantityDelta: 50,
+    unitCost: 27,
+    referenceType: 'purchase_invoice',
+    referenceId: 'pur-demo-1',
+    balanceAfter: 50,
+    note: 'فاتورة توريد #PUR-2026-00001',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-12',
+    productId: 'prod-3',
+    createdAt: new Date(_now - 4 * _dayMs).toISOString(),
+    movementType: 'sale_out',
+    quantityDelta: -2,
+    unitCost: 27,
+    referenceType: 'sales_invoice',
+    referenceId: 'inv-demo-2',
+    balanceAfter: 48,
+    note: 'فاتورة بيع #INV-2026-00015',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-13',
+    productId: 'prod-3',
+    createdAt: new Date(_now - 2 * _dayMs).toISOString(),
+    movementType: 'damage',
+    quantityDelta: -2,
+    unitCost: 27,
+    referenceType: 'damaged_item',
+    referenceId: 'dmg-1',
+    balanceAfter: 46,
+    note: 'قطع داخلي في السلك أثناء التجربة',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-14',
+    productId: 'prod-4',
+    createdAt: new Date(_now - 11 * _dayMs).toISOString(),
+    movementType: 'purchase_in',
+    quantityDelta: 30,
+    unitCost: 15,
+    referenceType: 'purchase_invoice',
+    referenceId: 'pur-demo-1',
+    balanceAfter: 30,
+    note: 'فاتورة توريد #PUR-2026-00001',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+  {
+    id: 'mov-15',
+    productId: 'prod-4',
+    createdAt: new Date(_now - 3 * _dayMs).toISOString(),
+    movementType: 'sale_out',
+    quantityDelta: -27,
+    unitCost: 15,
+    referenceType: 'sales_invoice',
+    referenceId: 'inv-demo-1',
+    balanceAfter: 3,
+    note: 'بيع جملة إكسسوارات #INV-2026-00012',
+    createdBy: null,
+    createdByName: 'كريم',
+  },
+];
+
+const defaultEmployees: Employee[] = [
+  {
+    id: 'emp-1',
+    name: 'محمود سعيد عبد الرحمن',
+    phone: '01098765432',
+    role: 'فني برمجة مفاتيح',
+    salary: 7500,
+    startDate: '2025-03-01',
+    paydayDay: 1,
+    active: true,
+    note: 'فني أول لبرمجة ريموتات ومفاتيح السيارات',
+    createdAt: new Date(_now - 60 * _dayMs).toISOString(),
+  },
+  {
+    id: 'emp-2',
+    name: 'يوسف طارق حسن',
+    phone: '01145678901',
+    role: 'كاشير ومبيعات',
+    salary: 5200,
+    startDate: '2025-09-15',
+    paydayDay: 5,
+    active: true,
+    note: 'الوردية المسائية وخدمة العملاء',
+    createdAt: new Date(_now - 45 * _dayMs).toISOString(),
+  },
+  {
+    id: 'emp-3',
+    name: 'عمر خالد إبراهيم',
+    phone: '01287654321',
+    role: 'مسؤول مخزن وتوصيل',
+    salary: 4800,
+    startDate: '2026-01-10',
+    paydayDay: 1,
+    active: true,
+    note: 'استلام البضاعة وتجهيز الطلبات الأونلاين',
+    createdAt: new Date(_now - 30 * _dayMs).toISOString(),
+  },
+];
+
+const defaultEmployeeTransactions: EmployeeTransaction[] = [
+  {
+    id: 'etx-1',
+    employeeId: 'emp-1',
+    date: `${_curMonth}-03`,
+    type: 'advance',
+    amount: 1500,
+    note: 'سلفة شخصية منتصف الأسبوع',
+    createdBy: null,
+    createdByName: 'كريم',
+    createdAt: new Date(_now - 5 * _dayMs).toISOString(),
+  },
+  {
+    id: 'etx-2',
+    employeeId: 'emp-1',
+    date: `${_curMonth}-04`,
+    type: 'bonus',
+    amount: 600,
+    note: 'مكافأة إنجاز برمجة 8 ريموتات سيارات',
+    createdBy: null,
+    createdByName: 'كريم',
+    createdAt: new Date(_now - 2 * _dayMs).toISOString(),
+  },
+  {
+    id: 'etx-3',
+    employeeId: 'emp-2',
+    date: `${_curMonth}-02`,
+    type: 'advance',
+    amount: 1000,
+    note: 'سلفة على الراتب',
+    createdBy: null,
+    createdByName: 'كريم',
+    createdAt: new Date(_now - 4 * _dayMs).toISOString(),
+  },
+  {
+    id: 'etx-4',
+    employeeId: 'emp-2',
+    date: `${_curMonth}-03`,
+    type: 'expense',
+    amount: 250,
+    note: 'مصروفات ومواصلات منصرفة',
+    createdBy: null,
+    createdByName: 'كريم',
+    createdAt: new Date(_now - 3 * _dayMs).toISOString(),
+  },
+  {
+    id: 'etx-5',
+    employeeId: 'emp-2',
+    date: `${_curMonth}-04`,
+    type: 'deduction',
+    amount: 150,
+    note: 'خصم تأخير يومين',
+    createdBy: null,
+    createdByName: 'كريم',
+    createdAt: new Date(_now - 1 * _dayMs).toISOString(),
+  },
+  {
+    id: 'etx-6',
+    employeeId: 'emp-3',
+    date: `${_curMonth}-01`,
+    type: 'salary_payment',
+    amount: 4800,
+    note: `صرف راتب شهر ${_curMonth}`,
+    createdBy: null,
+    createdByName: 'كريم',
+    createdAt: new Date(_now - 3 * _dayMs).toISOString(),
+  },
+];
+
+const _todayKey = new Date().toISOString().slice(0, 10);
+const _yesterdayKey = new Date(_now - _dayMs).toISOString().slice(0, 10);
+const _twoDaysAgoKey = new Date(_now - 2 * _dayMs).toISOString().slice(0, 10);
+
+const defaultExpenseCategories: ExpenseCategory[] = DEFAULT_EXPENSE_CATEGORIES.map((c, idx) => ({
+  ...c,
+  id: `exp-cat-${idx + 1}`,
+}));
+
+const defaultRecurringTemplates: RecurringExpenseTemplate[] = [
+  {
+    id: 'rec-tpl-1',
+    categoryId: 'exp-cat-1',
+    categoryName: 'إيجار',
+    costType: 'fixed',
+    amount: 6500,
+    paymentMethod: 'cash',
+    dayOfMonth: 1,
+    active: true,
+    note: 'إيجار المحل الشهري',
+    lastPostedMonth: null,
+    createdAt: new Date(_now - 30 * _dayMs).toISOString(),
+  },
+  {
+    id: 'rec-tpl-2',
+    categoryId: 'exp-cat-3',
+    categoryName: 'إنترنت',
+    costType: 'fixed',
+    amount: 450,
+    paymentMethod: 'instapay',
+    dayOfMonth: 5,
+    active: true,
+    note: 'اشتراك الإنترنت الأرضي الشهري',
+    lastPostedMonth: _curMonth,
+    createdAt: new Date(_now - 30 * _dayMs).toISOString(),
+  },
+  {
+    id: 'rec-tpl-3',
+    categoryId: 'exp-cat-2',
+    categoryName: 'كهرباء',
+    costType: 'fixed',
+    amount: 1200,
+    paymentMethod: 'cash',
+    dayOfMonth: 10,
+    active: true,
+    note: 'تقدير فاتورة الكهرباء الشهرية (قابل للتعديل بعد الفاتورة)',
+    lastPostedMonth: null,
+    createdAt: new Date(_now - 30 * _dayMs).toISOString(),
+  },
+];
+
+const defaultSalesInvoices: SaleInvoice[] = [
+  {
+    id: 'inv-demo-today-1',
+    invoiceNumber: 'INV-2026-00021',
+    customerId: 'cust-1',
+    customerName: 'أحمد محمود (المهندس)',
+    items: [
+      {
+        id: 'sii-1',
+        productId: 'prod-1',
+        productName: 'شاحن سامسونج أصلي 25W سريع',
+        barcode: '6221001001',
+        quantity: 3,
+        returnedQuantity: 0,
+        unitCost: 185,
+        unitPrice: 260,
+        discount: 0,
+        lineTotal: 780,
+        lineCost: 555,
+        lineProfit: 225,
+      },
+      {
+        id: 'sii-2',
+        productId: 'prod-3',
+        productName: 'كابل شحن تايب سي قماش مصفح 1.2M',
+        barcode: '6221001003',
+        quantity: 6,
+        returnedQuantity: 0,
+        unitCost: 27,
+        unitPrice: 55,
+        discount: 0,
+        lineTotal: 330,
+        lineCost: 162,
+        lineProfit: 168,
+      },
+    ],
+    subtotal: 1110,
+    discount: 30,
+    totalAmount: 1080,
+    totalCost: 717,
+    grossProfit: 363,
+    paidAmount: 1080,
+    remainingAmount: 0,
+    paymentMethod: 'cash',
+    drawerSessionId: 'drawer-default-1',
+    notes: '',
+    status: 'completed',
+    createdByName: 'كريم',
+    createdAt: `${_todayKey}T10:15:00.000Z`,
+  },
+  {
+    id: 'inv-demo-today-2',
+    invoiceNumber: 'INV-2026-00022',
+    customerId: null,
+    customerName: 'عميل نقدي',
+    items: [
+      {
+        id: 'sii-3',
+        productId: 'prod-2',
+        productName: 'سماعة بلوتوث لاسلكية Pro',
+        barcode: '6221001002',
+        quantity: 4,
+        returnedQuantity: 0,
+        unitCost: 120,
+        unitPrice: 195,
+        discount: 0,
+        lineTotal: 780,
+        lineCost: 480,
+        lineProfit: 300,
+      },
+      {
+        id: 'sii-4',
+        productId: 'prod-5',
+        productName: 'ميدالية جلد طبيعي بشعار سيارة (تكلفة غير مسجلة)',
+        barcode: '6221001005',
+        quantity: 2,
+        returnedQuantity: 0,
+        unitCost: 0,
+        unitPrice: 85,
+        discount: 0,
+        lineTotal: 170,
+        lineCost: 0,
+        lineProfit: 170,
+      },
+    ],
+    subtotal: 950,
+    discount: 0,
+    totalAmount: 950,
+    totalCost: 480,
+    grossProfit: 470,
+    paidAmount: 950,
+    remainingAmount: 0,
+    paymentMethod: 'instapay',
+    drawerSessionId: 'drawer-default-1',
+    notes: 'تحويل إنستاباي',
+    status: 'completed',
+    createdByName: 'كريم',
+    createdAt: `${_todayKey}T11:30:00.000Z`,
+  },
+  {
+    id: 'inv-demo-yest-1',
+    invoiceNumber: 'INV-2026-00020',
+    customerId: null,
+    customerName: 'عميل نقدي',
+    items: [
+      {
+        id: 'sii-5',
+        productId: 'prod-1',
+        productName: 'شاحن سامسونج أصلي 25W سريع',
+        barcode: '6221001001',
+        quantity: 5,
+        returnedQuantity: 0,
+        unitCost: 185,
+        unitPrice: 260,
+        discount: 0,
+        lineTotal: 1300,
+        lineCost: 925,
+        lineProfit: 375,
+      },
+    ],
+    subtotal: 1300,
+    discount: 50,
+    totalAmount: 1250,
+    totalCost: 925,
+    grossProfit: 325,
+    paidAmount: 1250,
+    remainingAmount: 0,
+    paymentMethod: 'cash',
+    drawerSessionId: 'drawer-default-1',
+    notes: '',
+    status: 'completed',
+    createdByName: 'كريم',
+    createdAt: `${_yesterdayKey}T14:20:00.000Z`,
+  },
+];
+
+const defaultOnlineOrders: OnlineOrder[] = [
+  {
+    id: 'ord-demo-today-1',
+    orderNumber: 'SHF-8F31A2C4',
+    customerName: 'سارة علي محمد',
+    customerPhone: '01099887766',
+    governorateId: 'gov-1',
+    governorateName: 'القاهرة',
+    customerAddress: 'مدينة نصر، شارع عباس العقاد',
+    notes: '',
+    paymentMethod: 'cod',
+    status: 'delivered',
+    itemsCount: 2,
+    totalPieces: 3,
+    subtotal: 650,
+    deliveryFee: 55,
+    totalAmount: 705,
+    stockDeducted: true,
+    shippingCompany: 'بوسطة',
+    deliveredAt: `${_todayKey}T12:00:00.000Z`,
+    createdAt: `${_todayKey}T09:10:00.000Z`,
+    items: [
+      { id: 'ooi-1', productId: 'prod-1', productName: 'شاحن سامسونج أصلي 25W سريع', quantity: 2, unitPrice: 260, lineTotal: 520 },
+      { id: 'ooi-2', productId: 'prod-4', productName: 'جراب سيليكون شفاف مقاوم للصدمات', quantity: 1, unitPrice: 130, lineTotal: 130 },
+    ],
+  },
+  {
+    id: 'ord-demo-today-2',
+    orderNumber: 'SHF-5B19D0E2',
+    customerName: 'كريم هاني محمود',
+    customerPhone: '01122334455',
+    governorateId: 'gov-2',
+    governorateName: 'الجيزة',
+    customerAddress: 'المهندسين، شارع جامعة الدول',
+    notes: '',
+    paymentMethod: 'cod',
+    status: 'delivered',
+    itemsCount: 1,
+    totalPieces: 2,
+    subtotal: 390,
+    deliveryFee: 55,
+    totalAmount: 445,
+    stockDeducted: true,
+    shippingCompany: 'مايلرز',
+    deliveredAt: `${_todayKey}T13:15:00.000Z`,
+    createdAt: `${_todayKey}T10:00:00.000Z`,
+    items: [
+      { id: 'ooi-3', productId: 'prod-2', productName: 'سماعة بلوتوث لاسلكية Pro', quantity: 2, unitPrice: 195, lineTotal: 390 },
+    ],
+  },
+];
+
+const defaultShippingSettlements: ShippingSettlement[] = [
+  {
+    id: 'settle-demo-1',
+    settlementDate: _todayKey,
+    shippingCompany: 'بوسطة',
+    amount: 1450,
+    paymentMethod: 'cash',
+    note: 'تسوية دفعة طلبات الأسبوع السابق نقداً',
+    createdByName: 'كريم',
+    createdAt: `${_todayKey}T13:45:00.000Z`,
+  },
+];
+
+const defaultExpenses: Expense[] = [
+  {
+    id: 'exp-demo-1',
+    type: 'variable',
+    category: 'تغليف',
+    amount: 180,
+    paymentMethod: 'cash',
+    date: _todayKey,
+    notes: 'أكياس وعلب شحن للطلبات',
+    createdByName: 'كريم',
+    createdAt: `${_todayKey}T10:40:00.000Z`,
+  },
+  {
+    id: 'exp-demo-2',
+    type: 'variable',
+    category: 'توصيل',
+    amount: 120,
+    paymentMethod: 'cash',
+    date: _todayKey,
+    notes: 'مندوب توصيل داخلي',
+    createdByName: 'كريم',
+    createdAt: `${_todayKey}T11:20:00.000Z`,
+  },
+  {
+    id: 'exp-demo-3',
+    type: 'fixed',
+    category: 'إنترنت',
+    amount: 450,
+    paymentMethod: 'instapay',
+    date: `${_curMonth}-02`,
+    notes: 'اشتراك الإنترنت الشهري',
+    createdByName: 'كريم',
+    createdAt: `${_curMonth}-02T09:00:00.000Z`,
+  },
+  {
+    id: 'exp-demo-4',
+    type: 'variable',
+    category: 'ضيافة عملاء',
+    amount: 95,
+    paymentMethod: 'cash',
+    date: _yesterdayKey,
+    notes: 'بند غير مربوط بتصنيف معتمد للتحقق من التحذيرات',
+    createdByName: 'كريم',
+    createdAt: `${_yesterdayKey}T16:00:00.000Z`,
+  },
+];
+
+const defaultDailyCloses: DailyCloseRecord[] = [
+  {
+    id: 'dclose-demo-1',
+    closeDate: _yesterdayKey,
+    status: 'closed',
+    orderCount: 4,
+    grossSales: 2450,
+    returnsAndCancellations: 120,
+    shippingCashCollected: 840,
+    shippingSettlementsReceived: 1200,
+    shippingSettlementsCash: 1200,
+    directCashCollected: 1250,
+    transfersTotal: 360,
+    expensesPaid: 245,
+    expensesPaidCash: 245,
+    supplierPayments: 500,
+    supplierPaymentsCash: 500,
+    employeeAdvances: 0,
+    cashReturns: 120,
+    expectedCash: 1585,
+    countedCash: 1585,
+    cashDifference: 0,
+    note: 'إقفال يوم متطابق بالكامل',
+    closedAt: `${_yesterdayKey}T22:15:00.000Z`,
+    closedByName: 'كريم',
+    reopenHistory: [],
+  },
+  {
+    id: 'dclose-demo-2',
+    closeDate: _twoDaysAgoKey,
+    status: 'closed',
+    orderCount: 6,
+    grossSales: 3820,
+    returnsAndCancellations: 0,
+    shippingCashCollected: 1150,
+    shippingSettlementsReceived: 0,
+    shippingSettlementsCash: 0,
+    directCashCollected: 2670,
+    transfersTotal: 540,
+    expensesPaid: 310,
+    expensesPaidCash: 310,
+    supplierPayments: 0,
+    supplierPaymentsCash: 0,
+    employeeAdvances: 500,
+    cashReturns: 0,
+    expectedCash: 1860,
+    countedCash: 1820,
+    cashDifference: -40,
+    note: 'عجز طفيف 40 ج.م في الفكة',
+    closedAt: `${_twoDaysAgoKey}T22:30:00.000Z`,
+    closedByName: 'كريم',
+    reopenHistory: [],
+  },
+];
+
 const ShopContext = createContext<ShopContextType | undefined>(undefined);
 
 export function ShopProvider({ children }: { children: React.ReactNode }) {
@@ -667,6 +1483,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [drawerSessions, setDrawerSessions] = useState<DrawerSession[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [onlineOrders, setOnlineOrders] = useState<OnlineOrder[]>([]);
+  const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [employeeTransactions, setEmployeeTransactions] = useState<EmployeeTransaction[]>([]);
+  const [expenseCategories, setExpenseCategories] = useState<ExpenseCategory[]>(defaultExpenseCategories);
+  const [recurringExpenseTemplates, setRecurringExpenseTemplates] = useState<RecurringExpenseTemplate[]>([]);
+  const [shippingSettlements, setShippingSettlements] = useState<ShippingSettlement[]>([]);
+  const [dailyCloses, setDailyCloses] = useState<DailyCloseRecord[]>([]);
+  const [monthlyCloses, setMonthlyCloses] = useState<MonthlyCloseRecord[]>([]);
+  const [monthlySalaryRuns, setMonthlySalaryRuns] = useState<MonthlySalaryRun[]>([]);
+  const [closingAdjustments, setClosingAdjustments] = useState<ClosingAdjustment[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
 
   const newOnlineOrdersCount = useMemo(
@@ -700,6 +1526,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setDrawerSessions([]);
     setAuditLogs([]);
     setOnlineOrders([]);
+    setStockMovements([]);
+    setEmployees([]);
+    setEmployeeTransactions([]);
+    setExpenseCategories(defaultExpenseCategories);
+    setRecurringExpenseTemplates([]);
+    setShippingSettlements([]);
+    setDailyCloses([]);
+    setMonthlyCloses([]);
+    setMonthlySalaryRuns([]);
+    setClosingAdjustments([]);
   }, []);
 
   const signOut = useCallback(async (reason?: string) => {
@@ -754,6 +1590,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setDrawerSessions(p.drawerSessions);
       setAuditLogs(p.auditLogs);
       setOnlineOrders(p.onlineOrders || []);
+      setStockMovements(p.stockMovements || []);
+      setEmployees(p.employees || []);
+      setEmployeeTransactions(p.employeeTransactions || []);
+      setExpenseCategories(p.expenseCategories?.length ? p.expenseCategories : defaultExpenseCategories);
+      setRecurringExpenseTemplates(p.recurringExpenseTemplates || []);
+      setShippingSettlements(p.shippingSettlements || []);
+      setDailyCloses(p.dailyCloses || []);
+      setMonthlyCloses(p.monthlyCloses || []);
+      setMonthlySalaryRuns(p.monthlySalaryRuns || []);
+      setClosingAdjustments(p.closingAdjustments || []);
       setIsLoaded(true);
     },
     []
@@ -987,21 +1833,45 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           setSuppliers(parsed.suppliers || defaultSuppliers);
           setSupplierPayments(parsed.supplierPayments || defaultSupplierPayments);
           setDamagedItems(parsed.damagedItems || defaultDamagedItems);
-          setSalesInvoices(parsed.salesInvoices || []);
+          setSalesInvoices(parsed.salesInvoices || defaultSalesInvoices);
           setSalesReturns(parsed.salesReturns || []);
           setPurchaseInvoices(parsed.purchaseInvoices || []);
-          setExpenses(parsed.expenses || []);
+          setExpenses(parsed.expenses || defaultExpenses);
           setOwnerWithdrawals(parsed.ownerWithdrawals || []);
           setPhysicalCounts(parsed.physicalCounts || []);
           setDrawerSessions(parsed.drawerSessions || [defaultDrawer]);
           setAuditLogs(parsed.auditLogs || []);
+          setOnlineOrders(parsed.onlineOrders || defaultOnlineOrders);
+          setStockMovements(parsed.stockMovements || defaultStockMovements);
+          setEmployees(parsed.employees || defaultEmployees);
+          setEmployeeTransactions(parsed.employeeTransactions || defaultEmployeeTransactions);
+          setExpenseCategories(parsed.expenseCategories || defaultExpenseCategories);
+          setRecurringExpenseTemplates(parsed.recurringExpenseTemplates || defaultRecurringTemplates);
+          setShippingSettlements(parsed.shippingSettlements || defaultShippingSettlements);
+          setDailyCloses(parsed.dailyCloses || defaultDailyCloses);
+          setMonthlyCloses(parsed.monthlyCloses || []);
+          setMonthlySalaryRuns(parsed.monthlySalaryRuns || []);
+          setClosingAdjustments(parsed.closingAdjustments || []);
         } else {
           setProducts(defaultProducts);
           setCustomers(defaultCustomers);
           setSuppliers(defaultSuppliers);
           setSupplierPayments(defaultSupplierPayments);
           setDamagedItems(defaultDamagedItems);
+          setSalesInvoices(defaultSalesInvoices);
+          setExpenses(defaultExpenses);
+          setOnlineOrders(defaultOnlineOrders);
           setDrawerSessions([defaultDrawer]);
+          setStockMovements(defaultStockMovements);
+          setEmployees(defaultEmployees);
+          setEmployeeTransactions(defaultEmployeeTransactions);
+          setExpenseCategories(defaultExpenseCategories);
+          setRecurringExpenseTemplates(defaultRecurringTemplates);
+          setShippingSettlements(defaultShippingSettlements);
+          setDailyCloses(defaultDailyCloses);
+          setMonthlyCloses([]);
+          setMonthlySalaryRuns([]);
+          setClosingAdjustments([]);
           setAuditLogs([
             {
               id: 'log-1',
@@ -1020,6 +1890,19 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         setSupplierPayments(defaultSupplierPayments);
         setDamagedItems(defaultDamagedItems);
         setDrawerSessions([defaultDrawer]);
+        setSalesInvoices(defaultSalesInvoices);
+        setExpenses(defaultExpenses);
+        setOnlineOrders(defaultOnlineOrders);
+        setStockMovements(defaultStockMovements);
+        setEmployees(defaultEmployees);
+        setEmployeeTransactions(defaultEmployeeTransactions);
+        setExpenseCategories(defaultExpenseCategories);
+        setRecurringExpenseTemplates(defaultRecurringTemplates);
+        setShippingSettlements(defaultShippingSettlements);
+        setDailyCloses(defaultDailyCloses);
+        setMonthlyCloses([]);
+        setMonthlySalaryRuns([]);
+        setClosingAdjustments([]);
       }
       setIsAuthenticated(true);
       setIsAuthChecking(false);
@@ -1112,6 +1995,17 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         physicalCounts,
         drawerSessions,
         auditLogs,
+        onlineOrders,
+        stockMovements,
+        employees,
+        employeeTransactions,
+        expenseCategories,
+        recurringExpenseTemplates,
+        shippingSettlements,
+        dailyCloses,
+        monthlyCloses,
+        monthlySalaryRuns,
+        closingAdjustments,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(stateToSave));
     } catch (e) {
@@ -1133,11 +2027,39 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     physicalCounts,
     drawerSessions,
     auditLogs,
+    onlineOrders,
+    stockMovements,
+    employees,
+    employeeTransactions,
+    expenseCategories,
+    recurringExpenseTemplates,
+    shippingSettlements,
+    dailyCloses,
+    monthlyCloses,
+    monthlySalaryRuns,
+    closingAdjustments,
   ]);
 
   const denyIfUnauthorized = (perm: PermissionKey): ActionResult | null => {
     if (!can(perm)) {
       const msg = 'غير مصرح لك بتنفيذ هذا الإجراء حسب صلاحيات حسابك';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    return null;
+  };
+
+  const isDateLocked = useCallback(
+    (dateStr: string) => checkDateLockStatus(dateStr, dailyCloses, monthlyCloses),
+    [dailyCloses, monthlyCloses]
+  );
+
+  const denyIfDateLocked = (dateStr: string): ActionResult | null => {
+    const check = checkDateLockStatus(dateStr, dailyCloses, monthlyCloses);
+    if (check.locked) {
+      const msg =
+        check.reason ||
+        'هذا التاريخ مقفل ضمن الإقفال اليومي أو الشهري. يرجى تسجيل قيد تصحيح بتاريخ اليوم.';
       errorToast(msg);
       return { ok: false, error: msg };
     }
@@ -1250,6 +2172,76 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setAuditLogs((prev) => [newLog, ...prev.slice(0, 299)]);
   };
 
+  // الدالة المشتركة الوحيدة لتعديل المخزون وتسجيل سطر في جدول stock_movements
+  const applyStockMovementOnServer = async (
+    sb: NonNullable<typeof supabase>,
+    params: {
+      productId: string;
+      movementType: StockMovementType;
+      quantityDelta: number;
+      unitCost?: number | null;
+      referenceType?: StockReferenceType | null;
+      referenceId?: string | null;
+      note?: string | null;
+      allowZeroBase?: boolean;
+      actionLabel?: string;
+    }
+  ) => {
+    const delta = Number(params.quantityDelta.toFixed(2));
+    if (!Number.isFinite(delta) || delta === 0) return;
+    assertSupabaseOk(
+      await sb.rpc('apply_stock_movement', {
+        p_product_id: params.productId,
+        p_movement_type: params.movementType,
+        p_quantity_delta: delta,
+        p_unit_cost:
+          params.unitCost !== undefined && params.unitCost !== null
+            ? Number(params.unitCost.toFixed(2))
+            : null,
+        p_reference_type: params.referenceType || null,
+        p_reference_id: params.referenceId || null,
+        p_note: params.note || null,
+        p_allow_zero_base: Boolean(params.allowZeroBase),
+      }),
+      params.actionLabel || 'تسجيل حركة المخزون'
+    );
+  };
+
+  const recordLocalStockMovements = (
+    entries: Array<{
+      productId: string;
+      movementType: StockMovementType;
+      quantityDelta: number;
+      unitCost?: number | null;
+      referenceType?: StockReferenceType | null;
+      referenceId?: string | null;
+      balanceAfter: number;
+      note?: string;
+    }>
+  ) => {
+    const nowIso = new Date().toISOString();
+    const newRows: StockMovement[] = entries
+      .filter((e) => Number(e.quantityDelta.toFixed(2)) !== 0)
+      .map((e) => ({
+        id: generateUuid(),
+        productId: e.productId,
+        createdAt: nowIso,
+        movementType: e.movementType,
+        quantityDelta: Number(e.quantityDelta.toFixed(2)),
+        unitCost:
+          e.unitCost !== undefined && e.unitCost !== null ? Number(e.unitCost.toFixed(2)) : null,
+        referenceType: e.referenceType || null,
+        referenceId: e.referenceId || null,
+        balanceAfter: Number(e.balanceAfter.toFixed(2)),
+        note: e.note || '',
+        createdBy: userId || null,
+        createdByName: currentUserName,
+      }));
+    if (newRows.length > 0) {
+      setStockMovements((prev) => [...newRows, ...prev]);
+    }
+  };
+
   // 1. المنتجات
   const addProduct = async (
     data: Omit<Product, 'id' | 'createdAt' | 'currentStock'>
@@ -1257,15 +2249,32 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const denied = denyIfUnauthorized('products.create');
     if (denied) return denied;
     const prodId = generateUuid();
+    const openingQty = Number((data.openingStock || 0).toFixed(2));
+    const unitCost = Number(((data.costPrice || 0) + (data.extraCost || 0)).toFixed(2));
     const newProduct: Product = {
       ...data,
       id: prodId,
-      currentStock: data.openingStock,
+      openingStock: openingQty,
+      currentStock: openingQty,
       createdAt: new Date().toISOString(),
     };
 
     if (!supabase) {
       setProducts((prev) => [newProduct, ...prev]);
+      if (openingQty > 0) {
+        recordLocalStockMovements([
+          {
+            productId: prodId,
+            movementType: 'adjustment',
+            quantityDelta: openingQty,
+            unitCost,
+            referenceType: 'opening_balance',
+            referenceId: prodId,
+            balanceAfter: openingQty,
+            note: 'رصيد أول المدة عند إنشاء الصنف',
+          },
+        ]);
+      }
       pushLocalAudit('CREATE', 'products', `إضافة منتج جديد: ${newProduct.name}`);
       successToast(`تم إضافة الصنف "${newProduct.name}" بنجاح`);
       return { ok: true };
@@ -1286,16 +2295,119 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           extra_cost: newProduct.extraCost,
           sale_price: newProduct.salePrice,
           opening_stock: newProduct.openingStock,
-          current_stock: newProduct.currentStock,
+          current_stock: 0,
           min_stock_alert: newProduct.minStockAlert,
           unit: newProduct.unit || 'قطعة',
         }),
         'إضافة المنتج'
       );
+      if (openingQty > 0) {
+        await applyStockMovementOnServer(sb, {
+          productId: prodId,
+          movementType: 'adjustment',
+          quantityDelta: openingQty,
+          unitCost,
+          referenceType: 'opening_balance',
+          referenceId: prodId,
+          note: 'رصيد أول المدة عند إنشاء الصنف',
+          allowZeroBase: true,
+          actionLabel: 'تسجيل رصيد أول المدة في سجل الحركات',
+        });
+      }
       await insertAuditRow(sb, sId, uId, 'CREATE', 'products', `إضافة منتج جديد: ${newProduct.name}`, prodId);
     });
     if (!res.ok) setProducts(prevProducts);
     return res;
+  };
+
+  // تعديل يدوي لرصيد منتج عبر الدالة المشتركة الوحيدة
+  const adjustProductStock = async (data: {
+    productId: string;
+    quantityDelta: number;
+    note: string;
+    movementType?: StockMovementType;
+    unitCost?: number | null;
+  }): Promise<ActionResult> => {
+    const denied =
+      !can('inventory.manage') && !can('products.edit')
+        ? denyIfUnauthorized('inventory.manage')
+        : null;
+    if (denied) return denied;
+    const lockedToday = denyIfDateLocked(getTodayDateKey());
+    if (lockedToday) return lockedToday;
+
+    const delta = Number(data.quantityDelta.toFixed(2));
+    if (!Number.isFinite(delta) || delta === 0) {
+      return { ok: false, error: 'يجب إدخال كمية تعديل غير صفرية.' };
+    }
+
+    const prod = products.find((p) => p.id === data.productId);
+    if (!prod) {
+      return { ok: false, error: 'الصنف غير موجود.' };
+    }
+
+    const nextStock = Number((prod.currentStock + delta).toFixed(2));
+    if (nextStock < 0) {
+      return {
+        ok: false,
+        error: `لا يمكن تنفيذ التعديل: الرصيد الحالي (${prod.currentStock}) سيصبح سالباً (${nextStock}).`,
+      };
+    }
+
+    const mvType: StockMovementType = data.movementType || 'adjustment';
+    const unitCost =
+      data.unitCost !== undefined && data.unitCost !== null
+        ? Number(data.unitCost.toFixed(2))
+        : Number((prod.costPrice + prod.extraCost).toFixed(2));
+    const cleanNote = data.note.trim() || 'تعديل يدوي لرصيد المخزون';
+
+    if (!supabase) {
+      setProducts((prev) =>
+        prev.map((p) => (p.id === prod.id ? { ...p, currentStock: nextStock } : p))
+      );
+      recordLocalStockMovements([
+        {
+          productId: prod.id,
+          movementType: mvType,
+          quantityDelta: delta,
+          unitCost,
+          referenceType: 'manual_edit',
+          referenceId: prod.id,
+          balanceAfter: nextStock,
+          note: cleanNote,
+        },
+      ]);
+      pushLocalAudit(
+        'ADJUST_STOCK',
+        'stock_movements',
+        `تعديل يدوي لمخزون "${prod.name}" بمقدار ${delta > 0 ? `+${delta}` : delta} (${cleanNote})`
+      );
+      successToast('تم تسجيل حركة تعديل المخزون بنجاح');
+      return { ok: true };
+    }
+
+    return runSupabaseWrite('تعديل مخزون الصنف', async (sb, sId, uId) => {
+      await applyStockMovementOnServer(sb, {
+        productId: prod.id,
+        movementType: mvType,
+        quantityDelta: delta,
+        unitCost,
+        referenceType: 'manual_edit',
+        referenceId: prod.id,
+        note: cleanNote,
+        allowZeroBase: delta > 0,
+        actionLabel: `تعديل رصيد "${prod.name}"`,
+      });
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'ADJUST_STOCK',
+        'stock_movements',
+        `تعديل يدوي لمخزون "${prod.name}" بمقدار ${delta > 0 ? `+${delta}` : delta} (${cleanNote})`,
+        prod.id
+      );
+    });
   };
 
   const updateProduct = async (id: string, updates: Partial<Product>): Promise<ActionResult> => {
@@ -1434,6 +2546,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('customers.collect_payment');
     if (denied) return denied;
+    const locked = denyIfDateLocked(getTodayDateKey());
+    if (locked) return locked;
     const targetCust = customers.find((c) => c.id === customerId);
     const updatedBal = targetCust
       ? Number(Math.max(0, targetCust.currentBalance - amount).toFixed(2))
@@ -1630,6 +2744,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (amount <= 0) return { ok: false, error: 'يجب إدخال مبلغ سداد صحيح أكبر من صفر' };
+    const locked = denyIfDateLocked(date);
+    if (locked) return locked;
 
     const supplier = suppliers.find((s) => s.id === targetSupplierId);
     const supplierName = supplier?.name || 'مورد';
@@ -1746,6 +2862,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }): Promise<{ ok: boolean; invoice: SaleInvoice | null; warning?: string; error?: string }> => {
     const denied = denyIfUnauthorized('pos.create');
     if (denied) return { ok: false, invoice: null, error: denied.error };
+    const locked = denyIfDateLocked(getTodayDateKey());
+    if (locked) return { ok: false, invoice: null, error: locked.error };
 
     const hasAnyDiscount =
       (data.overallDiscount || 0) > 0 || data.items.some((i) => (i.discount || 0) > 0);
@@ -1950,6 +3068,21 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           return upd ? { ...p, currentStock: upd.nextStock } : p;
         })
       );
+      recordLocalStockMovements(
+        processedItems.map((soldItem) => {
+          const upd = stockUpdates.find((u) => u.id === soldItem.productId);
+          return {
+            productId: soldItem.productId,
+            movementType: 'sale_out',
+            quantityDelta: -soldItem.quantity,
+            unitCost: soldItem.unitCost,
+            referenceType: 'sales_invoice',
+            referenceId: invId,
+            balanceAfter: upd ? upd.nextStock : 0,
+            note: `فاتورة بيع #${invoiceNumber} - ${newInvoice.customerName}`,
+          };
+        })
+      );
       if (data.customerId && nextCustomerBalance !== null) {
         setCustomers((prev) =>
           prev.map((c) => (c.id === data.customerId ? { ...c, currentBalance: nextCustomerBalance! } : c))
@@ -2009,19 +3142,24 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const deductedSoFar: Array<{ id: string; quantity: number }> = [];
+      const deductedSoFar: Array<{ id: string; quantity: number; unitCost: number }> = [];
       try {
-        // 1. خصم المخزون ذرياً عبر adjust_product_stock_delta (FOR UPDATE + منع المخزون السالب/الصفري) قبل إدراج الفاتورة
+        // 1. خصم المخزون ذرياً وتسجيل حركة البيع عبر الدالة المشتركة الوحيدة apply_stock_movement قبل إدراج الفاتورة
         for (const ded of sortedStockDeductions) {
-          assertSupabaseOk(
-            await sb.rpc('adjust_product_stock_delta', {
-              p_product_id: ded.id,
-              p_delta: -Number(ded.quantity.toFixed(2)),
-              p_allow_zero_base: false,
-            }),
-            `خصم رصيد الصنف "${ded.name}"`
-          );
-          deductedSoFar.push({ id: ded.id, quantity: ded.quantity });
+          const matchedLine = processedItems.find((it) => it.productId === ded.id);
+          const itemCost = matchedLine ? matchedLine.unitCost : null;
+          await applyStockMovementOnServer(sb, {
+            productId: ded.id,
+            movementType: 'sale_out',
+            quantityDelta: -Number(ded.quantity.toFixed(2)),
+            unitCost: itemCost,
+            referenceType: 'sales_invoice',
+            referenceId: invId,
+            note: `فاتورة بيع #${invoiceNumber} - ${newInvoice.customerName}`,
+            allowZeroBase: false,
+            actionLabel: `خصم رصيد الصنف "${ded.name}"`,
+          });
+          deductedSoFar.push({ id: ded.id, quantity: ded.quantity, unitCost: itemCost ?? 0 });
         }
 
         // 2. إدراج رأس وبنود فاتورة البيع بعد نجاح حجز/خصم المخزون
@@ -2073,12 +3211,18 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           );
         }
       } catch (err) {
-        // استرداد أي كميات خُصمت قبل فشل العملية لمنع ضياع مخزون بدون فاتورة
+        // استرداد أي كميات خُصمت قبل فشل العملية عبر نفس الدالة المشتركة لمنع ضياع مخزون بدون فاتورة
         for (const comp of [...deductedSoFar].reverse()) {
-          await sb.rpc('adjust_product_stock_delta', {
-            p_product_id: comp.id,
-            p_delta: Number(comp.quantity.toFixed(2)),
-            p_allow_zero_base: true,
+          await applyStockMovementOnServer(sb, {
+            productId: comp.id,
+            movementType: 'adjustment',
+            quantityDelta: Number(comp.quantity.toFixed(2)),
+            unitCost: comp.unitCost,
+            referenceType: 'sales_invoice',
+            referenceId: invId,
+            note: `استرداد تلقائي لفشل حفظ الفاتورة #${invoiceNumber}`,
+            allowZeroBase: true,
+            actionLabel: 'استرداد رصيد المخزون',
           });
         }
         throw err;
@@ -2176,6 +3320,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('sales.process_return');
     if (denied) return denied;
+    const locked = denyIfDateLocked(getTodayDateKey());
+    if (locked) return locked;
 
     const invoice = salesInvoices.find((inv) => inv.id === data.invoiceId);
     if (!invoice) {
@@ -2257,13 +3403,23 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setSalesReturns((prev) => [newReturn, ...prev]);
 
       if (data.isSellable) {
+        const targetProd = products.find((p) => p.id === data.productId);
+        const nextStock = Number(((targetProd?.currentStock || 0) + data.quantity).toFixed(2));
         setProducts((prev) =>
-          prev.map((p) =>
-            p.id === data.productId
-              ? { ...p, currentStock: Number((p.currentStock + data.quantity).toFixed(2)) }
-              : p
-          )
+          prev.map((p) => (p.id === data.productId ? { ...p, currentStock: nextStock } : p))
         );
+        recordLocalStockMovements([
+          {
+            productId: data.productId,
+            movementType: 'return_in',
+            quantityDelta: data.quantity,
+            unitCost: lineItem.unitCost,
+            referenceType: 'sales_return',
+            referenceId: retId,
+            balanceAfter: nextStock,
+            note: `مرتجع سليم من فاتورة #${invoice.invoiceNumber} (${data.reason})`,
+          },
+        ]);
       } else {
         setDamagedItems((prev) => [
           {
@@ -2351,6 +3507,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('suppliers.manage');
     if (denied) return denied;
+    const locked = denyIfDateLocked(getTodayDateKey());
+    if (locked) return locked;
     let total = 0;
     const processedItems: PurchaseInvoiceItem[] = [];
     const newlyCreatedProducts: Product[] = [];
@@ -2497,6 +3655,28 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         });
         return [...newlyCreatedProducts, ...updated];
       });
+      recordLocalStockMovements([
+        ...newlyCreatedProducts.map((np) => ({
+          productId: np.id,
+          movementType: 'purchase_in' as StockMovementType,
+          quantityDelta: np.currentStock,
+          unitCost: np.costPrice,
+          referenceType: 'purchase_invoice' as StockReferenceType,
+          referenceId: purId,
+          balanceAfter: np.currentStock,
+          note: `فاتورة توريد #${invoiceNumber} - ${data.supplierName}`,
+        })),
+        ...existingStockUpdates.map((upd) => ({
+          productId: upd.id,
+          movementType: 'purchase_in' as StockMovementType,
+          quantityDelta: upd.quantityDelta,
+          unitCost: upd.costPrice,
+          referenceType: 'purchase_invoice' as StockReferenceType,
+          referenceId: purId,
+          balanceAfter: upd.currentStock,
+          note: `فاتورة توريد #${invoiceNumber} - ${data.supplierName}`,
+        })),
+      ]);
       if (data.supplierId) {
         setSuppliers((prev) =>
           prev.map((s) => (s.id === data.supplierId ? { ...s, owedBalance: nextSupplierOwed } : s))
@@ -2541,25 +3721,41 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
               extra_cost: np.extraCost,
               sale_price: np.salePrice,
               opening_stock: np.openingStock,
-              current_stock: np.currentStock,
+              current_stock: 0,
               min_stock_alert: np.minStockAlert,
               unit: np.unit,
             }))
           ),
           'إنشاء الأصناف الجديدة بالفاتورة'
         );
+        for (const np of newlyCreatedProducts) {
+          await applyStockMovementOnServer(sb, {
+            productId: np.id,
+            movementType: 'purchase_in',
+            quantityDelta: np.currentStock,
+            unitCost: np.costPrice,
+            referenceType: 'purchase_invoice',
+            referenceId: purId,
+            note: `فاتورة توريد #${invoiceNumber} - ${data.supplierName}`,
+            allowZeroBase: true,
+            actionLabel: 'تسجيل توريد الصنف الجديد في سجل الحركات',
+          });
+        }
       }
 
       for (const upd of existingStockUpdates) {
-        // زيادة المخزون ذرياً دون الكتابة المطلقة على current_stock
-        assertSupabaseOk(
-          await sb.rpc('adjust_product_stock_delta', {
-            p_product_id: upd.id,
-            p_delta: upd.quantityDelta,
-            p_allow_zero_base: true,
-          }),
-          'زيادة مخزون الصنف بالتوريد'
-        );
+        // زيادة المخزون ذرياً وتسجيل حركة التوريد عبر الدالة المشتركة الوحيدة
+        await applyStockMovementOnServer(sb, {
+          productId: upd.id,
+          movementType: 'purchase_in',
+          quantityDelta: upd.quantityDelta,
+          unitCost: upd.costPrice,
+          referenceType: 'purchase_invoice',
+          referenceId: purId,
+          note: `فاتورة توريد #${invoiceNumber} - ${data.supplierName}`,
+          allowZeroBase: true,
+          actionLabel: 'زيادة مخزون الصنف بالتوريد',
+        });
         assertSupabaseOk(
           await sb
             .from('products')
@@ -2671,6 +3867,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('inventory.manage');
     if (denied) return denied;
+    const requestedDamageDate = data.date || getTodayDateKey();
+    const lockedDamage = denyIfDateLocked(requestedDamageDate);
+    if (lockedDamage) return lockedDamage;
     const qty = Number(data.quantity.toFixed(2));
     if (!Number.isFinite(qty) || qty <= 0) {
       return { ok: false, error: 'الكمية الهالكة يجب أن تكون أكبر من صفر.' };
@@ -2717,6 +3916,18 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         setProducts((prev) =>
           prev.map((p) => (p.id === data.productId ? { ...p, currentStock: nextProductStock! } : p))
         );
+        recordLocalStockMovements([
+          {
+            productId: data.productId,
+            movementType: 'damage',
+            quantityDelta: -qty,
+            unitCost: finalUnitCost,
+            referenceType: 'damaged_item',
+            referenceId: dmgId,
+            balanceAfter: nextProductStock,
+            note: `${data.reason}${data.notes ? ` - ${data.notes}` : ''}`,
+          },
+        ]);
       }
       setDamagedItems((prev) => [newDamaged, ...prev]);
       pushLocalAudit('DAMAGE', 'damaged_items', `تسجيل هالك: ${finalName}`);
@@ -2725,14 +3936,17 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     return runSupabaseWrite('تسجيل الهالك', async (sb, sId, uId) => {
       if (data.productId) {
-        assertSupabaseOk(
-          await sb.rpc('adjust_product_stock_delta', {
-            p_product_id: data.productId,
-            p_delta: -qty,
-            p_allow_zero_base: false,
-          }),
-          'خصم كمية الهالك من المخزون ذرياً'
-        );
+        await applyStockMovementOnServer(sb, {
+          productId: data.productId,
+          movementType: 'damage',
+          quantityDelta: -qty,
+          unitCost: finalUnitCost,
+          referenceType: 'damaged_item',
+          referenceId: dmgId,
+          note: `${data.reason}${data.notes ? ` - ${data.notes}` : ''}`,
+          allowZeroBase: false,
+          actionLabel: 'خصم كمية الهالك من المخزون ذرياً',
+        });
       }
       assertSupabaseOk(
         await sb.from('damaged_items').insert({
@@ -2767,6 +3981,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const addExpense = async (data: Omit<Expense, 'id' | 'createdAt'>): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('expenses.create');
     if (denied) return denied;
+    const locked = denyIfDateLocked(data.date || getTodayDateKey());
+    if (locked) return locked;
     const expId = generateUuid();
     const newExpense: Expense = {
       ...data,
@@ -2966,6 +4182,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   ): Promise<ActionResult & { countId?: string }> => {
     const denied = denyIfUnauthorized('inventory.manage');
     if (denied) return denied;
+    const lockedToday = denyIfDateLocked(getTodayDateKey());
+    if (lockedToday) return lockedToday;
     let totalVarCost = 0;
     const processedItems: PhysicalCountItem[] = [];
 
@@ -3059,6 +4277,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     if (denied) return denied;
     const count = physicalCounts.find((c) => c.id === countId);
     if (!count) return { ok: false, error: 'الجرد غير موجود' };
+    const lockedCountDate = denyIfDateLocked(count.countDate);
+    if (lockedCountDate) return lockedCountDate;
+    const lockedToday = denyIfDateLocked(getTodayDateKey());
+    if (lockedToday) return lockedToday;
     for (const cItem of count.items) {
       if (!Number.isFinite(cItem.countedStock) || cItem.countedStock < 0) {
         return {
@@ -3070,12 +4292,41 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const approvedAt = new Date().toISOString();
 
     if (!supabase) {
+      const localCountMovements: Array<{
+        productId: string;
+        movementType: StockMovementType;
+        quantityDelta: number;
+        unitCost: number;
+        referenceType: StockReferenceType;
+        referenceId: string;
+        balanceAfter: number;
+        note: string;
+      }> = [];
       setProducts((prev) =>
         prev.map((p) => {
           const cItem = count.items.find((item) => item.productId === p.id);
-          return cItem ? { ...p, currentStock: cItem.countedStock } : p;
+          if (cItem) {
+            const diff = Number((cItem.countedStock - p.currentStock).toFixed(2));
+            if (diff !== 0) {
+              localCountMovements.push({
+                productId: p.id,
+                movementType: 'adjustment',
+                quantityDelta: diff,
+                unitCost: Number((p.costPrice + p.extraCost).toFixed(2)),
+                referenceType: 'physical_count',
+                referenceId: countId,
+                balanceAfter: cItem.countedStock,
+                note: `تسوية جرد فعلي #${count.countNumber}`,
+              });
+            }
+            return { ...p, currentStock: cItem.countedStock };
+          }
+          return p;
         })
       );
+      if (localCountMovements.length > 0) {
+        recordLocalStockMovements(localCountMovements);
+      }
       setPhysicalCounts((prev) =>
         prev.map((c) =>
           c.id === countId ? { ...c, status: 'approved', approvedAt, approvedBy: ownerName } : c
@@ -3133,14 +4384,19 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           'تحديث فارق بند الجرد على الرصيد الحي'
         );
 
-        assertSupabaseOk(
-          await sb
-            .from('products')
-            .update({ current_stock: safeCounted, updated_at: approvedAt })
-            .eq('id', cItem.productId)
-            .eq('shop_id', sId),
-          'تحديث رصيد الصنف بعد الجرد'
-        );
+        if (liveVariance !== 0) {
+          await applyStockMovementOnServer(sb, {
+            productId: cItem.productId,
+            movementType: 'adjustment',
+            quantityDelta: liveVariance,
+            unitCost: live.unitCost,
+            referenceType: 'physical_count',
+            referenceId: countId,
+            note: `تسوية فارق جرد فعلي رقم #${count.countNumber} (النظام: ${live.stock} ← الفعلي: ${safeCounted})`,
+            allowZeroBase: liveVariance > 0,
+            actionLabel: 'تسوية رصيد الصنف بعد الجرد',
+          });
+        }
       }
       assertSupabaseOk(
         await sb
@@ -3382,6 +4638,23 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       const normalized = data.map((d) => ({ ...d, id: generateUuid() }));
       if (!supabase) {
         setProducts((prev) => [...normalized, ...prev]);
+        recordLocalStockMovements(
+          normalized
+            .filter((p) => Number(p.currentStock ?? p.openingStock ?? 0) > 0)
+            .map((p) => {
+              const qty = Number(p.currentStock ?? p.openingStock ?? 0);
+              return {
+                productId: p.id,
+                movementType: 'adjustment' as StockMovementType,
+                quantityDelta: qty,
+                unitCost: Number(((p.costPrice || 0) + (p.extraCost || 0)).toFixed(2)),
+                referenceType: 'excel_import' as StockReferenceType,
+                referenceId: p.id,
+                balanceAfter: qty,
+                note: 'رصيد افتتاحي من استيراد شيت الإكسيل',
+              };
+            })
+        );
         pushLocalAudit('IMPORT', 'products', `استيراد ${normalized.length} صنف`);
         return { ok: true };
       }
@@ -3399,13 +4672,29 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
                 extra_cost: p.extraCost || 0,
                 sale_price: p.salePrice || 0,
                 opening_stock: p.openingStock || 0,
-                current_stock: p.currentStock ?? p.openingStock ?? 0,
+                current_stock: 0,
                 min_stock_alert: p.minStockAlert || 5,
                 unit: p.unit || 'قطعة',
               }))
             ),
             'استيراد المنتجات'
           );
+          for (const p of normalized) {
+            const qty = Number(p.currentStock ?? p.openingStock ?? 0);
+            if (qty > 0) {
+              await applyStockMovementOnServer(sb, {
+                productId: p.id,
+                movementType: 'adjustment',
+                quantityDelta: qty,
+                unitCost: Number(((p.costPrice || 0) + (p.extraCost || 0)).toFixed(2)),
+                referenceType: 'excel_import',
+                referenceId: p.id,
+                note: 'رصيد افتتاحي من استيراد شيت الإكسيل',
+                allowZeroBase: true,
+                actionLabel: 'تسجيل رصيد الإكسيل في سجل الحركات',
+              });
+            }
+          }
         }
         await insertAuditRow(sb, sId, uId, 'IMPORT', 'products', `استيراد ${normalized.length} صنف من ملف الإكسيل`);
       });
@@ -3526,13 +4815,28 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
                 extra_cost: p.extraCost,
                 sale_price: p.salePrice,
                 opening_stock: p.openingStock,
-                current_stock: p.currentStock,
+                current_stock: 0,
                 min_stock_alert: p.minStockAlert,
                 unit: p.unit,
               }))
             ),
             'إدراج أصناف المخزون الافتتاحي'
           );
+          for (const p of insertedNew) {
+            if (p.openingStock > 0) {
+              await applyStockMovementOnServer(sb, {
+                productId: p.id,
+                movementType: 'adjustment',
+                quantityDelta: p.openingStock,
+                unitCost: p.costPrice,
+                referenceType: 'excel_import',
+                referenceId: p.id,
+                note: 'رصيد افتتاحي من استيراد شيت الإكسيل',
+                allowZeroBase: true,
+                actionLabel: 'تسجيل رصيد الإكسيل الافتتاحي في سجل الحركات',
+              });
+            }
+          }
         }
         await insertAuditRow(sb, sId, uId, 'IMPORT', 'products', `تحديث أرصدة افتتاحية لـ ${data.length} صنف`);
       });
@@ -3577,6 +4881,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       errorToast(msg);
       return { ok: false, error: msg };
     }
+    const targetOrder = onlineOrders.find((o) => o.id === orderId);
+    if (targetOrder) {
+      const lockCreated = denyIfDateLocked(targetOrder.createdAt.slice(0, 10));
+      if (lockCreated) return lockCreated;
+      if (targetOrder.deliveredAt) {
+        const lockDelivered = denyIfDateLocked(targetOrder.deliveredAt.slice(0, 10));
+        if (lockDelivered) return lockDelivered;
+      }
+    }
     if (!supabase) {
       return { ok: false, error: 'يتطلب إدارة الطلبات الأونلاين الاتصال بقاعدة البيانات.' };
     }
@@ -3594,6 +4907,1184 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       newStatus === 'cancelled'
         ? 'تم إلغاء الطلب الأونلاين وإعادة الكميات للمخزون بنجاح'
         : 'تم تحديث حالة الطلب الأونلاين بنجاح'
+    );
+  };
+
+  // 11ب. الموظفون وحركات الرواتب
+  const addEmployee = async (
+    data: Omit<Employee, 'id' | 'createdAt' | 'deletedAt'>
+  ): Promise<ActionResult & { employee?: Employee }> => {
+    const denied = denyIfUnauthorized('employees.manage');
+    if (denied) return denied;
+    const trimmedName = data.name.trim();
+    if (trimmedName.length < 2) {
+      return { ok: false, error: 'يجب إدخال اسم الموظف (حرفان على الأقل).' };
+    }
+    const empId = generateUuid();
+    const safePayday = Math.max(1, Math.min(31, Math.round(data.paydayDay || 1)));
+    const newEmp: Employee = {
+      id: empId,
+      name: trimmedName,
+      phone: (data.phone || '').trim(),
+      role: (data.role || 'موظف').trim(),
+      salary: Number(Math.max(0, data.salary || 0).toFixed(2)),
+      startDate: data.startDate || new Date().toISOString().split('T')[0],
+      paydayDay: safePayday,
+      active: data.active !== false,
+      note: (data.note || '').trim(),
+      createdAt: new Date().toISOString(),
+    };
+
+    if (!supabase) {
+      setEmployees((prev) => [newEmp, ...prev]);
+      pushLocalAudit('CREATE', 'employees', `إضافة موظف جديد: ${newEmp.name}`);
+      successToast(`تم إضافة الموظف "${newEmp.name}" بنجاح`);
+      return { ok: true, employee: newEmp };
+    }
+
+    const prevEmployees = employees;
+    setEmployees((prev) => [newEmp, ...prev]);
+
+    const res = await runSupabaseWrite('إضافة موظف', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb.from('employees').insert({
+          id: empId,
+          shop_id: sId,
+          name: newEmp.name,
+          phone: newEmp.phone || null,
+          role: newEmp.role,
+          salary: newEmp.salary,
+          start_date: newEmp.startDate,
+          payday_day: newEmp.paydayDay,
+          active: newEmp.active,
+          note: newEmp.note || null,
+          created_by: uId,
+        }),
+        'إضافة الموظف'
+      );
+      await insertAuditRow(sb, sId, uId, 'CREATE', 'employees', `إضافة موظف جديد: ${newEmp.name} براتب ${newEmp.salary} ج.م`, empId);
+    });
+    if (!res.ok) setEmployees(prevEmployees);
+    return { ...res, employee: res.ok ? newEmp : undefined };
+  };
+
+  const updateEmployee = async (id: string, updates: Partial<Employee>): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('employees.manage');
+    if (denied) return denied;
+    const cleanUpdates: Partial<Employee> = { ...updates };
+    if (cleanUpdates.paydayDay !== undefined) {
+      cleanUpdates.paydayDay = Math.max(1, Math.min(31, Math.round(cleanUpdates.paydayDay || 1)));
+    }
+    if (cleanUpdates.salary !== undefined) {
+      cleanUpdates.salary = Number(Math.max(0, cleanUpdates.salary || 0).toFixed(2));
+    }
+
+    if (!supabase) {
+      setEmployees((prev) => prev.map((e) => (e.id === id ? { ...e, ...cleanUpdates } : e)));
+      pushLocalAudit('UPDATE', 'employees', `تعديل بيانات موظف معرف: ${id}`);
+      successToast('تم حفظ بيانات الموظف بنجاح');
+      return { ok: true };
+    }
+
+    const prevEmployees = employees;
+    setEmployees((prev) => prev.map((e) => (e.id === id ? { ...e, ...cleanUpdates } : e)));
+
+    const res = await runSupabaseWrite('تعديل بيانات الموظف', async (sb, sId, uId) => {
+      const dbUpdates: Record<string, any> = { updated_at: new Date().toISOString() };
+      if (cleanUpdates.name !== undefined) dbUpdates.name = cleanUpdates.name.trim();
+      if (cleanUpdates.phone !== undefined) dbUpdates.phone = cleanUpdates.phone.trim() || null;
+      if (cleanUpdates.role !== undefined) dbUpdates.role = cleanUpdates.role.trim() || 'موظف';
+      if (cleanUpdates.salary !== undefined) dbUpdates.salary = cleanUpdates.salary;
+      if (cleanUpdates.startDate !== undefined) dbUpdates.start_date = cleanUpdates.startDate;
+      if (cleanUpdates.paydayDay !== undefined) dbUpdates.payday_day = cleanUpdates.paydayDay;
+      if (cleanUpdates.active !== undefined) dbUpdates.active = cleanUpdates.active;
+      if (cleanUpdates.note !== undefined) dbUpdates.note = cleanUpdates.note.trim() || null;
+
+      assertSupabaseOk(
+        await sb.from('employees').update(dbUpdates).eq('id', id).eq('shop_id', sId),
+        'تعديل بيانات الموظف'
+      );
+      await insertAuditRow(sb, sId, uId, 'UPDATE', 'employees', `تعديل بيانات الموظف معرف: ${id}`, id);
+    });
+    if (!res.ok) setEmployees(prevEmployees);
+    return res;
+  };
+
+  const deleteEmployee = async (id: string): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('employees.manage');
+    if (denied) return denied;
+    const deletedAt = new Date().toISOString();
+
+    if (!supabase) {
+      setEmployees((prev) => prev.map((e) => (e.id === id ? { ...e, deletedAt, active: false } : e)));
+      pushLocalAudit('DELETE', 'employees', `حذف موظف معرف: ${id}`);
+      successToast('تم حذف الموظف بنجاح');
+      return { ok: true };
+    }
+
+    const prevEmployees = employees;
+    setEmployees((prev) => prev.map((e) => (e.id === id ? { ...e, deletedAt, active: false } : e)));
+
+    const res = await runSupabaseWrite('حذف موظف', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb
+          .from('employees')
+          .update({ deleted_at: deletedAt, active: false, updated_at: deletedAt })
+          .eq('id', id)
+          .eq('shop_id', sId),
+        'حذف الموظف'
+      );
+      await insertAuditRow(sb, sId, uId, 'DELETE', 'employees', `حذف موظف (Soft Delete) معرف: ${id}`, id);
+    });
+    if (!res.ok) setEmployees(prevEmployees);
+    return res;
+  };
+
+  const addEmployeeTransaction = async (data: {
+    employeeId: string;
+    date: string;
+    type: EmployeeTransactionType;
+    amount: number;
+    note?: string;
+  }): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('employees.manage');
+    if (denied) return denied;
+    const locked = denyIfDateLocked(data.date || getTodayDateKey());
+    if (locked) return locked;
+
+    const amount = Number((data.amount || 0).toFixed(2));
+    if (!Number.isFinite(amount) || amount <= 0) {
+      return { ok: false, error: 'يجب إدخال مبلغ أكبر من صفر.' };
+    }
+
+    const emp = employees.find((e) => e.id === data.employeeId);
+    const txId = generateUuid();
+    const newTx: EmployeeTransaction = {
+      id: txId,
+      employeeId: data.employeeId,
+      date: data.date || new Date().toISOString().split('T')[0],
+      type: data.type,
+      amount,
+      note: (data.note || '').trim(),
+      createdBy: userId || null,
+      createdByName: currentUserName,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (!supabase) {
+      setEmployeeTransactions((prev) => [newTx, ...prev]);
+      pushLocalAudit(
+        'CREATE',
+        'employee_transactions',
+        `حركة (${data.type}) للموظف ${emp?.name || data.employeeId} بمبلغ ${amount} ج.م`
+      );
+      successToast('تم تسجيل حركة الموظف بنجاح');
+      return { ok: true };
+    }
+
+    const prevTx = employeeTransactions;
+    setEmployeeTransactions((prev) => [newTx, ...prev]);
+
+    const res = await runSupabaseWrite('تسجيل حركة موظف', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb.from('employee_transactions').insert({
+          id: txId,
+          shop_id: sId,
+          employee_id: newTx.employeeId,
+          date: newTx.date,
+          type: newTx.type,
+          amount: newTx.amount,
+          note: newTx.note || null,
+          created_by: uId,
+          created_by_name: currentUserName,
+        }),
+        'تسجيل حركة الموظف'
+      );
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'CREATE',
+        'employee_transactions',
+        `تسجيل حركة (${newTx.type}) للموظف ${emp?.name || newTx.employeeId} بمبلغ ${newTx.amount} ج.م (${newTx.note || 'بدون ملاحظة'})`,
+        txId
+      );
+    });
+    if (!res.ok) setEmployeeTransactions(prevTx);
+    return res;
+  };
+
+  const deleteEmployeeTransaction = async (id: string): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('employees.manage');
+    if (denied) return denied;
+
+    if (!supabase) {
+      setEmployeeTransactions((prev) => prev.filter((t) => t.id !== id));
+      pushLocalAudit('DELETE', 'employee_transactions', `حذف حركة موظف معرف: ${id}`);
+      successToast('تم حذف الحركة بنجاح');
+      return { ok: true };
+    }
+
+    const prevTx = employeeTransactions;
+    setEmployeeTransactions((prev) => prev.filter((t) => t.id !== id));
+
+    const res = await runSupabaseWrite('حذف حركة موظف', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb.from('employee_transactions').delete().eq('id', id).eq('shop_id', sId),
+        'حذف حركة الموظف'
+      );
+      await insertAuditRow(sb, sId, uId, 'DELETE', 'employee_transactions', `حذف حركة موظف معرف: ${id}`, id);
+    });
+    if (!res.ok) setEmployeeTransactions(prevTx);
+    return res;
+  };
+
+  const updateOnlineOrderShippingCompany = async (
+    orderId: string,
+    shippingCompany: string
+  ): Promise<ActionResult> => {
+    if (userRole !== 'admin' || !can('online_orders.manage')) {
+      const msg = 'تعديل شركة الشحن متاح لمدير النظام (Admin) فقط.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    const targetOrder = onlineOrders.find((o) => o.id === orderId);
+    if (targetOrder) {
+      const lockCreated = denyIfDateLocked(targetOrder.createdAt.slice(0, 10));
+      if (lockCreated) return lockCreated;
+      if (targetOrder.deliveredAt) {
+        const lockDelivered = denyIfDateLocked(targetOrder.deliveredAt.slice(0, 10));
+        if (lockDelivered) return lockDelivered;
+      }
+    }
+    const clean = shippingCompany.trim();
+    if (!supabase) {
+      setOnlineOrders((prev) =>
+        prev.map((o) => (o.id === orderId ? { ...o, shippingCompany: clean } : o))
+      );
+      pushLocalAudit('UPDATE', 'online_orders', `تحديث شركة الشحن للطلب ${targetOrder?.orderNumber || orderId}: ${clean || 'بدون شركة'}`);
+      successToast('تم حفظ شركة الشحن للطلب بنجاح');
+      return { ok: true };
+    }
+    return runSupabaseWrite('تحديث شركة الشحن للطلب', async (sb) => {
+      assertSupabaseOk(
+        await sb.rpc('admin_set_online_order_shipping_company', {
+          p_order_id: orderId,
+          p_shipping_company: clean || null,
+        }),
+        'تحديث شركة الشحن'
+      );
+    });
+  };
+
+  // تعديل مصروف (مفيد لتعديل قيمة مصروف متكرر مُرحَّل مثل الكهرباء — مع فحص قفل التاريخ)
+  const updateExpense = async (
+    id: string,
+    updates: Partial<Pick<Expense, 'type' | 'category' | 'amount' | 'paymentMethod' | 'date' | 'notes'>>
+  ): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('expenses.create');
+    if (denied) return denied;
+    const existing = expenses.find((e) => e.id === id);
+    if (!existing) return { ok: false, error: 'المصروف غير موجود.' };
+
+    const lockOld = denyIfDateLocked(existing.date);
+    if (lockOld) return lockOld;
+    if (updates.date && updates.date !== existing.date) {
+      const lockNew = denyIfDateLocked(updates.date);
+      if (lockNew) return lockNew;
+    }
+
+    if (!supabase) {
+      setExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, ...updates } : e)));
+      pushLocalAudit('UPDATE', 'expenses', `تعديل مصروف ${existing.category} (${id})`);
+      successToast('تم تعديل المصروف بنجاح');
+      return { ok: true };
+    }
+
+    const prevExpenses = expenses;
+    setExpenses((prev) => prev.map((e) => (e.id === id ? { ...e, ...updates } : e)));
+    const res = await runSupabaseWrite('تعديل المصروف', async (sb, sId, uId) => {
+      const dbUpd: Record<string, any> = {};
+      if (updates.type !== undefined) dbUpd.type = updates.type;
+      if (updates.category !== undefined) dbUpd.category = updates.category;
+      if (updates.amount !== undefined) dbUpd.amount = round2(updates.amount);
+      if (updates.paymentMethod !== undefined) dbUpd.payment_method = updates.paymentMethod;
+      if (updates.date !== undefined) dbUpd.expense_date = updates.date;
+      if (updates.notes !== undefined) dbUpd.notes = updates.notes || null;
+      assertSupabaseOk(
+        await sb.from('expenses').update(dbUpd).eq('id', id).eq('shop_id', sId),
+        'تعديل المصروف'
+      );
+      await insertAuditRow(sb, sId, uId, 'UPDATE', 'expenses', `تعديل المصروف ${existing.category}`, id);
+    });
+    if (!res.ok) setExpenses(prevExpenses);
+    return res;
+  };
+
+  // تصنيفات المصروفات القابلة للتعديل
+  const addExpenseCategory = async (data: {
+    name: string;
+    costType: ExpenseCostType;
+  }): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('expenses.create');
+    if (denied) return denied;
+    const name = data.name.trim();
+    if (!name) return { ok: false, error: 'أدخل اسم التصنيف.' };
+    if (expenseCategories.some((c) => c.name.trim() === name)) {
+      return { ok: false, error: 'هذا التصنيف موجود بالفعل.' };
+    }
+    const catId = generateUuid();
+    const newCat: ExpenseCategory = {
+      id: catId,
+      name,
+      costType: data.costType,
+      isActive: true,
+      sortOrder: (expenseCategories.length + 1) * 10,
+    };
+
+    if (!supabase) {
+      setExpenseCategories((prev) => [...prev, newCat]);
+      successToast(`تمت إضافة تصنيف "${name}"`);
+      return { ok: true };
+    }
+
+    const prev = expenseCategories;
+    setExpenseCategories((list) => [...list, newCat]);
+    const res = await runSupabaseWrite('إضافة تصنيف مصروف', async (sb, sId) => {
+      assertSupabaseOk(
+        await sb.from('expense_categories').insert({
+          id: catId,
+          shop_id: sId,
+          name: newCat.name,
+          cost_type: newCat.costType,
+          is_active: true,
+          sort_order: newCat.sortOrder,
+        }),
+        'إضافة تصنيف المصروف'
+      );
+    });
+    if (!res.ok) setExpenseCategories(prev);
+    return res;
+  };
+
+  const updateExpenseCategory = async (
+    id: string,
+    updates: Partial<Pick<ExpenseCategory, 'name' | 'costType' | 'isActive'>>
+  ): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('expenses.create');
+    if (denied) return denied;
+    if (!supabase) {
+      setExpenseCategories((prev) => prev.map((c) => (c.id === id ? { ...c, ...updates } : c)));
+      successToast('تم تحديث التصنيف بنجاح');
+      return { ok: true };
+    }
+    const prev = expenseCategories;
+    setExpenseCategories((list) => list.map((c) => (c.id === id ? { ...c, ...updates } : c)));
+    const res = await runSupabaseWrite('تعديل تصنيف مصروف', async (sb, sId) => {
+      const dbUpd: Record<string, any> = { updated_at: new Date().toISOString() };
+      if (updates.name !== undefined) dbUpd.name = updates.name.trim();
+      if (updates.costType !== undefined) dbUpd.cost_type = updates.costType;
+      if (updates.isActive !== undefined) dbUpd.is_active = updates.isActive;
+      assertSupabaseOk(
+        await sb.from('expense_categories').update(dbUpd).eq('id', id).eq('shop_id', sId),
+        'تعديل تصنيف المصروف'
+      );
+    });
+    if (!res.ok) setExpenseCategories(prev);
+    return res;
+  };
+
+  const deleteExpenseCategory = async (id: string): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('expenses.create');
+    if (denied) return denied;
+    if (!supabase) {
+      setExpenseCategories((prev) => prev.filter((c) => c.id !== id));
+      successToast('تم حذف التصنيف');
+      return { ok: true };
+    }
+    const prev = expenseCategories;
+    setExpenseCategories((list) => list.filter((c) => c.id !== id));
+    const res = await runSupabaseWrite('حذف تصنيف مصروف', async (sb, sId) => {
+      assertSupabaseOk(
+        await sb.from('expense_categories').delete().eq('id', id).eq('shop_id', sId),
+        'حذف تصنيف المصروف'
+      );
+    });
+    if (!res.ok) setExpenseCategories(prev);
+    return res;
+  };
+
+  // قوالب المصروفات الشهرية المتكررة
+  const addRecurringExpenseTemplate = async (
+    data: Omit<RecurringExpenseTemplate, 'id' | 'createdAt' | 'lastPostedMonth'>
+  ): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('expenses.create');
+    if (denied) return denied;
+    const tplId = generateUuid();
+    const safeDay = Math.max(1, Math.min(31, Math.round(data.dayOfMonth || 1)));
+    const newTpl: RecurringExpenseTemplate = {
+      ...data,
+      id: tplId,
+      amount: round2(data.amount),
+      dayOfMonth: safeDay,
+      lastPostedMonth: null,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (!supabase) {
+      setRecurringExpenseTemplates((prev) => [newTpl, ...prev]);
+      successToast(`تم حفظ قالب المصروف المتكرر "${newTpl.categoryName}"`);
+      return { ok: true };
+    }
+
+    const prev = recurringExpenseTemplates;
+    setRecurringExpenseTemplates((list) => [newTpl, ...list]);
+    const res = await runSupabaseWrite('إضافة قالب مصروف متكرر', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb.from('recurring_expense_templates').insert({
+          id: tplId,
+          shop_id: sId,
+          category_id: newTpl.categoryId || null,
+          category_name: newTpl.categoryName,
+          cost_type: newTpl.costType,
+          amount: newTpl.amount,
+          payment_method: newTpl.paymentMethod,
+          day_of_month: newTpl.dayOfMonth,
+          active: newTpl.active,
+          note: newTpl.note || null,
+          created_by: uId,
+        }),
+        'إضافة قالب المصروف المتكرر'
+      );
+    });
+    if (!res.ok) setRecurringExpenseTemplates(prev);
+    return res;
+  };
+
+  const updateRecurringExpenseTemplate = async (
+    id: string,
+    updates: Partial<RecurringExpenseTemplate>
+  ): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('expenses.create');
+    if (denied) return denied;
+    if (!supabase) {
+      setRecurringExpenseTemplates((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, ...updates } : t))
+      );
+      successToast('تم تحديث قالب المصروف المتكرر');
+      return { ok: true };
+    }
+    const prev = recurringExpenseTemplates;
+    setRecurringExpenseTemplates((list) =>
+      list.map((t) => (t.id === id ? { ...t, ...updates } : t))
+    );
+    const res = await runSupabaseWrite('تحديث قالب مصروف متكرر', async (sb, sId) => {
+      const dbUpd: Record<string, any> = { updated_at: new Date().toISOString() };
+      if (updates.categoryName !== undefined) dbUpd.category_name = updates.categoryName;
+      if (updates.costType !== undefined) dbUpd.cost_type = updates.costType;
+      if (updates.amount !== undefined) dbUpd.amount = round2(updates.amount);
+      if (updates.paymentMethod !== undefined) dbUpd.payment_method = updates.paymentMethod;
+      if (updates.dayOfMonth !== undefined) {
+        dbUpd.day_of_month = Math.max(1, Math.min(31, Math.round(updates.dayOfMonth)));
+      }
+      if (updates.active !== undefined) dbUpd.active = updates.active;
+      if (updates.note !== undefined) dbUpd.note = updates.note || null;
+      assertSupabaseOk(
+        await sb.from('recurring_expense_templates').update(dbUpd).eq('id', id).eq('shop_id', sId),
+        'تحديث قالب المصروف المتكرر'
+      );
+    });
+    if (!res.ok) setRecurringExpenseTemplates(prev);
+    return res;
+  };
+
+  const deleteRecurringExpenseTemplate = async (id: string): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('expenses.create');
+    if (denied) return denied;
+    if (!supabase) {
+      setRecurringExpenseTemplates((prev) => prev.filter((t) => t.id !== id));
+      successToast('تم حذف قالب المصروف المتكرر');
+      return { ok: true };
+    }
+    const prev = recurringExpenseTemplates;
+    setRecurringExpenseTemplates((list) => list.filter((t) => t.id !== id));
+    const res = await runSupabaseWrite('حذف قالب مصروف متكرر', async (sb, sId) => {
+      assertSupabaseOk(
+        await sb.from('recurring_expense_templates').delete().eq('id', id).eq('shop_id', sId),
+        'حذف قالب المصروف المتكرر'
+      );
+    });
+    if (!res.ok) setRecurringExpenseTemplates(prev);
+    return res;
+  };
+
+  const postDueRecurringExpenses = async (): Promise<ActionResult & { postedCount?: number }> => {
+    const todayKey = getTodayDateKey();
+    const curMonth = todayKey.slice(0, 7);
+    const todayDay = Number(todayKey.slice(8, 10));
+    const [y, m] = curMonth.split('-').map(Number);
+    const maxDayInMonth = new Date(y, m, 0).getDate();
+
+    if (!supabase) {
+      let posted = 0;
+      const newExpenses: Expense[] = [];
+      const updatedTemplates = recurringExpenseTemplates.map((tpl) => {
+        if (!tpl.active || tpl.lastPostedMonth === curMonth) return tpl;
+        const dueDay = Math.min(tpl.dayOfMonth, maxDayInMonth);
+        if (dueDay > todayDay) return tpl;
+        let postDate = `${curMonth}-${String(dueDay).padStart(2, '0')}`;
+        if (checkDateLockStatus(postDate, dailyCloses, monthlyCloses).locked) {
+          if (checkDateLockStatus(todayKey, dailyCloses, monthlyCloses).locked) return tpl;
+          postDate = todayKey;
+        }
+        newExpenses.push({
+          id: generateUuid(),
+          type: tpl.costType,
+          category: tpl.categoryName,
+          amount: tpl.amount,
+          paymentMethod: tpl.paymentMethod,
+          date: postDate,
+          notes: tpl.note || `مصروف شهري متكرر تلقائي (${curMonth})`,
+          createdByName: currentUserName,
+          createdAt: new Date().toISOString(),
+        });
+        posted += 1;
+        return { ...tpl, lastPostedMonth: curMonth };
+      });
+      if (posted > 0) {
+        setExpenses((prev) => [...newExpenses, ...prev]);
+        setRecurringExpenseTemplates(updatedTemplates);
+        successToast(`تم ترحيل ${posted} مصروف شهري متكرر تلقائياً لشهر ${curMonth}`);
+      }
+      return { ok: true, postedCount: posted };
+    }
+
+    let postedCount = 0;
+    const res = await runSupabaseWrite(
+      'ترحيل المصروفات الشهرية المتكررة',
+      async (sb) => {
+        const rpcRes = assertSupabaseOk(
+          await sb.rpc('post_due_recurring_expenses', { p_target_date: todayKey }),
+          'ترحيل المصروفات المتكررة'
+        );
+        postedCount = Number((rpcRes.data as any)?.posted_count || 0);
+      },
+      'تم فحص وترحيل المصروفات الشهرية المتكررة المستحقة'
+    );
+    return { ...res, postedCount };
+  };
+
+  // تسويات شركات الشحن
+  const addShippingSettlement = async (data: {
+    settlementDate: string;
+    shippingCompany: string;
+    amount: number;
+    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank';
+    note?: string;
+  }): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('closing.manage');
+    if (denied) return denied;
+    const locked = denyIfDateLocked(data.settlementDate || getTodayDateKey());
+    if (locked) return locked;
+
+    const company = data.shippingCompany.trim();
+    const amount = round2(data.amount);
+    if (!company || amount <= 0) {
+      return { ok: false, error: 'أدخل اسم شركة الشحن ومبلغ التسوية بشكل صحيح.' };
+    }
+
+    const stId = generateUuid();
+    const newSt: ShippingSettlement = {
+      id: stId,
+      settlementDate: data.settlementDate || getTodayDateKey(),
+      shippingCompany: company,
+      amount,
+      paymentMethod: data.paymentMethod,
+      note: (data.note || '').trim(),
+      createdBy: userId || null,
+      createdByName: currentUserName,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (!supabase) {
+      setShippingSettlements((prev) => [newSt, ...prev]);
+      pushLocalAudit('CREATE', 'shipping_settlements', `تسوية شركة الشحن ${company} بمبلغ ${amount} ج.م`);
+      successToast(`تم تسجيل تسوية "${company}" بمبلغ ${amount} ج.م`);
+      return { ok: true };
+    }
+
+    const prev = shippingSettlements;
+    setShippingSettlements((list) => [newSt, ...list]);
+    const res = await runSupabaseWrite('تسجيل تسوية شركة شحن', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb.from('shipping_settlements').insert({
+          id: stId,
+          shop_id: sId,
+          settlement_date: newSt.settlementDate,
+          shipping_company: newSt.shippingCompany,
+          amount: newSt.amount,
+          payment_method: newSt.paymentMethod,
+          note: newSt.note || null,
+          created_by: uId,
+          created_by_name: currentUserName,
+        }),
+        'تسجيل تسوية شركة الشحن'
+      );
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'CREATE',
+        'shipping_settlements',
+        `تسوية شركة الشحن ${company} بمبلغ ${amount} ج.م (${newSt.paymentMethod})`,
+        stId
+      );
+    });
+    if (!res.ok) setShippingSettlements(prev);
+    return res;
+  };
+
+  // الإقفال اليومي (حفظ لقطة اليوم + قفل التعديلات على ذلك التاريخ)
+  const closeDay = async (data: {
+    closeDate: string;
+    countedCash: number;
+    note?: string;
+  }): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('closing.manage');
+    if (denied) return denied;
+
+    const monthKey = data.closeDate.slice(0, 7);
+    if (monthlyCloses.some((m) => m.monthKey === monthKey && m.status === 'closed')) {
+      const msg = `شهر ${monthKey} مقفل بالفعل ضمن الإقفال الشهري ولا يمكن إعادة إقفال يوم داخله.`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const existing = dailyCloses.find((d) => d.closeDate === data.closeDate);
+    if (existing && existing.status === 'closed') {
+      const msg = `يوم ${data.closeDate} مقفل بالفعل.`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const preview = computeDailyClosePreview({
+      closeDate: data.closeDate,
+      salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
+      salesReturns,
+      onlineOrders,
+      shippingSettlements,
+      expenses: expenses.filter((e) => !e.deletedAt),
+      supplierPayments,
+      employeeTransactions,
+      closingAdjustments,
+    });
+
+    const countedCash = round2(data.countedCash);
+    const cashDifference = round2(countedCash - preview.expectedCash);
+    const closedAt = new Date().toISOString();
+    const recordId = existing?.id || generateUuid();
+
+    const record: DailyCloseRecord = {
+      id: recordId,
+      closeDate: data.closeDate,
+      status: 'closed',
+      orderCount: preview.orderCount,
+      grossSales: preview.grossSales,
+      returnsAndCancellations: preview.returnsAndCancellations,
+      shippingCashCollected: preview.shippingCashCollected,
+      shippingSettlementsReceived: preview.shippingSettlementsReceived,
+      shippingSettlementsCash: preview.shippingSettlementsCash,
+      directCashCollected: preview.directCashCollected,
+      transfersTotal: preview.transfersTotal,
+      expensesPaid: preview.expensesPaid,
+      expensesPaidCash: preview.expensesPaidCash,
+      supplierPayments: preview.supplierPayments,
+      supplierPaymentsCash: preview.supplierPaymentsCash,
+      employeeAdvances: preview.employeeAdvances,
+      cashReturns: preview.cashReturns,
+      expectedCash: preview.expectedCash,
+      countedCash,
+      cashDifference,
+      note: (data.note || '').trim(),
+      closedAt,
+      closedBy: userId || null,
+      closedByName: currentUserName,
+      reopenedAt: existing?.reopenedAt || null,
+      reopenedByName: existing?.reopenedByName || null,
+      reopenReason: existing?.reopenReason || null,
+      reopenHistory: existing?.reopenHistory || [],
+      snapshotJson: { byShippingCompany: preview.byShippingCompany },
+    };
+
+    if (!supabase) {
+      setDailyCloses((prev) => [
+        record,
+        ...prev.filter((d) => d.closeDate !== data.closeDate),
+      ]);
+      pushLocalAudit(
+        'CLOSE_DAY',
+        'daily_closes',
+        `إقفال يوم ${data.closeDate} — المتوقع ${preview.expectedCash} والمعدود ${countedCash} (الفارق: ${cashDifference})`
+      );
+      successToast(`تم إقفال يوم ${data.closeDate} وحفظ اللقطة بنجاح`);
+      return { ok: true };
+    }
+
+    const prevCloses = dailyCloses;
+    setDailyCloses((prev) => [record, ...prev.filter((d) => d.closeDate !== data.closeDate)]);
+
+    const res = await runSupabaseWrite(`إقفال يوم ${data.closeDate}`, async (sb, sId, uId) => {
+      const dbPayload = {
+        shop_id: sId,
+        close_date: record.closeDate,
+        status: 'closed',
+        order_count: record.orderCount,
+        gross_sales: record.grossSales,
+        returns_and_cancellations: record.returnsAndCancellations,
+        shipping_cash_collected: record.shippingCashCollected,
+        shipping_settlements_received: record.shippingSettlementsReceived,
+        shipping_settlements_cash: record.shippingSettlementsCash,
+        direct_cash_collected: record.directCashCollected,
+        transfers_total: record.transfersTotal,
+        expenses_paid: record.expensesPaid,
+        expenses_paid_cash: record.expensesPaidCash,
+        supplier_payments: record.supplierPayments,
+        supplier_payments_cash: record.supplierPaymentsCash,
+        employee_advances: record.employeeAdvances,
+        cash_returns: record.cashReturns,
+        expected_cash: record.expectedCash,
+        counted_cash: record.countedCash,
+        cash_difference: record.cashDifference,
+        note: record.note || null,
+        snapshot_json: record.snapshotJson || {},
+        closed_at: closedAt,
+        closed_by: uId,
+        closed_by_name: currentUserName,
+        updated_at: closedAt,
+      };
+      if (existing) {
+        assertSupabaseOk(
+          await sb.from('daily_closes').update(dbPayload).eq('id', existing.id).eq('shop_id', sId),
+          'تحديث إقفال اليوم'
+        );
+      } else {
+        assertSupabaseOk(
+          await sb.from('daily_closes').insert({ id: recordId, ...dbPayload }),
+          'حفظ إقفال اليوم'
+        );
+      }
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'CLOSE_DAY',
+        'daily_closes',
+        `إقفال يوم ${record.closeDate} — المبيعات ${record.grossSales}، النقدية المعدودة ${record.countedCash}، الفارق ${record.cashDifference}`,
+        recordId
+      );
+    });
+    if (!res.ok) setDailyCloses(prevCloses);
+    return res;
+  };
+
+  // إعادة فتح يوم مغلق (للمالك Admin فقط + سبب إلزامي مسجل)
+  const reopenClosedDay = async (data: {
+    closeDate: string;
+    reason: string;
+  }): Promise<ActionResult> => {
+    if (userRole !== 'admin') {
+      const msg = 'إعادة فتح اليوم المغلق متاحة للمالك (Admin) فقط.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    const reason = data.reason.trim();
+    if (reason.length < 3) {
+      return { ok: false, error: 'يجب إدخال سبب واضح لإعادة فتح اليوم (3 أحرف على الأقل).' };
+    }
+    const monthKey = data.closeDate.slice(0, 7);
+    if (monthlyCloses.some((m) => m.monthKey === monthKey && m.status === 'closed')) {
+      const msg = `لا يمكن إعادة فتح يوم ${data.closeDate} لأن شهر ${monthKey} مقفل بالكامل.`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    if (!supabase) {
+      const nowIso = new Date().toISOString();
+      setDailyCloses((prev) =>
+        prev.map((d) =>
+          d.closeDate === data.closeDate
+            ? {
+                ...d,
+                status: 'reopened',
+                reopenedAt: nowIso,
+                reopenedByName: currentUserName,
+                reopenReason: reason,
+                reopenHistory: [
+                  ...(d.reopenHistory || []),
+                  { reopenedAt: nowIso, reopenedBy: userId, reopenedByName: currentUserName, reason },
+                ],
+              }
+            : d
+        )
+      );
+      pushLocalAudit('REOPEN', 'daily_closes', `إعادة فتح يوم ${data.closeDate} — السبب: ${reason}`);
+      successToast(`تم إعادة فتح يوم ${data.closeDate} وتسجيل السبب في السجل`);
+      return { ok: true };
+    }
+
+    return runSupabaseWrite('إعادة فتح اليوم المغلق', async (sb) => {
+      assertSupabaseOk(
+        await sb.rpc('reopen_daily_close', {
+          p_close_date: data.closeDate,
+          p_reason: reason,
+        }),
+        'إعادة فتح اليوم المغلق'
+      );
+    });
+  };
+
+  // قيد تصحيح بتاريخ اليوم يشير إلى يوم أو شهر مغلق
+  const addClosingAdjustment = async (data: {
+    referenceCloseDate?: string | null;
+    referenceMonth?: string | null;
+    targetType: ClosingAdjustment['targetType'];
+    amountDelta: number;
+    affectsCash?: boolean;
+    note: string;
+  }): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('closing.manage');
+    if (denied) return denied;
+    const todayKey = getTodayDateKey();
+    const lockedToday = denyIfDateLocked(todayKey);
+    if (lockedToday) return lockedToday;
+
+    const delta = round2(data.amountDelta);
+    const note = data.note.trim();
+    if (delta === 0 || note.length < 3) {
+      return { ok: false, error: 'أدخل قيمة تصحيح غير صفرية وملاحظة توضح السبب.' };
+    }
+
+    const adjId = generateUuid();
+    const newAdj: ClosingAdjustment = {
+      id: adjId,
+      adjustmentDate: todayKey,
+      referenceCloseDate: data.referenceCloseDate || null,
+      referenceMonth: data.referenceMonth || null,
+      targetType: data.targetType,
+      amountDelta: delta,
+      affectsCash: data.affectsCash !== false,
+      note,
+      createdBy: userId || null,
+      createdByName: currentUserName,
+      createdAt: new Date().toISOString(),
+    };
+
+    if (!supabase) {
+      setClosingAdjustments((prev) => [newAdj, ...prev]);
+      pushLocalAudit(
+        'ADJUSTMENT',
+        'closing_adjustments',
+        `قيد تصحيح بتاريخ ${todayKey} إشارة إلى ${data.referenceCloseDate || data.referenceMonth || 'فترة مغلقة'}: ${delta} ج.م (${note})`
+      );
+      successToast('تم تسجيل قيد التصحيح بتاريخ اليوم بنجاح');
+      return { ok: true };
+    }
+
+    const prev = closingAdjustments;
+    setClosingAdjustments((list) => [newAdj, ...list]);
+    const res = await runSupabaseWrite('تسجيل قيد تصحيح', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb.from('closing_adjustments').insert({
+          id: adjId,
+          shop_id: sId,
+          adjustment_date: newAdj.adjustmentDate,
+          reference_close_date: newAdj.referenceCloseDate,
+          reference_month: newAdj.referenceMonth,
+          target_type: newAdj.targetType,
+          amount_delta: newAdj.amountDelta,
+          affects_cash: newAdj.affectsCash,
+          note: newAdj.note,
+          created_by: uId,
+          created_by_name: currentUserName,
+        }),
+        'تسجيل قيد التصحيح'
+      );
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'ADJUSTMENT',
+        'closing_adjustments',
+        `قيد تصحيح بقيمة ${delta} ج.م إشارة إلى ${data.referenceCloseDate || data.referenceMonth || 'فترة مغلقة'} (${note})`,
+        adjId
+      );
+    });
+    if (!res.ok) setClosingAdjustments(prev);
+    return res;
+  };
+
+  // الإقفال الشهري (يرفض الإقفال إذا كان هناك أي يوم مفتوح في الشهر)
+  const closeMonth = async (data: {
+    monthKey: string;
+    note?: string;
+  }): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('closing.manage');
+    if (denied) return denied;
+
+    const existingMonthClose = monthlyCloses.find((m) => m.monthKey === data.monthKey);
+    if (existingMonthClose && existingMonthClose.status === 'closed') {
+      return { ok: false, error: `شهر ${data.monthKey} مقفل بالفعل.` };
+    }
+
+    const preview = computeMonthlyClosePreview({
+      monthKey: data.monthKey,
+      dailyCloses,
+      products: products.filter((p) => !p.deletedAt),
+      salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
+      salesReturns,
+      onlineOrders,
+      purchaseInvoices: purchaseInvoices.filter((p) => !p.deletedAt),
+      stockMovements,
+      expenses: expenses.filter((e) => !e.deletedAt),
+      expenseCategories,
+      suppliers: suppliers.filter((s) => !s.deletedAt),
+      employees: employees.filter((e) => !e.deletedAt),
+      employeeTransactions,
+      salaryRuns: monthlySalaryRuns,
+    });
+
+    if (!preview.canClose || preview.openDays.length > 0) {
+      const msg = `لا يمكن إقفال شهر ${data.monthKey}: يوجد ${preview.openDays.length} يوم مفتوح (${preview.openDays.slice(0, 5).join('، ')}${preview.openDays.length > 5 ? '...' : ''}).`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const mcId = existingMonthClose?.id || generateUuid();
+    const closedAt = new Date().toISOString();
+    const record: MonthlyCloseRecord = {
+      id: mcId,
+      monthKey: data.monthKey,
+      status: 'closed',
+      grossSales: preview.grossSales,
+      returnsAndDiscounts: preview.returnsAndDiscounts,
+      netRevenue: preview.netRevenue,
+      cogs: preview.cogs,
+      unknownCostProductsCount: preview.unknownCostProductsCount,
+      unknownCostUnitsCount: preview.unknownCostUnitsCount,
+      grossProfit: preview.grossProfit,
+      variableCosts: preview.variableCosts,
+      damagesLossAtCost: preview.damagesLossAtCost,
+      contributionMargin: preview.contributionMargin,
+      fixedCosts: preview.fixedCosts,
+      netProfit: preview.netProfit,
+      netProfitMarginPct: preview.netProfitMarginPct,
+      warnings: preview.warnings,
+      carryForward: preview.carryForward,
+      note: (data.note || '').trim(),
+      closedAt,
+      closedBy: userId || null,
+      closedByName: currentUserName,
+      reopenedAt: existingMonthClose?.reopenedAt || null,
+      reopenedByName: existingMonthClose?.reopenedByName || null,
+      reopenReason: existingMonthClose?.reopenReason || null,
+      reopenHistory: existingMonthClose?.reopenHistory || [],
+      snapshotJson: {
+        variableBreakdown: preview.variableBreakdown,
+        fixedBreakdown: preview.fixedBreakdown,
+        unknownCostProductNames: preview.unknownCostProductNames,
+      },
+    };
+
+    if (!supabase) {
+      setMonthlyCloses((prev) => [record, ...prev.filter((m) => m.monthKey !== data.monthKey)]);
+      pushLocalAudit('CLOSE_MONTH', 'monthly_closes', `إقفال شهر ${data.monthKey} — صافي الربح ${record.netProfit} ج.م`);
+      successToast(`تم إقفال شهر ${data.monthKey} وحفظ التقرير الشهري بنجاح`);
+      return { ok: true };
+    }
+
+    const prevMonths = monthlyCloses;
+    setMonthlyCloses((prev) => [record, ...prev.filter((m) => m.monthKey !== data.monthKey)]);
+    const res = await runSupabaseWrite(`إقفال شهر ${data.monthKey}`, async (sb, sId, uId) => {
+      const dbPayload = {
+        shop_id: sId,
+        month_key: record.monthKey,
+        status: 'closed',
+        gross_sales: record.grossSales,
+        returns_and_discounts: record.returnsAndDiscounts,
+        net_revenue: record.netRevenue,
+        cogs: record.cogs,
+        unknown_cost_products_count: record.unknownCostProductsCount,
+        unknown_cost_units_count: record.unknownCostUnitsCount,
+        gross_profit: record.grossProfit,
+        variable_costs: record.variableCosts,
+        damages_loss_at_cost: record.damagesLossAtCost,
+        contribution_margin: record.contributionMargin,
+        fixed_costs: record.fixedCosts,
+        net_profit: record.netProfit,
+        net_profit_margin_pct: record.netProfitMarginPct,
+        warnings_json: record.warnings,
+        carry_forward_json: record.carryForward,
+        snapshot_json: record.snapshotJson || {},
+        note: record.note || null,
+        closed_at: closedAt,
+        closed_by: uId,
+        closed_by_name: currentUserName,
+        updated_at: closedAt,
+      };
+      if (existingMonthClose) {
+        assertSupabaseOk(
+          await sb
+            .from('monthly_closes')
+            .update(dbPayload)
+            .eq('id', existingMonthClose.id)
+            .eq('shop_id', sId),
+          'تحديث الإقفال الشهري'
+        );
+      } else {
+        assertSupabaseOk(
+          await sb.from('monthly_closes').insert({ id: mcId, ...dbPayload }),
+          'حفظ الإقفال الشهري'
+        );
+      }
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'CLOSE_MONTH',
+        'monthly_closes',
+        `إقفال شهر ${record.monthKey} — صافي الإيراد ${record.netRevenue}، صافي الربح ${record.netProfit} (${record.netProfitMarginPct}%)`,
+        mcId
+      );
+    });
+    if (!res.ok) setMonthlyCloses(prevMonths);
+    return res;
+  };
+
+  // إعادة فتح شهر مغلق (للمالك Admin فقط — يعيد فتح مسير المرتبات للتعديل أيضاً)
+  const reopenClosedMonth = async (data: {
+    monthKey: string;
+    reason: string;
+  }): Promise<ActionResult> => {
+    if (userRole !== 'admin') {
+      const msg = 'إعادة فتح الشهر المغلق متاحة للمالك (Admin) فقط.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    const reason = data.reason.trim();
+    if (reason.length < 3) {
+      return { ok: false, error: 'يجب إدخال سبب واضح لإعادة فتح الشهر المغلق (3 أحرف على الأقل).' };
+    }
+    const target = monthlyCloses.find((m) => m.monthKey === data.monthKey);
+    if (!target) {
+      return { ok: false, error: `لا يوجد إقفال شهري مسجل لشهر ${data.monthKey}.` };
+    }
+
+    if (!supabase) {
+      const nowIso = new Date().toISOString();
+      setMonthlyCloses((prev) =>
+        prev.map((m) =>
+          m.monthKey === data.monthKey
+            ? {
+                ...m,
+                status: 'reopened',
+                reopenedAt: nowIso,
+                reopenedByName: currentUserName,
+                reopenReason: reason,
+                reopenHistory: [
+                  ...(m.reopenHistory || []),
+                  { reopenedAt: nowIso, reopenedBy: userId, reopenedByName: currentUserName, reason },
+                ],
+              }
+            : m
+        )
+      );
+      pushLocalAudit('REOPEN_MONTH', 'monthly_closes', `إعادة فتح شهر ${data.monthKey} — السبب: ${reason}`);
+      successToast(`تم إعادة فتح شهر ${data.monthKey}؛ يمكنك الآن تعديل مسير المرتبات والبيانات`);
+      return { ok: true };
+    }
+
+    return runSupabaseWrite('إعادة فتح الشهر المغلق', async (sb) => {
+      assertSupabaseOk(
+        await sb.rpc('reopen_monthly_close', {
+          p_month_key: data.monthKey,
+          p_reason: reason,
+        }),
+        'إعادة فتح الشهر المغلق'
+      );
+    });
+  };
+
+  // اعتماد مسير مرتبات الشهر (Idempotent: يكتب/يحدّث مصروفاً واحداً فقط بتاريخ آخر يوم في الشهر)
+  const approveMonthlySalaryRun = async (data: {
+    monthKey: string;
+    items: SalaryRunOverrideInput[];
+  }): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('closing.manage');
+    if (denied) return denied;
+
+    if (monthlyCloses.some((m) => m.monthKey === data.monthKey && m.status === 'closed')) {
+      const msg = `شهر ${data.monthKey} مقفل بالفعل؛ مسير المرتبات للقراءة فقط حتى إعادة فتح الشهر.`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    if (!supabase) {
+      const result = applySalaryRunApprovalToLocalState({
+        monthKey: data.monthKey,
+        employees: employees.filter((e) => !e.deletedAt),
+        employeeTransactions,
+        overrides: data.items,
+        existingRuns: monthlySalaryRuns,
+        existingExpenses: expenses.filter((e) => !e.deletedAt).map((e) => ({
+          ...e,
+          notes: e.notes || '',
+          createdBy: e.createdByName || currentUserName,
+        })),
+        actorName: currentUserName,
+        actorId: userId,
+        newRunId: generateUuid(),
+        newExpenseId: generateUuid(),
+      });
+      if (!result.ok) {
+        errorToast(result.error);
+        return { ok: false, error: result.error };
+      }
+
+      const deletedExpenses = expenses.filter((e) => Boolean(e.deletedAt));
+      const nextActiveExpenses: Expense[] = result.expenses.map((e) => ({
+        ...e,
+        createdByName: e.createdByName || currentUserName,
+        createdAt: e.createdAt || new Date().toISOString(),
+      }));
+      setMonthlySalaryRuns(result.runs);
+      setExpenses([...nextActiveExpenses, ...deletedExpenses]);
+      pushLocalAudit(
+        'APPROVE_SALARY_RUN',
+        'monthly_salary_runs',
+        `اعتماد مسير مرتبات شهر ${data.monthKey} بإجمالي ${result.run.totalNetPayable} ج.م (${result.run.includedCount} موظف مشمول)`
+      );
+      successToast(
+        `تم اعتماد مرتبات شهر ${data.monthKey} بإجمالي ${result.run.totalNetPayable} ج.م وترحيل قيد «مرتبات» الثابت`
+      );
+      return { ok: true };
+    }
+
+    return runSupabaseWrite(
+      `اعتماد مرتبات شهر ${data.monthKey}`,
+      async (sb) => {
+        assertSupabaseOk(
+          await sb.rpc('approve_monthly_salary_run', {
+            p_month_key: data.monthKey,
+            p_items: data.items.map((item) => ({
+              employee_id: item.employeeId,
+              approved_net: round2(item.approvedNet),
+              note: (item.note || '').trim(),
+            })),
+          }),
+          'اعتماد مرتبات الشهر'
+        );
+      },
+      `تم اعتماد مرتبات شهر ${data.monthKey} وترحيل مصروف «مرتبات» الثابت بنجاح`
     );
   };
 
@@ -3618,6 +6109,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       physicalCounts,
       drawerSessions,
       auditLogs,
+      stockMovements,
+      employees,
+      employeeTransactions,
     };
     return JSON.stringify(data, null, 2);
   };
@@ -3638,6 +6132,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       if (parsed.physicalCounts) setPhysicalCounts(parsed.physicalCounts);
       if (parsed.drawerSessions) setDrawerSessions(parsed.drawerSessions);
       if (parsed.auditLogs) setAuditLogs(parsed.auditLogs);
+      if (parsed.stockMovements) setStockMovements(parsed.stockMovements);
+      if (parsed.employees) setEmployees(parsed.employees);
+      if (parsed.employeeTransactions) setEmployeeTransactions(parsed.employeeTransactions);
       pushLocalAudit('RESTORE', 'system', 'استعادة نسخة احتياطية كاملة لقاعدة البيانات');
       return true;
     } catch (e) {
@@ -3660,6 +6157,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setOwnerWithdrawals([]);
     setPhysicalCounts([]);
     setDrawerSessions([defaultDrawer]);
+    setStockMovements(defaultStockMovements);
+    setEmployees(defaultEmployees);
+    setEmployeeTransactions(defaultEmployeeTransactions);
     pushLocalAudit('RESET', 'system', 'إعادة تعيين البيانات للوضع الافتراضي');
   };
 
@@ -3706,9 +6206,21 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         auditLogs,
         onlineOrders,
         newOnlineOrdersCount,
+        stockMovements,
+        employees: employees.filter((e) => !e.deletedAt),
+        employeeTransactions,
+        expenseCategories,
+        recurringExpenseTemplates,
+        shippingSettlements,
+        dailyCloses,
+        monthlyCloses,
+        monthlySalaryRuns,
+        closingAdjustments,
         updateOnlineOrderStatus,
+        updateOnlineOrderShippingCompany,
         addProduct,
         updateProduct,
+        adjustProductStock,
         deleteProduct,
         addCustomer,
         updateCustomer,
@@ -3721,7 +6233,28 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         createPurchaseInvoice,
         addDamagedItem,
         addExpense,
+        updateExpense,
+        addExpenseCategory,
+        updateExpenseCategory,
+        deleteExpenseCategory,
+        addRecurringExpenseTemplate,
+        updateRecurringExpenseTemplate,
+        deleteRecurringExpenseTemplate,
+        postDueRecurringExpenses,
+        addShippingSettlement,
+        closeDay,
+        reopenClosedDay,
+        addClosingAdjustment,
+        closeMonth,
+        reopenClosedMonth,
+        approveMonthlySalaryRun,
+        isDateLocked,
         addOwnerWithdrawal,
+        addEmployee,
+        updateEmployee,
+        deleteEmployee,
+        addEmployeeTransaction,
+        deleteEmployeeTransaction,
         savePhysicalCountDraft,
         approvePhysicalCount,
         openNewDrawerSession,

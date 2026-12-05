@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useRef, useState, Suspense } from 'react';
+import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -13,6 +14,8 @@ import {
   AlertTriangle,
   Printer,
   Sparkles,
+  History,
+  BarChart3,
 } from 'lucide-react';
 import { useShop, Product } from '@/lib/store/shop-store';
 import { Button, SaveButtonState } from '@/components/ui/button';
@@ -351,7 +354,12 @@ function ProductsContent() {
                         />
                       </td>
                       <td className="p-3 sm:p-4">
-                        <p className="font-bold text-ink-strong">{p.name}</p>
+                        <Link
+                          href={`/products/${p.id}`}
+                          className="font-bold text-ink-strong hover:text-primary transition-colors block"
+                        >
+                          {p.name}
+                        </Link>
                         <p className="text-[11px] font-mono text-ink-muted mt-0.5">
                           {p.barcode || 'بدون باركود'}
                         </p>
@@ -398,6 +406,25 @@ function ProductsContent() {
                       </td>
                       <td className="p-3 sm:p-4 text-center">
                         <div className="flex items-center justify-center gap-1.5">
+                          <Link href={`/products/${p.id}`} title="تفاصيل وحركات الصنف">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              className="text-xs gap-1"
+                            >
+                              <History strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-primary" />
+                              <span>الحركات</span>
+                            </Button>
+                          </Link>
+
+                          {can('reports.view') && (
+                            <Link href={`/reports/products/${p.id}`} title="تقرير الصنف الكامل">
+                              <Button variant="ghost" size="sm">
+                                <BarChart3 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-ink" />
+                              </Button>
+                            </Link>
+                          )}
+
                           <Button
                             variant="outline"
                             size="sm"

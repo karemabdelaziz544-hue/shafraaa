@@ -15,6 +15,18 @@ import type {
   AuditLog,
   OnlineOrder,
 } from '@/lib/store/shop-store';
+import { normalizeMovementType, type StockMovement } from '@/lib/stock-ledger';
+import type { Employee, EmployeeTransaction } from '@/lib/payroll';
+import {
+  DEFAULT_EXPENSE_CATEGORIES,
+  type ExpenseCategory,
+  type RecurringExpenseTemplate,
+  type ShippingSettlement,
+  type DailyCloseRecord,
+  type MonthlyCloseRecord,
+  type MonthlySalaryRun,
+  type ClosingAdjustment,
+} from '@/lib/closing';
 import {
   ALL_PERMISSIONS,
   normalizeRoleKey,
@@ -94,6 +106,16 @@ export interface LoadedShopPayload {
   drawerSessions: DrawerSession[];
   auditLogs: AuditLog[];
   onlineOrders: OnlineOrder[];
+  stockMovements: StockMovement[];
+  employees: Employee[];
+  employeeTransactions: EmployeeTransaction[];
+  expenseCategories: ExpenseCategory[];
+  recurringExpenseTemplates: RecurringExpenseTemplate[];
+  shippingSettlements: ShippingSettlement[];
+  dailyCloses: DailyCloseRecord[];
+  monthlyCloses: MonthlyCloseRecord[];
+  monthlySalaryRuns: MonthlySalaryRun[];
+  closingAdjustments: ClosingAdjustment[];
 }
 
 export interface LoadShopResult {
@@ -222,6 +244,19 @@ export async function loadShopDataFromSupabase(
     permissions['reports.view'];
   const canReadAudit = permissions['audit.view'] || permissions['users.manage'];
   const canReadOnlineOrders = Boolean(permissions['online_orders.view']);
+  const canReadStockMovements =
+    permissions['products.view'] ||
+    permissions['inventory.view'] ||
+    permissions['reports.view'] ||
+    permissions['online_orders.view'];
+  const canReadEmployees =
+    Boolean(permissions['employees.view']) || Boolean(permissions['employees.manage']);
+  const canReadClosing =
+    Boolean(permissions['closing.view']) ||
+    Boolean(permissions['closing.manage']) ||
+    Boolean(permissions['reports.view']) ||
+    Boolean(permissions['drawer.view']) ||
+    Boolean(permissions['expenses.view']);
 
   const productSelectCols = canSeeCostProfit
     ? '*'
@@ -248,6 +283,16 @@ export async function loadShopDataFromSupabase(
     drawersRes,
     logsRes,
     onlineOrdersRes,
+    stockMovementsRes,
+    employeesRes,
+    employeeTxRes,
+    expenseCatsRes,
+    recurringTplRes,
+    shippingSettleRes,
+    dailyClosesRes,
+    monthlyClosesRes,
+    closingAdjRes,
+    salaryRunsRes,
   ] = await Promise.all([
     canReadProducts
       ? supabase
@@ -369,11 +414,98 @@ export async function loadShopDataFromSupabase(
           .order('created_at', { ascending: false })
           .limit(200)
       : Promise.resolve(okEmpty),
+    canReadStockMovements
+      ? supabase
+          .from('stock_movements')
+          .select('*')
+          .eq('shop_id', shopId)
+          .order('created_at', { ascending: false })
+          .limit(1500)
+      : Promise.resolve(okEmpty),
+    canReadEmployees
+      ? supabase
+          .from('employees')
+          .select('*')
+          .eq('shop_id', shopId)
+          .is('deleted_at', null)
+          .order('created_at', { ascending: false })
+      : Promise.resolve(okEmpty),
+    canReadEmployees
+      ? supabase
+          .from('employee_transactions')
+          .select('*')
+          .eq('shop_id', shopId)
+          .order('date', { ascending: false })
+          .order('created_at', { ascending: false })
+          .limit(1000)
+      : Promise.resolve(okEmpty),
+    canReadExpenses || canReadClosing
+      ? supabase
+          .from('expense_categories')
+          .select('*')
+          .eq('shop_id', shopId)
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true })
+      : Promise.resolve(okEmpty),
+    canReadExpenses || canReadClosing
+      ? supabase
+          .from('recurring_expense_templates')
+          .select('*')
+          .eq('shop_id', shopId)
+          .order('day_of_month', { ascending: true })
+      : Promise.resolve(okEmpty),
+    canReadClosing || canReadOnlineOrders
+      ? supabase
+          .from('shipping_settlements')
+          .select('*')
+          .eq('shop_id', shopId)
+          .order('settlement_date', { ascending: false })
+          .limit(500)
+      : Promise.resolve(okEmpty),
+    supabase
+      .from('daily_closes')
+      .select('*')
+      .eq('shop_id', shopId)
+      .order('close_date', { ascending: false })
+      .limit(400),
+    supabase
+      .from('monthly_closes')
+      .select('*')
+      .eq('shop_id', shopId)
+      .order('month_key', { ascending: false })
+      .limit(60),
+    canReadClosing
+      ? supabase
+          .from('closing_adjustments')
+          .select('*')
+          .eq('shop_id', shopId)
+          .order('adjustment_date', { ascending: false })
+          .limit(400)
+      : Promise.resolve(okEmpty),
+    canReadClosing || canReadEmployees
+      ? supabase
+          .from('monthly_salary_runs')
+          .select('*, monthly_salary_run_items(*)')
+          .eq('shop_id', shopId)
+          .order('month_key', { ascending: false })
+          .limit(60)
+      : Promise.resolve(okEmpty),
   ]);
 
-  const ignoreMissingOnlineTable =
-    onlineOrdersRes.error &&
-    (onlineOrdersRes.error.code === '42P01' || onlineOrdersRes.error.code === 'PGRST205');
+  const isMissingTableErr = (err: any) =>
+    Boolean(err && (err.code === '42P01' || err.code === 'PGRST205'));
+
+  const ignoreMissingOnlineTable = isMissingTableErr(onlineOrdersRes.error);
+  const ignoreMissingStockMovements = isMissingTableErr(stockMovementsRes.error);
+  const ignoreMissingEmployees = isMissingTableErr(employeesRes.error);
+  const ignoreMissingEmployeeTx = isMissingTableErr(employeeTxRes.error);
+  const ignoreMissingExpenseCats = isMissingTableErr(expenseCatsRes.error);
+  const ignoreMissingRecurringTpls = isMissingTableErr(recurringTplRes.error);
+  const ignoreMissingShippingSettle = isMissingTableErr(shippingSettleRes.error);
+  const ignoreMissingDailyCloses = isMissingTableErr(dailyClosesRes.error);
+  const ignoreMissingMonthlyCloses = isMissingTableErr(monthlyClosesRes.error);
+  const ignoreMissingClosingAdj = isMissingTableErr(closingAdjRes.error);
+  const ignoreMissingSalaryRuns = isMissingTableErr(salaryRunsRes.error);
 
   const tableErrors = [
     { name: 'products', err: productsRes.error },
@@ -390,6 +522,16 @@ export async function loadShopDataFromSupabase(
     { name: 'drawer_sessions', err: drawersRes.error },
     { name: 'audit_logs', err: logsRes.error },
     { name: 'online_orders', err: ignoreMissingOnlineTable ? null : onlineOrdersRes.error },
+    { name: 'stock_movements', err: ignoreMissingStockMovements ? null : stockMovementsRes.error },
+    { name: 'employees', err: ignoreMissingEmployees ? null : employeesRes.error },
+    { name: 'employee_transactions', err: ignoreMissingEmployeeTx ? null : employeeTxRes.error },
+    { name: 'expense_categories', err: ignoreMissingExpenseCats ? null : expenseCatsRes.error },
+    { name: 'recurring_expense_templates', err: ignoreMissingRecurringTpls ? null : recurringTplRes.error },
+    { name: 'shipping_settlements', err: ignoreMissingShippingSettle ? null : shippingSettleRes.error },
+    { name: 'daily_closes', err: ignoreMissingDailyCloses ? null : dailyClosesRes.error },
+    { name: 'monthly_closes', err: ignoreMissingMonthlyCloses ? null : monthlyClosesRes.error },
+    { name: 'closing_adjustments', err: ignoreMissingClosingAdj ? null : closingAdjRes.error },
+    { name: 'monthly_salary_runs', err: ignoreMissingSalaryRuns ? null : salaryRunsRes.error },
   ].filter((t) => t.err);
 
   if (tableErrors.length > 0) {
@@ -572,6 +714,7 @@ export async function loadShopDataFromSupabase(
     category: e.category,
     amount: Number(e.amount || 0),
     paymentMethod: e.payment_method,
+    isCash: e.is_cash !== false,
     date: e.expense_date,
     notes: e.notes || '',
     drawerSessionId: e.drawer_session_id,
@@ -579,6 +722,8 @@ export async function loadShopDataFromSupabase(
     createdByName: e.created_by_name || undefined,
     createdAt: e.created_at,
     deletedAt: e.deleted_at,
+    salaryRunId: e.salary_run_id || null,
+    salaryRunMonth: e.salary_run_month || null,
   }));
 
   const ownerWithdrawals: OwnerWithdrawal[] = (withdrawalsRes.data || []).map((w: any) => ({
@@ -674,6 +819,7 @@ export async function loadShopDataFromSupabase(
     deliveredAt: o.delivered_at || null,
     cancelledAt: o.cancelled_at || null,
     cancelledReason: o.cancelled_reason || null,
+    shippingCompany: o.shipping_company || '',
     createdAt: o.created_at,
     items: (o.online_order_items || []).map((it: any) => ({
       id: it.id,
@@ -683,6 +829,214 @@ export async function loadShopDataFromSupabase(
       unitPrice: Number(it.unit_price || 0),
       lineTotal: Number(it.line_total || 0),
     })),
+  }));
+
+  const stockMovements: StockMovement[] = (stockMovementsRes.data || []).map((m: any) => ({
+    id: m.id,
+    productId: m.product_id,
+    createdAt: m.created_at,
+    movementType: normalizeMovementType(m.movement_type),
+    quantityDelta: Number(m.quantity_delta || 0),
+    unitCost:
+      canSeeCostProfit && m.unit_cost !== null && m.unit_cost !== undefined
+        ? Number(m.unit_cost)
+        : null,
+    referenceType: m.reference_type || (m.order_id ? 'online_order' : null),
+    referenceId: m.reference_id || m.order_id || null,
+    balanceAfter: Number(m.balance_after ?? m.stock_after ?? 0),
+    note: m.note || '',
+    createdBy: m.created_by || null,
+  }));
+
+  const employees: Employee[] = (employeesRes.data || []).map((e: any) => ({
+    id: e.id,
+    name: e.name,
+    phone: e.phone || '',
+    role: e.role || 'موظف',
+    salary: Number(e.salary || 0),
+    startDate: e.start_date || String(e.created_at).slice(0, 10),
+    paydayDay: Number(e.payday_day || 1),
+    active: e.active !== false,
+    note: e.note || '',
+    createdAt: e.created_at,
+    deletedAt: e.deleted_at || null,
+  }));
+
+  const employeeTransactions: EmployeeTransaction[] = (employeeTxRes.data || []).map((t: any) => ({
+    id: t.id,
+    employeeId: t.employee_id,
+    date: t.date || String(t.created_at).slice(0, 10),
+    type: t.type,
+    amount: Number(t.amount || 0),
+    note: t.note || '',
+    createdBy: t.created_by || null,
+    createdByName: t.created_by_name || undefined,
+    createdAt: t.created_at,
+  }));
+
+  const expenseCategories: ExpenseCategory[] =
+    (expenseCatsRes.data || []).length > 0
+      ? (expenseCatsRes.data || []).map((c: any) => ({
+          id: c.id,
+          name: c.name,
+          costType: c.cost_type === 'fixed' ? 'fixed' : 'variable',
+          isActive: c.is_active !== false,
+          sortOrder: Number(c.sort_order || 100),
+        }))
+      : DEFAULT_EXPENSE_CATEGORIES.map((c, idx) => ({ ...c, id: `default-exp-cat-${idx + 1}` }));
+
+  const recurringExpenseTemplates: RecurringExpenseTemplate[] = (recurringTplRes.data || []).map(
+    (t: any) => ({
+      id: t.id,
+      categoryId: t.category_id || null,
+      categoryName: t.category_name,
+      costType: t.cost_type === 'fixed' ? 'fixed' : 'variable',
+      amount: Number(t.amount || 0),
+      paymentMethod: t.payment_method || 'cash',
+      dayOfMonth: Number(t.day_of_month || 1),
+      active: t.active !== false,
+      note: t.note || '',
+      lastPostedMonth: t.last_posted_month || null,
+      createdAt: t.created_at,
+    })
+  );
+
+  const shippingSettlements: ShippingSettlement[] = (shippingSettleRes.data || []).map((s: any) => ({
+    id: s.id,
+    settlementDate: s.settlement_date,
+    shippingCompany: s.shipping_company,
+    amount: Number(s.amount || 0),
+    paymentMethod: s.payment_method || 'cash',
+    note: s.note || '',
+    createdBy: s.created_by || null,
+    createdByName: s.created_by_name || undefined,
+    createdAt: s.created_at,
+  }));
+
+  const dailyCloses: DailyCloseRecord[] = (dailyClosesRes.data || []).map((d: any) => ({
+    id: d.id,
+    closeDate: d.close_date,
+    status: d.status === 'reopened' ? 'reopened' : 'closed',
+    orderCount: Number(d.order_count || 0),
+    grossSales: Number(d.gross_sales || 0),
+    returnsAndCancellations: Number(d.returns_and_cancellations || 0),
+    shippingCashCollected: Number(d.shipping_cash_collected || 0),
+    shippingSettlementsReceived: Number(d.shipping_settlements_received || 0),
+    shippingSettlementsCash: Number(d.shipping_settlements_cash || 0),
+    directCashCollected: Number(d.direct_cash_collected || 0),
+    transfersTotal: Number(d.transfers_total || 0),
+    expensesPaid: Number(d.expenses_paid || 0),
+    expensesPaidCash: Number(d.expenses_paid_cash || 0),
+    supplierPayments: Number(d.supplier_payments || 0),
+    supplierPaymentsCash: Number(d.supplier_payments_cash || 0),
+    employeeAdvances: Number(d.employee_advances || 0),
+    cashReturns: Number(d.cash_returns || 0),
+    expectedCash: Number(d.expected_cash || 0),
+    countedCash: Number(d.counted_cash || 0),
+    cashDifference: Number(d.cash_difference || 0),
+    note: d.note || '',
+    closedAt: d.closed_at,
+    closedBy: d.closed_by || null,
+    closedByName: d.closed_by_name || undefined,
+    reopenedAt: d.reopened_at || null,
+    reopenedByName: d.reopened_by_name || null,
+    reopenReason: d.reopen_reason || null,
+    reopenHistory: Array.isArray(d.reopen_history) ? d.reopen_history : [],
+    snapshotJson: d.snapshot_json || {},
+  }));
+
+  const monthlyCloses: MonthlyCloseRecord[] = (monthlyClosesRes.data || []).map((m: any) => ({
+    id: m.id,
+    monthKey: m.month_key,
+    status: m.status === 'reopened' ? 'reopened' : 'closed',
+    grossSales: Number(m.gross_sales || 0),
+    returnsAndDiscounts: Number(m.returns_and_discounts || 0),
+    netRevenue: Number(m.net_revenue || 0),
+    cogs: Number(m.cogs || 0),
+    unknownCostProductsCount: Number(m.unknown_cost_products_count || 0),
+    unknownCostUnitsCount: Number(m.unknown_cost_units_count || 0),
+    grossProfit: Number(m.gross_profit || 0),
+    variableCosts: Number(m.variable_costs || 0),
+    damagesLossAtCost: Number(m.damages_loss_at_cost || 0),
+    contributionMargin: Number(m.contribution_margin || 0),
+    fixedCosts: Number(m.fixed_costs || 0),
+    netProfit: Number(m.net_profit || 0),
+    netProfitMarginPct: Number(m.net_profit_margin_pct || 0),
+    warnings: Array.isArray(m.warnings_json) ? m.warnings_json : [],
+    carryForward: m.carry_forward_json || {
+      stockTotalUnits: 0,
+      stockKnownCostValue: 0,
+      stockUnknownCostProductsCount: 0,
+      suppliersOwedTotal: 0,
+      employeeAdvancesBalance: 0,
+    },
+    note: m.note || '',
+    closedAt: m.closed_at,
+    closedBy: m.closed_by || null,
+    closedByName: m.closed_by_name || undefined,
+    reopenedAt: m.reopened_at || null,
+    reopenedByName: m.reopened_by_name || null,
+    reopenReason: m.reopen_reason || null,
+    reopenHistory: Array.isArray(m.reopen_history) ? m.reopen_history : [],
+    snapshotJson: m.snapshot_json || {},
+  }));
+
+  const monthlySalaryRuns: MonthlySalaryRun[] = (salaryRunsRes.data || []).map((r: any) => ({
+    id: r.id,
+    monthKey: r.month_key,
+    status: r.status === 'approved' ? 'approved' : 'pending',
+    totalGrossSalary: Number(r.total_gross_salary || 0),
+    totalAdvances: Number(r.total_advances || 0),
+    totalAlreadyPaid: Number(r.total_already_paid || 0),
+    totalNetPayable: Number(r.total_net_payable || 0),
+    includedCount: Number(r.included_count || 0),
+    alreadyPaidCount: Number(r.already_paid_count || 0),
+    expenseId: r.expense_id || null,
+    approvedAt: r.approved_at || null,
+    approvedBy: r.approved_by || null,
+    approvedByName: r.approved_by_name || null,
+    items: (r.monthly_salary_run_items || [])
+      .map((it: any) => {
+        const computed = Number(it.computed_net || 0);
+        const settlementStatus =
+          it.settlement_status === 'overpaid' || it.settlement_status === 'settled' || it.settlement_status === 'payable'
+            ? it.settlement_status
+            : computed < 0
+            ? 'overpaid'
+            : computed === 0
+            ? 'settled'
+            : 'payable';
+        return {
+          id: it.id,
+          employeeId: it.employee_id,
+          employeeName: it.employee_name,
+          monthlySalary: Number(it.monthly_salary || 0),
+          advancesAmount: Number(it.advances_amount || 0),
+          computedNet: computed,
+          approvedNet: Number(it.approved_net || 0),
+          alreadyPaid: Boolean(it.already_paid),
+          alreadyPaidAmount: Number(it.already_paid_amount || 0),
+          settlementStatus,
+          note: it.note || '',
+        };
+      })
+      .sort((a: { employeeName: string }, b: { employeeName: string }) =>
+        a.employeeName.localeCompare(b.employeeName, 'ar')
+      ),
+  }));
+
+  const closingAdjustments: ClosingAdjustment[] = (closingAdjRes.data || []).map((a: any) => ({
+    id: a.id,
+    adjustmentDate: a.adjustment_date,
+    referenceCloseDate: a.reference_close_date || null,
+    referenceMonth: a.reference_month || null,
+    targetType: a.target_type || 'other',
+    amountDelta: Number(a.amount_delta || 0),
+    affectsCash: a.affects_cash !== false,
+    note: a.note || '',
+    createdBy: a.created_by || null,
+    createdByName: a.created_by_name || undefined,
+    createdAt: a.created_at,
   }));
 
   return {
@@ -708,6 +1062,16 @@ export async function loadShopDataFromSupabase(
       drawerSessions,
       auditLogs,
       onlineOrders,
+      stockMovements,
+      employees,
+      employeeTransactions,
+      expenseCategories,
+      recurringExpenseTemplates,
+      shippingSettlements,
+      dailyCloses,
+      monthlyCloses,
+      monthlySalaryRuns,
+      closingAdjustments,
     },
   };
 }

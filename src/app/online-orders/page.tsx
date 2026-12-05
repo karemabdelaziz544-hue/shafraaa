@@ -70,6 +70,7 @@ export default function OnlineOrdersPage() {
     isInitialLoading,
     refreshFromCloud,
     updateOnlineOrderStatus,
+    updateOnlineOrderShippingCompany,
   } = useShop();
 
   const isAdmin = userRole === 'admin' && can('online_orders.manage');
@@ -77,10 +78,20 @@ export default function OnlineOrdersPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | OnlineOrderStatus>('all');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [shippingCompanyInput, setShippingCompanyInput] = useState('');
+  const [shippingSaveState, setShippingSaveState] = useState<SaveButtonState>('idle');
   const [statusSaveState, setStatusSaveState] = useState<SaveButtonState>('idle');
   const [actionError, setActionError] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const actionLockRef = useRef(false);
+
+  const knownShippingCompanies = useMemo(() => {
+    const set = new Set<string>(['بوسطة', 'مايلرز', 'أرامكس']);
+    onlineOrders.forEach((o) => {
+      if (o.shippingCompany?.trim()) set.add(o.shippingCompany.trim());
+    });
+    return Array.from(set);
+  }, [onlineOrders]);
 
   const selectedOrder: OnlineOrder | null = useMemo(
     () => (selectedOrderId ? onlineOrders.find((o) => o.id === selectedOrderId) || null : null),
@@ -297,7 +308,7 @@ export default function OnlineOrdersPage() {
                   <tr>
                     <th className="p-3 sm:p-4">رقم الطلب</th>
                     <th className="p-3 sm:p-4">العميل والهاتف</th>
-                    <th className="p-3 sm:p-4">المحافظة</th>
+                    <th className="p-3 sm:p-4">المحافظة / شركة الشحن</th>
                     <th className="p-3 sm:p-4">الأصناف / القطع</th>
                     <th className="p-3 sm:p-4">الإجمالي (شامل التوصيل)</th>
                     <th className="p-3 sm:p-4">الحالة</th>
@@ -319,7 +330,14 @@ export default function OnlineOrdersPage() {
                           {ord.customerPhone}
                         </p>
                       </td>
-                      <td className="p-3 sm:p-4 font-semibold text-ink">{ord.governorateName}</td>
+                      <td className="p-3 sm:p-4">
+                        <span className="font-semibold text-ink block">{ord.governorateName}</span>
+                        {ord.shippingCompany && (
+                          <Badge variant="shipped" className="mt-1 text-[10px]">
+                            {ord.shippingCompany}
+                          </Badge>
+                        )}
+                      </td>
                       <td className="p-3 sm:p-4 text-xs text-ink">
                         {ord.itemsCount} أصناف ({ord.totalPieces} قطعة)
                       </td>
@@ -339,6 +357,7 @@ export default function OnlineOrdersPage() {
                           size="sm"
                           onClick={() => {
                             setActionError(null);
+                            setShippingCompanyInput(ord.shippingCompany || '');
                             setSelectedOrderId(ord.id);
                           }}
                           className="text-xs font-bold"
@@ -422,6 +441,59 @@ export default function OnlineOrdersPage() {
                   </div>
                 ))}
               </div>
+            </div>
+
+            {/* شركة الشحن (نص حر بدون تكامل خارجي) */}
+            <div className="bg-surface-alt border border-line p-3.5 rounded-xl space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-ink flex items-center gap-1.5">
+                  <Truck strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-primary" />
+                  <span>شركة الشحن الموصلة للطلب (نص حر)</span>
+                </span>
+                {selectedOrder.shippingCompany && (
+                  <Badge variant="shipped">{selectedOrder.shippingCompany}</Badge>
+                )}
+              </div>
+              {isAdmin ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    list="shafra-shipping-companies"
+                    value={shippingCompanyInput}
+                    onChange={(e) => setShippingCompanyInput(e.target.value)}
+                    placeholder="مثال: بوسطة، مايلرز، أرامكس، أو اتركه فارغاً للتوصيل المباشر..."
+                    className="flex-1 h-10 px-3 text-xs border border-line bg-surface text-ink-strong rounded-control focus:outline-none focus:border-primary"
+                  />
+                  <datalist id="shafra-shipping-companies">
+                    {knownShippingCompanies.map((c) => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    saveState={shippingSaveState}
+                    onClick={async () => {
+                      setShippingSaveState('saving');
+                      const res = await updateOnlineOrderShippingCompany(
+                        selectedOrder.id,
+                        shippingCompanyInput
+                      );
+                      setShippingSaveState(res.ok ? 'saved' : 'idle');
+                      if (res.ok) {
+                        setTimeout(() => setShippingSaveState('idle'), 450);
+                      }
+                    }}
+                  >
+                    حفظ الشركة
+                  </Button>
+                </div>
+              ) : (
+                <p className="text-ink-muted">
+                  {selectedOrder.shippingCompany || 'توصيل مباشر / غير محدد'}
+                </p>
+              )}
             </div>
 
             {/* ملخص الحساب */}

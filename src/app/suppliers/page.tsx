@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'framer-motion';
 import {
   Truck,
@@ -60,6 +60,22 @@ export default function SuppliersPage() {
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [viewingInvoice, setViewingInvoice] = useState<PurchaseInvoice | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const sp = new URLSearchParams(window.location.search);
+    if (sp.get('tab') === 'invoices') {
+      setActiveTab('invoices');
+    }
+    const invParam = sp.get('invoiceId');
+    if (invParam) {
+      const found = purchaseInvoices.find((inv) => inv.id === invParam);
+      if (found) {
+        setActiveTab('invoices');
+        setViewingInvoice(found);
+      }
+    }
+  }, [purchaseInvoices]);
   const [enlargedPhoto, setEnlargedPhoto] = useState<string | null>(null);
 
   const [ledgerSupplier, setLedgerSupplier] = useState<Supplier | null>(null);

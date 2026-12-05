@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import * as XLSX from 'xlsx';
 import {
@@ -105,11 +106,11 @@ export default function ReportsPage() {
   const totalCustomerDebt = customers.reduce((sum, c) => sum + c.currentBalance, 0);
   const totalSupplierOwed = suppliers.reduce((sum, s) => sum + s.owedBalance, 0);
 
-  const productSalesMap: Record<string, { name: string; quantity: number; revenue: number }> = {};
+  const productSalesMap: Record<string, { id: string; name: string; quantity: number; revenue: number }> = {};
   filteredSales.forEach((inv) => {
     inv.items.forEach((item) => {
       if (!productSalesMap[item.productId]) {
-        productSalesMap[item.productId] = { name: item.productName, quantity: 0, revenue: 0 };
+        productSalesMap[item.productId] = { id: item.productId, name: item.productName, quantity: 0, revenue: 0 };
       }
       productSalesMap[item.productId].quantity += item.quantity;
       productSalesMap[item.productId].revenue += item.lineTotal;
@@ -208,18 +209,28 @@ export default function ReportsPage() {
           </p>
         </div>
 
-        {canExport && (
-          <div className="flex items-center gap-2 no-print">
-            <Button variant="outline" size="md" onClick={() => window.print()} className="gap-1.5">
-              <Printer strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-              <span>طباعة PDF</span>
-            </Button>
-            <Button variant="primary" size="md" onClick={exportToExcel} className="gap-1.5">
-              <Download strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-              <span>تصدير إكسيل (XLSX)</span>
-            </Button>
-          </div>
-        )}
+        <div className="flex items-center gap-2 flex-wrap no-print">
+          {products.length > 0 && (
+            <Link href={`/reports/products/${products[0].id}`}>
+              <Button variant="outline" size="md" className="gap-1.5">
+                <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-primary" />
+                <span>تقرير حركة منتج تفصيلي</span>
+              </Button>
+            </Link>
+          )}
+          {canExport && (
+            <>
+              <Button variant="outline" size="md" onClick={() => window.print()} className="gap-1.5">
+                <Printer strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                <span>طباعة PDF</span>
+              </Button>
+              <Button variant="primary" size="md" onClick={exportToExcel} className="gap-1.5">
+                <Download strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                <span>تصدير إكسيل (XLSX)</span>
+              </Button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* شريط اختيار الفترة */}
@@ -364,7 +375,12 @@ export default function ReportsPage() {
                         {idx + 1}
                       </span>
                       <div>
-                        <p className="text-xs font-bold text-ink-strong">{p.name}</p>
+                        <Link
+                          href={`/reports/products/${p.id}`}
+                          className="text-xs font-bold text-ink-strong hover:text-primary transition-colors block"
+                        >
+                          {p.name}
+                        </Link>
                         <p className="text-[10px] text-ink-muted">الكمية المباعة: {p.quantity} قطعة</p>
                       </div>
                     </div>

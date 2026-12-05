@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Boxes,
@@ -11,19 +11,25 @@ import {
   Layers,
   Info,
   AlertOctagon,
+  History,
+  BarChart3,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
+import { computeProductStockSummary } from '@/lib/stock-ledger';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
-import { formatCurrency } from '@/lib/formatters';
+import { formatCurrency, formatNumber } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export default function InventoryPage() {
   const {
     products,
+    stockMovements,
     physicalCounts,
     savePhysicalCountDraft,
     approvePhysicalCount,
@@ -35,6 +41,16 @@ export default function InventoryPage() {
   const [isCountModalOpen, setIsCountModalOpen] = useState(false);
   const [countItems, setCountItems] = useState<Record<string, number>>({});
   const [countNotes, setCountNotes] = useState('');
+  const [expandedCountId, setExpandedCountId] = useState<string | null>(null);
+
+  const stockSummaryByProduct = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeProductStockSummary>>();
+    for (const p of products) {
+      const pMovs = stockMovements.filter((m) => m.productId === p.id);
+      map.set(p.id, computeProductStockSummary(p.currentStock, pMovs));
+    }
+    return map;
+  }, [products, stockMovements]);
 
   const totalStockCostValue = products.reduce(
     (sum, p) => sum + p.currentStock * (p.costPrice + p.extraCost),
@@ -171,11 +187,13 @@ export default function InventoryPage() {
                 <tr>
                   <th className="p-3 sm:p-4">الصنف والباركود</th>
                   <th className="p-3 sm:p-4">القسم</th>
-                  <th className="p-3 sm:p-4">رصيد أول المدة</th>
-                  <th className="p-3 sm:p-4">الرصيد الحالي</th>
+                  <th className="p-3 sm:p-4 text-center">إجمالي الوارد</th>
+                  <th className="p-3 sm:p-4 text-center">الكمية المباعة</th>
+                  <th className="p-3 sm:p-4 text-center">الرصيد الحالي</th>
                   {canViewCost && <th className="p-3 sm:p-4">سعر التكلفة</th>}
                   {canViewCost && <th className="p-3 sm:p-4">قيمة الرصيد بالتكلفة</th>}
                   <th className="p-3 sm:p-4">الحالة</th>
+                  <th className="p-3 sm:p-4 text-center">سجل وتقرير</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-divider">
@@ -183,19 +201,32 @@ export default function InventoryPage() {
                   const totalCost = p.costPrice + p.extraCost;
                   const valueAtCost = p.currentStock * totalCost;
                   const isLow = p.currentStock <= p.minStockAlert;
+                  const summary = stockSummaryByProduct.get(p.id);
+                  const totalReceived = summary ? summary.totalIn : p.openingStock;
+                  const totalSold = summary ? summary.totalSold : 0;
 
                   return (
                     <tr key={p.id} className="hover:bg-surface-alt/60 transition-colors">
                       <td className="p-3 sm:p-4">
-                        <p className="font-bold text-ink-strong">{p.name}</p>
+                        <Link
+                          href={`/products/${p.id}`}
+                          className="font-bold text-ink-strong hover:text-primary transition-colors block"
+                        >
+                          {p.name}
+                        </Link>
                         <p className="text-[10px] font-mono text-ink-muted">{p.barcode || 'بدون باركود'}</p>
                       </td>
                       <td className="p-3 sm:p-4">
                         <Badge variant="default">{p.category}</Badge>
                       </td>
-                      <td className="p-3 sm:p-4 font-mono text-ink">{p.openingStock}</td>
-                      <td className="p-3 sm:p-4 font-mono font-black text-ink-strong">
-                        {p.currentStock} {p.unit}
+                      <td className="p-3 sm:p-4 text-center font-mono font-bold text-success">
+                        +{formatNumber(totalReceived)}
+                      </td>
+                      <td className="p-3 sm:p-4 text-center font-mono font-bold text-info">
+                        {formatNumber(totalSold)}
+                      </td>
+                      <td className="p-3 sm:p-4 text-center font-mono font-black text-ink-strong">
+                        {formatNumber(p.currentStock)} {p.unit}
                       </td>
                       {canViewCost && (
                         <td className="p-3 sm:p-4 font-mono text-ink">{formatCurrency(totalCost)}</td>
@@ -212,6 +243,22 @@ export default function InventoryPage() {
                           <Badge variant="success">متوفر</Badge>
                         )}
                       </td>
+                      <td className="p-3 sm:p-4 text-center">
+                        <div className="flex items-center justify-center gap-1">
+                          <Link href={`/products/${p.id}`} title="حركات الصنف">
+                            <Button variant="ghost" size="sm">
+                              <History strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-primary" />
+                            </Button>
+                          </Link>
+                          {can('reports.view') && (
+                            <Link href={`/reports/products/${p.id}`} title="تقرير الصنف">
+                              <Button variant="ghost" size="sm">
+                                <BarChart3 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-ink" />
+                              </Button>
+                            </Link>
+                          )}
+                        </div>
+                      </td>
                     </tr>
                   );
                 })}
@@ -222,7 +269,7 @@ export default function InventoryPage() {
       </Card>
 
       {/* سجل جلسات الجرد الفعلي والاعتماد */}
-      <Card>
+      <Card id="physical-counts">
         <CardHeader>
           <CardTitle>سجل جلسات الجرد الفعلي وتطبيق التسويات</CardTitle>
         </CardHeader>
@@ -233,68 +280,142 @@ export default function InventoryPage() {
             </div>
           ) : (
             <div className="divide-y divide-divider">
-              {physicalCounts.map((count) => (
-                <div key={count.id} className="p-4 sm:p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h4 className="font-bold text-ink-strong text-sm">
-                        جلسة جرد رقم #{count.countNumber}
-                      </h4>
-                      <Badge variant={count.status === 'approved' ? 'success' : 'warning'}>
-                        {count.status === 'approved' ? 'معتمد رسميًا' : 'مسودة قيد المراجعة'}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-ink-muted mt-1">
-                      التاريخ: {count.countDate} | عدد الأصناف المجرودة: {count.items.length} صنف
-                    </p>
-                    {count.notes && <p className="text-xs text-ink-muted mt-0.5">{count.notes}</p>}
-                    {count.approvedAt && (
-                      <p className="text-[11px] text-success font-semibold mt-1">
-                        اعتمدها: {count.approvedBy} في {new Date(count.approvedAt).toLocaleDateString('ar-EG')}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    {canViewCost && (
-                      <div className="text-left">
-                        <span className="text-[11px] text-ink-muted block">تكلفة فارق الجرد:</span>
-                        <span
-                          className={`font-black text-sm ${
-                            count.totalVarianceCost < 0
-                              ? 'text-danger-text'
-                              : count.totalVarianceCost > 0
-                              ? 'text-success'
-                              : 'text-ink-strong'
-                          }`}
-                        >
-                          {formatCurrency(count.totalVarianceCost)}
-                        </span>
+              {physicalCounts.map((count) => {
+                const isExpanded = expandedCountId === count.id;
+                return (
+                <div key={count.id} className="p-4 sm:p-5 space-y-3">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h4 className="font-bold text-ink-strong text-sm">
+                          جلسة جرد رقم #{count.countNumber}
+                        </h4>
+                        <Badge variant={count.status === 'approved' ? 'success' : 'warning'}>
+                          {count.status === 'approved' ? 'معتمد رسميًا' : 'مسودة قيد المراجعة'}
+                        </Badge>
                       </div>
-                    )}
+                      <p className="text-xs text-ink-muted mt-1">
+                        التاريخ: {count.countDate} | عدد الأصناف المجرودة: {count.items.length} صنف
+                      </p>
+                      {count.notes && <p className="text-xs text-ink-muted mt-0.5">{count.notes}</p>}
+                      {count.approvedAt && (
+                        <p className="text-[11px] text-success font-semibold mt-1">
+                          اعتمدها: {count.approvedBy} في {new Date(count.approvedAt).toLocaleDateString('ar-EG')}
+                        </p>
+                      )}
+                    </div>
 
-                    {count.status === 'draft' && can('inventory.manage') && (
+                    <div className="flex items-center gap-3 flex-wrap">
+                      {canViewCost && (
+                        <div className="text-left">
+                          <span className="text-[11px] text-ink-muted block">تكلفة فارق الجرد:</span>
+                          <span
+                            className={`font-black text-sm ${
+                              count.totalVarianceCost < 0
+                                ? 'text-danger-text'
+                                : count.totalVarianceCost > 0
+                                ? 'text-success'
+                                : 'text-ink-strong'
+                            }`}
+                          >
+                            {formatCurrency(count.totalVarianceCost)}
+                          </span>
+                        </div>
+                      )}
+
                       <Button
-                        variant="success"
+                        variant="outline"
                         size="sm"
-                        onClick={() => {
-                          if (
-                            confirm(
-                              'هل أنت متأكد من اعتماد نتائج هذا الجرد وتحديث أرصدة المخزن الحقيقية الآن؟'
-                            )
-                          ) {
-                            approvePhysicalCount(count.id);
-                          }
-                        }}
-                        className="font-bold gap-1"
+                        onClick={() => setExpandedCountId(isExpanded ? null : count.id)}
                       >
-                        <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-                        <span>اعتماد وتحديث المخزن</span>
+                        {isExpanded ? (
+                          <ChevronUp strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
+                        ) : (
+                          <ChevronDown strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
+                        )}
+                        <span>{isExpanded ? 'إخفاء التفاصيل' : 'عرض الأصناف'}</span>
                       </Button>
-                    )}
+
+                      {count.status === 'draft' && can('inventory.manage') && (
+                        <Button
+                          variant="success"
+                          size="sm"
+                          onClick={() => {
+                            if (
+                              confirm(
+                                'هل أنت متأكد من اعتماد نتائج هذا الجرد وتحديث أرصدة المخزن الحقيقية الآن؟'
+                              )
+                            ) {
+                              approvePhysicalCount(count.id);
+                            }
+                          }}
+                          className="font-bold gap-1"
+                        >
+                          <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                          <span>اعتماد وتحديث المخزن</span>
+                        </Button>
+                      )}
+                    </div>
                   </div>
+
+                  {isExpanded && count.items.length > 0 && (
+                    <div className="overflow-x-auto rounded-control border border-line bg-surface-alt/40">
+                      <table className="w-full text-right text-xs">
+                        <thead className="bg-surface-alt text-ink font-bold border-b border-line">
+                          <tr>
+                            <th className="p-2.5">الصنف</th>
+                            <th className="p-2.5 text-center">إجمالي الوارد</th>
+                            <th className="p-2.5 text-center">المباع</th>
+                            <th className="p-2.5 text-center">الرصيد الحالي / النظام</th>
+                            <th className="p-2.5 text-center">العدد الفعلي</th>
+                            <th className="p-2.5 text-center">الفارق</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-divider">
+                          {count.items.map((it) => {
+                            const sum = stockSummaryByProduct.get(it.productId);
+                            return (
+                              <tr key={it.id}>
+                                <td className="p-2.5 font-bold text-ink-strong">
+                                  <Link href={`/products/${it.productId}`} className="hover:text-primary">
+                                    {it.productName}
+                                  </Link>
+                                </td>
+                                <td className="p-2.5 text-center font-mono text-success font-bold">
+                                  +{formatNumber(sum?.totalIn || 0)}
+                                </td>
+                                <td className="p-2.5 text-center font-mono text-info font-bold">
+                                  {formatNumber(sum?.totalSold || 0)}
+                                </td>
+                                <td className="p-2.5 text-center font-mono text-ink-strong">
+                                  {formatNumber(it.systemStock)}
+                                </td>
+                                <td className="p-2.5 text-center font-mono font-bold text-ink-strong">
+                                  {formatNumber(it.countedStock)}
+                                </td>
+                                <td className="p-2.5 text-center font-mono font-black">
+                                  <span
+                                    className={
+                                      it.variance < 0
+                                        ? 'text-danger-text'
+                                        : it.variance > 0
+                                        ? 'text-success'
+                                        : 'text-ink-muted'
+                                    }
+                                  >
+                                    {it.variance > 0 ? `+${formatNumber(it.variance)}` : formatNumber(it.variance)}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </CardContent>
@@ -306,60 +427,83 @@ export default function InventoryPage() {
           isOpen={true}
           onClose={() => setIsCountModalOpen(false)}
           title="تسجيل جلسة جرد فعلي للمحل"
-          maxWidth="lg"
+          maxWidth="2xl"
         >
           <div className="space-y-4">
             <div className="p-3 bg-warning-bg border border-warning-border rounded-xl text-xs text-warning flex items-start gap-2">
               <Info strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 text-warning mt-0.5" />
               <span>
-                أهلًا يا كريم: أدخل العدد الفعلي الموجود على الأرفف لكل صنف. سيظهر لك الفارق (عجز أو زيادة) فورًا، ولن يتم تعديل أرصدة المخزن إلا بعد أن تضغط &quot;اعتماد وتحديث المخزن&quot; رسميًا!
+                أهلًا يا كريم: أدخل العدد الفعلي الموجود على الأرفف لكل صنف. يظهر بجانب كل صنف إجمالي الوارد والمباع والرصيد الحالي، ولن يتم تعديل أرصدة المخزن إلا بعد الضغط على &quot;اعتماد وتحديث المخزن&quot; رسميًا!
               </span>
             </div>
 
-            <div className="max-h-80 overflow-y-auto space-y-2 divide-y divide-divider">
-              {products.map((p) => {
-                const counted = countItems[p.id] ?? p.currentStock;
-                const variance = counted - p.currentStock;
-                const cost = p.costPrice + p.extraCost;
-                const varCost = variance * cost;
+            <div className="max-h-96 overflow-y-auto border border-line rounded-control">
+              <table className="w-full text-right text-xs">
+                <thead className="bg-surface-alt text-ink font-bold border-b border-line sticky top-0 z-10">
+                  <tr>
+                    <th className="p-2.5">الصنف</th>
+                    <th className="p-2.5 text-center">إجمالي الوارد</th>
+                    <th className="p-2.5 text-center">المباع</th>
+                    <th className="p-2.5 text-center">الرصيد الحالي</th>
+                    <th className="p-2.5 text-center w-28">العدد الفعلي</th>
+                    <th className="p-2.5 text-center">الفارق</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-divider">
+                  {products.map((p) => {
+                    const counted = countItems[p.id] ?? p.currentStock;
+                    const variance = Number((counted - p.currentStock).toFixed(2));
+                    const cost = p.costPrice + p.extraCost;
+                    const varCost = variance * cost;
+                    const summary = stockSummaryByProduct.get(p.id);
 
-                return (
-                  <div key={p.id} className="pt-2 flex items-center justify-between gap-3 text-xs">
-                    <div className="flex-1 min-w-0">
-                      <p className="font-bold text-ink-strong truncate">{p.name}</p>
-                      <p className="text-[11px] text-ink-muted">رصيد النظام: {p.currentStock} {p.unit}</p>
-                    </div>
-
-                    <div className="w-28">
-                      <input
-                        type="number"
-                        min="0"
-                        value={counted}
-                        onChange={(e) => {
-                          const val = parseFloat(e.target.value) || 0;
-                          setCountItems((prev) => ({ ...prev, [p.id]: val }));
-                        }}
-                        className="w-full h-9 px-2 text-center text-xs font-bold border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
-                      />
-                    </div>
-
-                    <div className="text-left w-24">
-                      <span
-                        className={`font-black ${
-                          variance < 0
-                            ? 'text-danger-text'
-                            : variance > 0
-                            ? 'text-success'
-                            : 'text-ink-muted'
-                        }`}
-                      >
-                        {variance > 0 ? `+${variance}` : variance} {p.unit}
-                      </span>
-                      <p className="text-[10px] text-ink-muted font-mono">{formatCurrency(varCost)}</p>
-                    </div>
-                  </div>
-                );
-              })}
+                    return (
+                      <tr key={p.id}>
+                        <td className="p-2.5">
+                          <p className="font-bold text-ink-strong truncate max-w-[180px]">{p.name}</p>
+                        </td>
+                        <td className="p-2.5 text-center font-mono font-bold text-success">
+                          +{formatNumber(summary?.totalIn ?? p.openingStock)}
+                        </td>
+                        <td className="p-2.5 text-center font-mono font-bold text-info">
+                          {formatNumber(summary?.totalSold ?? 0)}
+                        </td>
+                        <td className="p-2.5 text-center font-mono font-bold text-ink-strong">
+                          {formatNumber(p.currentStock)}
+                        </td>
+                        <td className="p-2.5">
+                          <input
+                            type="number"
+                            min="0"
+                            value={counted}
+                            onChange={(e) => {
+                              const val = parseFloat(e.target.value) || 0;
+                              setCountItems((prev) => ({ ...prev, [p.id]: val }));
+                            }}
+                            className="w-full h-9 px-2 text-center text-xs font-bold border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                          />
+                        </td>
+                        <td className="p-2.5 text-center">
+                          <span
+                            className={`font-black font-mono ${
+                              variance < 0
+                                ? 'text-danger-text'
+                                : variance > 0
+                                ? 'text-success'
+                                : 'text-ink-muted'
+                            }`}
+                          >
+                            {variance > 0 ? `+${formatNumber(variance)}` : formatNumber(variance)}
+                          </span>
+                          {canViewCost && (
+                            <p className="text-[10px] text-ink-muted font-mono">{formatCurrency(varCost)}</p>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
 
             <div>
