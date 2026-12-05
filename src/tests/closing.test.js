@@ -910,3 +910,105 @@ test('تكلفة المرتبات في قائمة الدخل تساوي إجما
   assert.strictEqual(drawerCash.expectedCash, 4000);
   assert.strictEqual(dailyCash.expectedCash, drawerCash.expectedCash);
 });
+
+test('الرجوع التلقائي لمجموع رواتب بنود المسير المعتمد إذا كان totalGrossSalary المجمّد يساوي صفراً (Regression)', () => {
+  const categories = closing.DEFAULT_EXPENSE_CATEGORIES.map((c, i) => ({ ...c, id: `c${i}` }));
+  const products = [
+    { id: 'p1', name: 'شاحن أصلي', costPrice: 200, extraCost: 0, currentStock: 20 },
+  ];
+  // صافي إيراد 10,000 - تكلفة 2,000 = ربح إجمالي 8,000
+  const salesInvoices = [
+    {
+      createdAt: '2026-11-15T10:00:00Z',
+      subtotal: 10000,
+      discount: 0,
+      status: 'completed',
+      items: [{ productId: 'p1', productName: 'شاحن أصلي', quantity: 10, discount: 0 }],
+    },
+  ];
+
+  // مسير معتمد قديم من قبل Migration 13 حيث totalGrossSalary = 0 لكن بنوده مجموع رواتبها 6,000
+  const legacyApprovedRun = {
+    id: 'run-legacy-nov',
+    monthKey: '2026-11',
+    status: 'approved',
+    totalGrossSalary: 0,
+    totalAdvances: 1000,
+    totalAlreadyPaid: 1500,
+    totalNetPayable: 3500,
+    includedCount: 2,
+    alreadyPaidCount: 0,
+    expenseId: 'exp-legacy-nov',
+    approvedAt: '2026-11-30T22:00:00Z',
+    approvedBy: 'admin-1',
+    approvedByName: 'كريم',
+    items: [
+      {
+        employeeId: 'e1',
+        employeeName: 'أحمد',
+        monthlySalary: 3500,
+        advancesAmount: 1000,
+        computedNet: 2500,
+        approvedNet: 2500,
+        alreadyPaid: false,
+        alreadyPaidAmount: 0,
+        settlementStatus: 'payable',
+        note: '',
+      },
+      {
+        employeeId: 'e2',
+        employeeName: 'عمر',
+        monthlySalary: 2500,
+        advancesAmount: 0,
+        computedNet: 1000,
+        approvedNet: 1000,
+        alreadyPaid: false,
+        alreadyPaidAmount: 1500,
+        settlementStatus: 'payable',
+        note: '',
+      },
+    ],
+  };
+
+  const pnl = closing.computePeriodPnL({
+    periodMode: 'month',
+    periodKey: '2026-11',
+    products,
+    salesInvoices,
+    salesReturns: [],
+    onlineOrders: [],
+    purchaseInvoices: [],
+    stockMovements: [],
+    expenses: [],
+    expenseCategories: categories,
+    salaryRuns: [legacyApprovedRun],
+  });
+
+  // لا يجوز أن يرجع صفراً بصمت؛ يجب أن يرجع 6,000 من مجموع بنود المسير
+  assert.strictEqual(pnl.totalSalaryCostInPnL, 6000);
+  assert.strictEqual(pnl.fixedCosts, 6000);
+  assert.strictEqual(pnl.fixedBreakdown.find((f) => f.category === 'مرتبات').amount, 6000);
+  assert.strictEqual(pnl.netProfit, 2000); // 8,000 - 6,000
+
+  // وبنفس الطريقة عند عدم وجود monthlySalary على البند (اشتقاق من computedNet + alreadyPaidAmount + advancesAmount)
+  const derivedFallbackRun = {
+    ...legacyApprovedRun,
+    id: 'run-legacy-nov-derived',
+    items: legacyApprovedRun.items.map((it) => ({ ...it, monthlySalary: 0 })),
+  };
+  const pnlDerived = closing.computePeriodPnL({
+    periodMode: 'month',
+    periodKey: '2026-11',
+    products,
+    salesInvoices,
+    salesReturns: [],
+    onlineOrders: [],
+    purchaseInvoices: [],
+    stockMovements: [],
+    expenses: [],
+    expenseCategories: categories,
+    salaryRuns: [derivedFallbackRun],
+  });
+  assert.strictEqual(pnlDerived.totalSalaryCostInPnL, 6000);
+  assert.strictEqual(pnlDerived.netProfit, 2000);
+});

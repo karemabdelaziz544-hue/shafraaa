@@ -1303,7 +1303,20 @@ export function computePeriodPnL(params: {
   for (const run of approvedRunsInPeriod) {
     const frozenAlreadyPaid = round2(Number(run.totalAlreadyPaid || 0));
     const frozenNetPayable = round2(Number(run.totalNetPayable || 0));
-    const frozenGrossSalary = round2(Number(run.totalGrossSalary || 0));
+    let frozenGrossSalary = round2(Number(run.totalGrossSalary || 0));
+    if (frozenGrossSalary <= 0 && Array.isArray(run.items) && run.items.length > 0) {
+      frozenGrossSalary = round2(
+        run.items.reduce((sum, item) => {
+          const itemGross = Number(item.monthlySalary || 0);
+          if (itemGross > 0) return sum + itemGross;
+          const derived =
+            Number(item.computedNet || 0) +
+            Number(item.alreadyPaidAmount || 0) +
+            Number(item.advancesAmount || 0);
+          return sum + Math.max(0, derived);
+        }, 0)
+      );
+    }
     salaryAlreadyPaidTotal = round2(salaryAlreadyPaidTotal + frozenAlreadyPaid);
     salaryRunApprovedTotal = round2(salaryRunApprovedTotal + frozenNetPayable);
     if (frozenGrossSalary > 0) {
