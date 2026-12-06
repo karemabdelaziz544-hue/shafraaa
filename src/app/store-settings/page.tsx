@@ -73,9 +73,36 @@ const REMOTE_COVERAGE_FLAGS: Record<string, string> = {
 };
 
 export default function StoreSettingsPage() {
-  const { shopId, shopName, userId, userRole, can, products } = useShop();
+  const { shopId, shopName, userId, userRole, currentUserName, can, products } = useShop();
   const { successToast, errorToast } = useToast();
   const supabase = useMemo(() => createClient(), []);
+
+  const logStoreAudit = useCallback(
+    async (
+      action: string,
+      tableName: string,
+      recordId: string,
+      details: string,
+      newData: Record<string, any> = {}
+    ) => {
+      if (!supabase || !shopId) return;
+      try {
+        await supabase.from('audit_logs').insert({
+          shop_id: shopId,
+          table_name: tableName,
+          record_id: recordId,
+          action,
+          changed_by: userId || null,
+          actor_name: currentUserName || 'المدير',
+          actor_role: userRole || 'admin',
+          new_data: { ...newData, details },
+        });
+      } catch (e) {
+        console.warn('Store audit insert failed:', e);
+      }
+    },
+    [supabase, shopId, userId, currentUserName, userRole]
+  );
 
   const isAdmin = userRole === 'admin' && can('store_settings.manage');
 
@@ -202,6 +229,13 @@ export default function StoreSettingsPage() {
       return;
     }
     setIsOpen(nextOpen);
+    void logStoreAudit(
+      'STORE_STATUS_UPDATE',
+      'store_settings',
+      shopId,
+      nextOpen ? 'فتح المتجر الإلكتروني للجمهور' : 'إغلاق المتجر الإلكتروني مؤقتاً',
+      { is_open: nextOpen, closed_message: closedMessage.trim() }
+    );
     successToast(nextOpen ? 'تم فتح المتجر الإلكتروني للجمهور' : 'تم إغلاق المتجر الإلكتروني مؤقتاً');
   };
 
@@ -220,7 +254,11 @@ export default function StoreSettingsPage() {
       errorToast(error.message);
       return;
     }
+    const addedName = newCategoryName.trim();
     setNewCategoryName('');
+    void logStoreAudit('STORE_CATEGORY_CREATE', 'categories', shopId, `إضافة قسم جديد بالمتجر: ${addedName}`, {
+      name: addedName,
+    });
     successToast('تمت إضافة القسم بنجاح');
     await loadStoreConfigData();
   };
@@ -253,6 +291,13 @@ export default function StoreSettingsPage() {
         prev.map((c) => (c.id === cat.id ? (data as StoreCategoryRow) : c))
       );
     }
+    void logStoreAudit(
+      'STORE_CATEGORY_UPDATE',
+      'categories',
+      cat.id,
+      `تحديث إعداد قسم "${cat.name}" بالمتجر`,
+      patch as Record<string, any>
+    );
     successToast(`تم تحديث القسم "${cat.name}"`);
   };
 
@@ -298,6 +343,13 @@ export default function StoreSettingsPage() {
       errorToast(prodErr.message);
       return;
     }
+    void logStoreAudit(
+      'STORE_BULK_SHOW_CATEGORY',
+      'store_product_settings',
+      cat.id,
+      `إظهار جميع منتجات قسم "${cat.name}" (${rows.length} صنف) بالمتجر`,
+      { category_id: cat.id, count: rows.length }
+    );
     successToast(`تم إظهار جميع منتجات قسم "${cat.name}" (${rows.length} صنف) بالمتجر`);
     await loadStoreConfigData();
   };
@@ -367,6 +419,19 @@ export default function StoreSettingsPage() {
         },
       }));
     }
+    void logStoreAudit(
+      'STORE_PRODUCT_UPDATE',
+      'store_product_settings',
+      productId,
+      `تحديث إعداد عرض المنتج بالمتجر (ظاهر: ${next.is_visible ? 'نعم' : 'لا'}، مميز: ${next.is_featured ? 'نعم' : 'لا'}، الأكثر مبيعاً: ${next.is_best_seller ? 'نعم' : 'لا'})`,
+      {
+        product_id: productId,
+        is_visible: next.is_visible,
+        is_featured: next.is_featured,
+        is_best_seller: next.is_best_seller,
+        images_count: next.image_urls.length,
+      }
+    );
     successToast('تم حفظ إعداد عرض المنتج بالمتجر');
   };
 
@@ -439,6 +504,13 @@ export default function StoreSettingsPage() {
       }
     }
     setIsBusy(false);
+    void logStoreAudit(
+      'STORE_GOVERNORATES_UPDATE',
+      'delivery_governorates',
+      shopId,
+      `تحديث وتأكيد أسعار التوصيل لعدد ${governorates.length} محافظة بالمتجر`,
+      { governorates_count: governorates.length }
+    );
     successToast('تم حفظ وتأكيد أسعار التوصيل لجميع المحافظات بنجاح');
     await loadStoreConfigData();
   };

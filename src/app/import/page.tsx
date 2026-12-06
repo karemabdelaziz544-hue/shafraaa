@@ -32,12 +32,13 @@ import {
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export default function ImportPage() {
-  const { importDataFromExcel, can } = useShop();
+  const { importDataFromExcel, products, customers, suppliers, ownerName, can } = useShop();
 
   const [isLoading, setIsLoading] = useState(false);
   const [sheetPreviews, setSheetPreviews] = useState<SheetPreview[]>([]);
   const [selectedSheetIndex, setSelectedSheetIndex] = useState<number>(0);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
 
   const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -74,12 +75,17 @@ export default function ImportPage() {
 
     setIsLoading(true);
     setSuccessMessage(null);
+    setImportError(null);
     try {
-      const previews = await parseExcelWorkbook(file);
+      const previews = await parseExcelWorkbook(file, {
+        existingBarcodes: products.map((p) => p.barcode).filter(Boolean),
+        existingCustomerPhones: customers.map((c) => c.phone).filter(Boolean),
+        existingSupplierPhones: suppliers.map((s) => s.phone).filter(Boolean),
+      });
       setSheetPreviews(previews);
       setSelectedSheetIndex(0);
     } catch (err: any) {
-      alert(`حدث خطأ أثناء فحص ملف الإكسيل: ${err.message}`);
+      setImportError(`حدث خطأ أثناء فحص ملف الإكسيل: ${err.message}`);
     } finally {
       setIsLoading(false);
     }
@@ -90,20 +96,29 @@ export default function ImportPage() {
     const current = sheetPreviews[selectedSheetIndex];
     const valResult = current.validationResult;
     if (!valResult || valResult.validCount === 0) {
-      alert('لا توجد أي صفوف صالحة للاستيراد في هذا الشيت.');
+      setImportError('لا توجد أي صفوف صالحة للاستيراد في هذا الشيت.');
       return;
     }
 
+    setImportError(null);
     const res = await importDataFromExcel(current.detectedEntity, valResult.validData);
-    if (!res.ok) {
-      alert(res.error || 'تعذر حفظ البيانات المستوردة في قاعدة البيانات');
+    const saved = res.importedCount ?? (res.ok ? valResult.validCount : 0);
+    const runtimeSkipped = res.skippedCount ?? 0;
+    const totalSkipped = valResult.invalidCount + runtimeSkipped;
+    const skippedDetail =
+      res.skippedReasons && res.skippedReasons.length > 0
+        ? ` — أسباب التخطي: ${res.skippedReasons.slice(0, 5).join(' | ')}`
+        : '';
+
+    if (saved === 0) {
+      setImportError(res.error || `تعذر حفظ البيانات المستوردة${skippedDetail}`);
       return;
     }
     setSuccessMessage(
-      `تم بنجاح استيراد ${valResult.validCount} صف صالح من شيت "${current.sheetName}"! ` +
-        (valResult.invalidCount > 0
-          ? `(تم استبعاد ${valResult.invalidCount} صف لوجود أخطاء بها).`
-          : '')
+      `تم بنجاح استيراد ${saved} صف صالح من شيت "${current.sheetName}"` +
+        (totalSkipped > 0
+          ? ` (تم تخطي ${totalSkipped} صف لوجود أخطاء أو تكرار${skippedDetail}).`
+          : '.')
     );
   };
 
@@ -120,7 +135,7 @@ export default function ImportPage() {
             <span>استيراد ملفات الإكسيل والدمغات النموذجية</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا كريم - حمل النموذج المطلوب (&quot;الدمغة&quot;) برؤوس أعمدة ثابتة وبيانات توضيحية، ثم ارفعه للتدقيق والاستيراد
+            أهلًا يا {ownerName} - حمل النموذج المطلوب (&quot;الدمغة&quot;) برؤوس أعمدة ثابتة وبيانات توضيحية، ثم ارفعه للتدقيق والاستيراد
           </p>
         </div>
 
@@ -142,6 +157,16 @@ export default function ImportPage() {
         </div>
       )}
 
+      {importError && (
+        <div
+          role="alert"
+          className="p-4 bg-danger-bg border border-danger-border rounded-2xl text-danger-text text-sm font-bold flex items-center gap-2"
+        >
+          <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-danger-text shrink-0" />
+          <span>{importError}</span>
+        </div>
+      )}
+
       {/* قسم تحميل قوالب ودمغات الإكسيل الثابتة */}
       <div className="space-y-3">
         <div className="flex items-center gap-2">
@@ -160,8 +185,10 @@ export default function ImportPage() {
                   <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-ink-strong">دمغة المنتجات</h4>
-                  <p className="text-[10px] text-ink-muted">اسم، باركود، تكلفة، بيع، مخزون</p>
+                  <h4 className="text-sm font-bold text-ink-strong">دمغة المنتجات (9 أعمدة)</h4>
+                  <p className="text-[10px] text-ink-muted">
+                    اسم الصنف، الباركود، القسم، سعر التكلفة، مصاريف إضافية، سعر البيع، رصيد أول المدة، حد الطلب، الوحدة
+                  </p>
                 </div>
               </div>
               <p className="text-xs text-ink-muted leading-relaxed">

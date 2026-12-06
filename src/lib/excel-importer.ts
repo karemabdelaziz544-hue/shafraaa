@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { MAX_SAFE_MONEY, validatePhone } from './validation';
 
 export interface ValidatedRow {
   rowIndex: number;
@@ -59,8 +60,17 @@ export function detectEntityType(sheetName: string): string {
   return 'general';
 }
 
-// قراءة ملف الإكسيل واستخراج بيانات ومعاينة الشيتات مع فحص وصلاحية كل صف
-export async function parseExcelWorkbook(file: File): Promise<SheetPreview[]> {
+export interface ExcelValidationOptions {
+  existingBarcodes?: string[];
+  existingCustomerPhones?: string[];
+  existingSupplierPhones?: string[];
+}
+
+// قراءة ملف الإكسيل واستخراج بيانات ومعاينة الشيتات مع فحص وصلاحية كل صف (شامل فحص تكرار الباركود)
+export async function parseExcelWorkbook(
+  file: File,
+  options: ExcelValidationOptions = {}
+): Promise<SheetPreview[]> {
   const buffer = await file.arrayBuffer();
   const workbook = XLSX.read(buffer, { type: 'array' });
   
@@ -86,7 +96,7 @@ export async function parseExcelWorkbook(file: File): Promise<SheetPreview[]> {
       }
     }
 
-    const validationResult = validateAndProcessRows(jsonData, detectedEntity, mappedColumns);
+    const validationResult = validateAndProcessRows(jsonData, detectedEntity, mappedColumns, options);
 
     previews.push({
       sheetName,
@@ -102,14 +112,21 @@ export async function parseExcelWorkbook(file: File): Promise<SheetPreview[]> {
   return previews;
 }
 
-// دالة فحص وتدقيق كل صف واكتشاف الأخطاء بدقة
+// دالة فحص وتدقيق كل صف واكتشاف الأخطاء بدقة (شامل فحص تكرار الباركود في المتجر وداخل الملف)
 export function validateAndProcessRows(
   rows: Record<string, any>[],
   entityType: string,
-  mappedColumns: Record<string, string>
+  mappedColumns: Record<string, string>,
+  options: ExcelValidationOptions = {}
 ): ValidatedImportResult {
   const validatedRows: ValidatedRow[] = [];
   const validData: any[] = [];
+  const existingBarcodes = new Set(
+    (options.existingBarcodes || [])
+      .map((b) => String(b || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+  const seenFileBarcodes = new Set<string>();
 
   rows.forEach((row, index) => {
     const errors: string[] = [];
@@ -130,36 +147,63 @@ export function validateAndProcessRows(
         errors.push('اسم الصنف مطلوب');
       }
 
+      const rawBarcode = row[mappedColumns.barcode || 'الباركود']?.toString().trim() || '';
+      const cleanBarcode = rawBarcode.toLowerCase();
+      if (cleanBarcode) {
+        if (existingBarcodes.has(cleanBarcode)) {
+          errors.push(`الباركود (${rawBarcode}) مستخدم بالفعل لصنف موجود في المتجر`);
+        } else if (seenFileBarcodes.has(cleanBarcode)) {
+          errors.push(`الباركود (${rawBarcode}) مكرر في صف سابق داخل نفس الملف`);
+        } else {
+          seenFileBarcodes.add(cleanBarcode);
+        }
+      }
+
       const costCol = mappedColumns.costPrice || 'سعر التكلفة';
       const rawCost = row[costCol];
       const costPrice = parseFloat(rawCost);
-      if (rawCost === undefined || rawCost === '' || isNaN(costPrice) || costPrice < 0) {
-        errors.push('سعر التكلفة يجب أن يكون رقماً أكبر من أو يساوي صفر');
+      if (
+        rawCost === undefined ||
+        rawCost === '' ||
+        isNaN(costPrice) ||
+        costPrice < 0 ||
+        costPrice > MAX_SAFE_MONEY
+      ) {
+        errors.push('سعر التكلفة يجب أن يكون رقماً بين 0 و 999,999,999.99');
       }
 
       const saleCol = mappedColumns.salePrice || 'سعر البيع';
       const rawSale = row[saleCol];
       const salePrice = parseFloat(rawSale);
-      if (rawSale === undefined || rawSale === '' || isNaN(salePrice) || salePrice <= 0) {
-        errors.push('سعر البيع يجب أن يكون رقماً أكبر من صفر');
+      if (
+        rawSale === undefined ||
+        rawSale === '' ||
+        isNaN(salePrice) ||
+        salePrice <= 0 ||
+        salePrice > MAX_SAFE_MONEY
+      ) {
+        errors.push('سعر البيع يجب أن يكون رقماً أكبر من صفر وأقل من مليار');
       }
 
       const extraCost = parseFloat(row[mappedColumns.extraCost || 'مصاريف إضافية']) || 0;
       const openingStock = parseFloat(row[mappedColumns.openingStock || 'رصيد أول المدة']) || 0;
       const minAlert = parseFloat(row[mappedColumns.minStockAlert || 'حد الطلب']) || 5;
+      if (openingStock < 0) {
+        errors.push('رصيد أول المدة لا يمكن أن يكون سالباً');
+      }
 
       if (errors.length === 0) {
         processedItem = {
           id: `imp-p-${Date.now()}-${index}`,
           name,
-          barcode: row[mappedColumns.barcode || 'الباركود']?.toString().trim() || '',
+          barcode: rawBarcode,
           category: row[mappedColumns.category || 'القسم']?.toString().trim() || 'عام',
           costPrice: Number(costPrice.toFixed(2)),
-          extraCost: Number(extraCost.toFixed(2)),
+          extraCost: Number(Math.max(0, extraCost).toFixed(2)),
           salePrice: Number(salePrice.toFixed(2)),
           openingStock: Number(openingStock.toFixed(2)),
           currentStock: Number(openingStock.toFixed(2)),
-          minStockAlert: Number(minAlert.toFixed(2)),
+          minStockAlert: Number(Math.max(0, minAlert).toFixed(2)),
           unit: row[mappedColumns.unit || 'الوحدة']?.toString().trim() || 'قطعة',
           createdAt: new Date().toISOString(),
         };
@@ -171,15 +215,22 @@ export function validateAndProcessRows(
         errors.push('اسم العميل مطلوب');
       }
 
-      const phone = row[mappedColumns.phone || 'رقم الهاتف']?.toString().trim() || '';
+      const rawPhone = row[mappedColumns.phone || 'رقم الهاتف']?.toString().trim() || '';
+      const phoneRes = validatePhone(rawPhone, { required: false, label: 'رقم الهاتف' });
+      if (!phoneRes.valid) {
+        errors.push(phoneRes.error || 'رقم الهاتف غير صالح');
+      }
       const creditLimit = parseFloat(row[mappedColumns.creditLimit || 'حد الائتمان']) || 0;
       const initialBalance = parseFloat(row[mappedColumns.currentBalance || 'الرصيد الافتتاحي']) || 0;
+      if (creditLimit < 0 || creditLimit > MAX_SAFE_MONEY) {
+        errors.push('حد الائتمان خارج النطاق المسموح');
+      }
 
       if (errors.length === 0) {
         processedItem = {
           id: `imp-c-${Date.now()}-${index}`,
           name,
-          phone,
+          phone: phoneRes.normalized,
           creditLimit: Number(creditLimit.toFixed(2)),
           currentBalance: Number(initialBalance.toFixed(2)),
           notes: row[mappedColumns.notes || 'ملاحظات']?.toString().trim() || '',
@@ -193,14 +244,18 @@ export function validateAndProcessRows(
         errors.push('اسم المورد مطلوب');
       }
 
-      const phone = row[mappedColumns.phone || 'رقم الهاتف']?.toString().trim() || '';
+      const rawPhone = row[mappedColumns.phone || 'رقم الهاتف']?.toString().trim() || '';
+      const phoneRes = validatePhone(rawPhone, { required: false, label: 'رقم الهاتف' });
+      if (!phoneRes.valid) {
+        errors.push(phoneRes.error || 'رقم الهاتف غير صالح');
+      }
       const owedBalance = parseFloat(row[mappedColumns.currentBalance || 'الرصيد المستحق']) || 0;
 
       if (errors.length === 0) {
         processedItem = {
           id: `imp-s-${Date.now()}-${index}`,
           name,
-          phone,
+          phone: phoneRes.normalized,
           company: '',
           owedBalance: Number(owedBalance.toFixed(2)),
           notes: row[mappedColumns.notes || 'ملاحظات']?.toString().trim() || '',

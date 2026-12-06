@@ -30,6 +30,12 @@ import { Dialog } from '@/components/ui/dialog';
 import { TablePageSkeleton } from '@/components/ui/skeleton';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { getShopTodayDateKey } from '@/lib/timezone';
+import {
+  validatePhone,
+  findDuplicatePhone,
+  validateNumberField,
+  MAX_SAFE_MONEY,
+} from '@/lib/validation';
 
 export default function EmployeesListPage() {
   const {
@@ -54,16 +60,23 @@ export default function EmployeesListPage() {
   const [saveState, setSaveState] = useState<SaveButtonState>('idle');
   const saveLockRef = useRef(false);
 
+  const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     phone: '',
     role: 'موظف مبيعات',
-    salary: 0,
+    salary: '',
     startDate: getShopTodayDateKey(shopTimezone),
-    paydayDay: 1,
+    paydayDay: '1',
     active: true,
     note: '',
   });
+
+  const duplicateEmployeeByPhone = findDuplicatePhone(
+    formData.phone,
+    employees,
+    editingEmployee?.id
+  );
 
   const payrollByEmployee = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeEmployeeMonthlyPayroll>>();
@@ -113,13 +126,14 @@ export default function EmployeesListPage() {
 
   const handleOpenAdd = () => {
     setEditingEmployee(null);
+    setFormError(null);
     setFormData({
       name: '',
       phone: '',
       role: 'موظف مبيعات',
-      salary: 0,
+      salary: '',
       startDate: getShopTodayDateKey(shopTimezone),
-      paydayDay: 1,
+      paydayDay: '1',
       active: true,
       note: '',
     });
@@ -128,13 +142,14 @@ export default function EmployeesListPage() {
 
   const handleOpenEdit = (emp: Employee) => {
     setEditingEmployee(emp);
+    setFormError(null);
     setFormData({
       name: emp.name,
       phone: emp.phone,
       role: emp.role,
-      salary: emp.salary,
+      salary: String(emp.salary),
       startDate: emp.startDate,
-      paydayDay: emp.paydayDay,
+      paydayDay: String(emp.paydayDay),
       active: emp.active,
       note: emp.note,
     });
@@ -143,15 +158,72 @@ export default function EmployeesListPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim() || saveLockRef.current) return;
+    if (saveLockRef.current) return;
+    setFormError(null);
+
+    if (!formData.name.trim()) {
+      setFormError('اسم الموظف مطلوب.');
+      return;
+    }
+
+    if (!formData.role.trim()) {
+      setFormError('الوظيفة / الدور مطلوب.');
+      return;
+    }
+
+    const phoneCheck = validatePhone(formData.phone, { required: false });
+    if (!phoneCheck.valid) {
+      setFormError(phoneCheck.error || 'رقم الهاتف غير صالح.');
+      return;
+    }
+
+    const salaryCheck = validateNumberField(formData.salary, 'الراتب الشهري الأساسي', {
+      required: true,
+      min: 0,
+      max: MAX_SAFE_MONEY,
+    });
+    if (!salaryCheck.valid) {
+      setFormError(salaryCheck.error || 'قيمة الراتب غير صالحة.');
+      return;
+    }
+
+    const paydayCheck = validateNumberField(formData.paydayDay, 'يوم صرف الراتب', {
+      required: true,
+      min: 1,
+      max: 31,
+    });
+    if (!paydayCheck.valid || !Number.isInteger(paydayCheck.value)) {
+      setFormError(paydayCheck.error || 'يوم صرف الراتب يجب أن يكون رقماً صحيحاً بين 1 و 31.');
+      return;
+    }
+
+    if (duplicateEmployeeByPhone) {
+      const proceed = window.confirm(
+        `رقم الهاتف "${phoneCheck.normalized}" مسجل بالفعل للموظف "${duplicateEmployeeByPhone.name}". هل تريد المتابعة بنفس الرقم؟`
+      );
+      if (!proceed) return;
+    }
+
     saveLockRef.current = true;
     setSaveState('saving');
 
+    const payload = {
+      name: formData.name.trim(),
+      phone: phoneCheck.normalized,
+      role: formData.role.trim(),
+      salary: salaryCheck.value,
+      startDate: formData.startDate,
+      paydayDay: paydayCheck.value,
+      active: formData.active,
+      note: formData.note,
+    };
+
     const res = editingEmployee
-      ? await updateEmployee(editingEmployee.id, formData)
-      : await addEmployee(formData);
+      ? await updateEmployee(editingEmployee.id, payload)
+      : await addEmployee(payload);
 
     if (!res.ok) {
+      setFormError(res.error || 'تعذر حفظ بيانات الموظف.');
       setSaveState('idle');
       saveLockRef.current = false;
       return;
@@ -439,7 +511,16 @@ export default function EmployeesListPage() {
         title={editingEmployee ? `تعديل بيانات الموظف: ${editingEmployee.name}` : 'إضافة موظف جديد'}
         maxWidth="lg"
       >
-        <form onSubmit={handleSave} className="space-y-4">
+        <form onSubmit={handleSave} noValidate className="space-y-4">
+          {formError && (
+            <div
+              role="alert"
+              className="p-3 rounded-control bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
+            >
+              <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label className="text-xs font-bold text-ink block mb-1">
@@ -464,6 +545,11 @@ export default function EmployeesListPage() {
                 placeholder="010xxxxxxxx"
                 className="w-full h-11 px-3 text-sm font-mono border border-line bg-surface text-ink-strong placeholder:text-ink-muted rounded-control focus:outline-none focus:border-primary"
               />
+              {duplicateEmployeeByPhone && (
+                <p className="text-[11px] text-warning font-bold mt-1">
+                  تنبيه: هذا الرقم مسجل بالفعل للموظف &quot;{duplicateEmployeeByPhone.name}&quot;.
+                </p>
+              )}
             </div>
 
             <div>
@@ -486,9 +572,10 @@ export default function EmployeesListPage() {
                 type="number"
                 step="0.01"
                 min="0"
-                required
-                value={formData.salary || ''}
-                onChange={(e) => setFormData({ ...formData, salary: parseFloat(e.target.value) || 0 })}
+                max={MAX_SAFE_MONEY}
+                value={formData.salary}
+                onChange={(e) => setFormData({ ...formData, salary: e.target.value })}
+                placeholder="0.00"
                 className="w-full h-11 px-3 text-sm font-mono font-bold border border-line bg-surface text-ink-strong rounded-control focus:outline-none focus:border-primary"
               />
             </div>
@@ -499,11 +586,8 @@ export default function EmployeesListPage() {
                 type="number"
                 min="1"
                 max="31"
-                required
                 value={formData.paydayDay}
-                onChange={(e) =>
-                  setFormData({ ...formData, paydayDay: Math.max(1, Math.min(31, parseInt(e.target.value) || 1)) })
-                }
+                onChange={(e) => setFormData({ ...formData, paydayDay: e.target.value })}
                 className="w-full h-11 px-3 text-sm font-mono font-bold border border-line bg-surface text-ink-strong rounded-control focus:outline-none focus:border-primary"
               />
             </div>

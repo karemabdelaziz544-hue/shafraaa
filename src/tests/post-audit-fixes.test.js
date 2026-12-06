@@ -243,7 +243,9 @@ test('4) نشاط المرتبات المعتمد في الرئيسية يعرض
   });
 
   assert.strictEqual(approved.ok, true);
-  assert.strictEqual(approved.expense.amount, 2500); // المصروف المرحل بالمتبقي غير النقدي
+  assert.strictEqual(approved.expense.amount, 3000); // المصروف المرحل بإجمالي الراتب (Gross) وغير نقدي
+  assert.strictEqual(approved.expense.paymentMethod, 'non_cash');
+  assert.strictEqual(approved.expense.isCash, false);
   const activity = closing.resolveActivityExpenseAmount(approved.expense, approved.runs);
   const pnl = closing.computePeriodPnL({
     periodMode: 'month',

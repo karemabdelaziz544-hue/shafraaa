@@ -57,7 +57,7 @@ export default function ExpensesPage() {
     type: 'fixed' | 'variable';
     category: string;
     amount: number;
-    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank';
+    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank' | 'non_cash';
     date: string;
     notes: string;
   }>({
@@ -430,13 +430,19 @@ export default function ExpensesPage() {
                             </Badge>
                           </td>
                           <td className="p-3 sm:p-4 font-medium text-ink-muted">
-                            {exp.paymentMethod === 'cash'
-                              ? 'نقدًا من الصندوق'
-                              : exp.paymentMethod === 'instapay'
-                              ? 'إنستاباي'
-                              : exp.paymentMethod === 'wallet'
-                              ? 'محفظة'
-                              : 'حساب بنكي'}
+                            {exp.isCash === false ||
+                            exp.paymentMethod === 'non_cash' ||
+                            Boolean(exp.salaryRunId) ? (
+                              <Badge variant="default">غير نقدي (استحقاق)</Badge>
+                            ) : exp.paymentMethod === 'cash' ? (
+                              'نقدًا من الصندوق'
+                            ) : exp.paymentMethod === 'instapay' ? (
+                              'إنستاباي'
+                            ) : exp.paymentMethod === 'wallet' ? (
+                              'محفظة'
+                            ) : (
+                              'حساب بنكي'
+                            )}
                           </td>
                           <td className="p-3 sm:p-4 font-mono font-black text-danger-text whitespace-nowrap">
                             {formatCurrency(exp.amount)}

@@ -13,6 +13,7 @@ import { RouteTransition } from '@/components/motion/route-transition';
 import { DashboardSkeleton } from '@/components/ui/skeleton';
 import { PREFETCH_ROUTES } from '@/lib/motion';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { getArabicValidationMessage } from '@/lib/validation';
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -46,6 +47,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       document.title = `${shopName} | لوحة إدارة المحل`;
     }
   }, [shopName]);
+
+  // تعريب جميع رسائل التحقق الافتراضية للمتصفح (HTML5 constraint validation) في كل النماذج
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+
+    const handleInvalid = (event: Event) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLSelectElement ||
+        target instanceof HTMLTextAreaElement
+      ) {
+        const msg = getArabicValidationMessage(target);
+        target.setCustomValidity(msg);
+      }
+    };
+
+    const handleClearValidity = (event: Event) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLSelectElement ||
+        target instanceof HTMLTextAreaElement
+      ) {
+        if (target.validationMessage) {
+          target.setCustomValidity('');
+        }
+      }
+    };
+
+    document.addEventListener('invalid', handleInvalid, true);
+    document.addEventListener('input', handleClearValidity, true);
+    document.addEventListener('change', handleClearValidity, true);
+    return () => {
+      document.removeEventListener('invalid', handleInvalid, true);
+      document.removeEventListener('input', handleClearValidity, true);
+      document.removeEventListener('change', handleClearValidity, true);
+    };
+  }, []);
 
   // التحقق الفوري على مستوى الواجهة وإعادة التوجيه عند محاولة فتح مسار غير مصرح به
   useEffect(() => {

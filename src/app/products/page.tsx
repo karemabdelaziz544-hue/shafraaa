@@ -27,6 +27,7 @@ import { calculateProfitMargin } from '@/lib/calculations';
 import { formatCurrency, formatPercent } from '@/lib/formatters';
 import { generateUniqueBarcode } from '@/lib/barcode-generator';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { validateNumberField, MAX_SAFE_MONEY } from '@/lib/validation';
 
 const BarcodeScannerModal = dynamic(
   () => import('@/components/barcode-scanner-modal').then((mod) => mod.BarcodeScannerModal),
@@ -60,17 +61,22 @@ function ProductsContent() {
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [scannerTarget, setScannerTarget] = useState<'form' | 'search'>('form');
 
+  const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     barcode: '',
     category: 'إلكترونيات',
-    costPrice: 0,
-    extraCost: 0,
-    salePrice: 0,
-    openingStock: 0,
-    minStockAlert: 5,
+    costPrice: '',
+    extraCost: '0',
+    salePrice: '',
+    openingStock: '0',
+    minStockAlert: '5',
     unit: 'قطعة',
   });
+
+  const parsedCostPrice = Number(formData.costPrice) || 0;
+  const parsedExtraCost = Number(formData.extraCost) || 0;
+  const parsedSalePrice = Number(formData.salePrice) || 0;
 
   const categories = Array.from(new Set(products.map((p) => p.category || 'عام')));
 
@@ -87,9 +93,9 @@ function ProductsContent() {
   });
 
   const liveMargin = calculateProfitMargin(
-    formData.costPrice,
-    formData.extraCost,
-    formData.salePrice
+    parsedCostPrice,
+    parsedExtraCost,
+    parsedSalePrice
   );
 
   const handleGenerateNewBarcode = () => {
@@ -100,6 +106,7 @@ function ProductsContent() {
 
   const handleOpenAdd = () => {
     setEditingProduct(null);
+    setFormError(null);
     const existingCodes = products.map((p) => p.barcode).filter(Boolean);
     const autoCode = generateUniqueBarcode(existingCodes);
 
@@ -107,11 +114,11 @@ function ProductsContent() {
       name: '',
       barcode: autoCode,
       category: 'إلكترونيات',
-      costPrice: 0,
-      extraCost: 0,
-      salePrice: 0,
-      openingStock: 0,
-      minStockAlert: 5,
+      costPrice: '',
+      extraCost: '0',
+      salePrice: '',
+      openingStock: '0',
+      minStockAlert: '5',
       unit: 'قطعة',
     });
     setIsAddModalOpen(true);
@@ -119,15 +126,16 @@ function ProductsContent() {
 
   const handleOpenEdit = (p: Product) => {
     setEditingProduct(p);
+    setFormError(null);
     setFormData({
       name: p.name,
       barcode: p.barcode,
       category: p.category,
-      costPrice: p.costPrice,
-      extraCost: p.extraCost,
-      salePrice: p.salePrice,
-      openingStock: p.openingStock,
-      minStockAlert: p.minStockAlert,
+      costPrice: String(p.costPrice),
+      extraCost: String(p.extraCost),
+      salePrice: String(p.salePrice),
+      openingStock: String(p.openingStock),
+      minStockAlert: String(p.minStockAlert),
       unit: p.unit,
     });
     setIsAddModalOpen(true);
@@ -135,34 +143,112 @@ function ProductsContent() {
 
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.name.trim() || saveLockRef.current) return;
+    if (saveLockRef.current) return;
+    setFormError(null);
+
+    if (!formData.name.trim()) {
+      setFormError('اسم المنتج / الصنف مطلوب.');
+      return;
+    }
+
+    const trimmedBarcode = formData.barcode.trim();
+    if (trimmedBarcode) {
+      const dup = products.find(
+        (p) =>
+          p.id !== editingProduct?.id &&
+          (p.barcode || '').trim().toLowerCase() === trimmedBarcode.toLowerCase()
+      );
+      if (dup) {
+        setFormError(`الباركود "${trimmedBarcode}" مستخدم بالفعل في الصنف "${dup.name}".`);
+        return;
+      }
+    }
+
+    const costCheck = canViewCost
+      ? validateNumberField(formData.costPrice, 'سعر الشراء / التكلفة', {
+          required: true,
+          min: 0,
+          max: MAX_SAFE_MONEY,
+        })
+      : { valid: true, value: editingProduct?.costPrice ?? 0, error: undefined };
+    if (!costCheck.valid) {
+      setFormError(costCheck.error || 'سعر الشراء غير صالح.');
+      return;
+    }
+
+    const extraCheck = canViewCost
+      ? validateNumberField(formData.extraCost, 'المصاريف الإضافية / الشحن', {
+          required: false,
+          min: 0,
+          max: MAX_SAFE_MONEY,
+        })
+      : { valid: true, value: editingProduct?.extraCost ?? 0, error: undefined };
+    if (!extraCheck.valid) {
+      setFormError(extraCheck.error || 'المصاريف الإضافية غير صالحة.');
+      return;
+    }
+
+    const saleCheck = validateNumberField(formData.salePrice, 'سعر البيع للجمهور', {
+      required: true,
+      min: 0.01,
+      max: MAX_SAFE_MONEY,
+      strictlyPositive: true,
+    });
+    if (!saleCheck.valid) {
+      setFormError(saleCheck.error || 'سعر البيع يجب أن يكون أكبر من صفر.');
+      return;
+    }
+
+    const stockCheck = !editingProduct
+      ? validateNumberField(formData.openingStock, 'رصيد أول المدة', {
+          required: false,
+          min: 0,
+          max: 1_000_000,
+        })
+      : { valid: true, value: editingProduct.openingStock, error: undefined };
+    if (!stockCheck.valid || !Number.isInteger(stockCheck.value)) {
+      setFormError(stockCheck.error || 'رصيد أول المدة يجب أن يكون رقماً صحيحاً غير سالب.');
+      return;
+    }
+
+    const alertCheck = validateNumberField(formData.minStockAlert, 'حد تنبيه النواقص', {
+      required: false,
+      min: 0,
+      max: 1_000_000,
+    });
+    if (!alertCheck.valid || !Number.isInteger(alertCheck.value)) {
+      setFormError(alertCheck.error || 'حد تنبيه النواقص يجب أن يكون رقماً صحيحاً غير سالب.');
+      return;
+    }
+
     saveLockRef.current = true;
     setProductSaveState('saving');
 
     const res = editingProduct
       ? await updateProduct(editingProduct.id, {
-          name: formData.name,
-          barcode: formData.barcode,
-          category: formData.category,
-          costPrice: formData.costPrice,
-          extraCost: formData.extraCost,
-          salePrice: formData.salePrice,
-          minStockAlert: formData.minStockAlert,
-          unit: formData.unit,
+          name: formData.name.trim(),
+          barcode: trimmedBarcode,
+          category: formData.category.trim() || 'عام',
+          costPrice: costCheck.value,
+          extraCost: extraCheck.value,
+          salePrice: saleCheck.value,
+          minStockAlert: alertCheck.value,
+          unit: formData.unit.trim() || 'قطعة',
         })
       : await addProduct({
-          name: formData.name,
-          barcode: formData.barcode,
-          category: formData.category,
-          costPrice: formData.costPrice,
-          extraCost: formData.extraCost,
-          salePrice: formData.salePrice,
-          openingStock: formData.openingStock,
-          minStockAlert: formData.minStockAlert,
-          unit: formData.unit,
+          name: formData.name.trim(),
+          barcode: trimmedBarcode,
+          category: formData.category.trim() || 'عام',
+          costPrice: costCheck.value,
+          extraCost: extraCheck.value,
+          salePrice: saleCheck.value,
+          openingStock: stockCheck.value,
+          minStockAlert: alertCheck.value,
+          unit: formData.unit.trim() || 'قطعة',
         });
 
     if (!res.ok) {
+      setFormError(res.error || 'تعذر حفظ المنتج في قاعدة البيانات. راجع القيم المدخلة.');
       setProductSaveState('idle');
       saveLockRef.current = false;
       return;
@@ -478,7 +564,16 @@ function ProductsContent() {
         title={editingProduct ? 'تعديل بيانات المنتج' : 'إضافة منتج جديد'}
         maxWidth="lg"
       >
-        <form onSubmit={handleSaveProduct} className="p-4 sm:p-6 space-y-4">
+        <form onSubmit={handleSaveProduct} noValidate className="p-4 sm:p-6 space-y-4">
+          {formError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
+            >
+              <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{formError}</span>
+            </div>
+          )}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div className="sm:col-span-2">
               <label className="text-xs font-bold text-ink block mb-1">
@@ -551,11 +646,10 @@ function ProductsContent() {
                     type="number"
                     step="0.01"
                     min="0"
-                    required
-                    value={formData.costPrice || ''}
-                    onChange={(e) =>
-                      setFormData({ ...formData, costPrice: parseFloat(e.target.value) || 0 })
-                    }
+                    max={MAX_SAFE_MONEY}
+                    value={formData.costPrice}
+                    onChange={(e) => setFormData({ ...formData, costPrice: e.target.value })}
+                    placeholder="0.00"
                     className="w-full h-11 px-3 text-sm border border-line bg-surface text-ink-strong rounded-xl font-bold focus:outline-none focus:border-flame"
                   />
                 </div>
@@ -568,10 +662,9 @@ function ProductsContent() {
                     type="number"
                     step="0.01"
                     min="0"
-                    value={formData.extraCost || ''}
-                    onChange={(e) =>
-                      setFormData({ ...formData, extraCost: parseFloat(e.target.value) || 0 })
-                    }
+                    max={MAX_SAFE_MONEY}
+                    value={formData.extraCost}
+                    onChange={(e) => setFormData({ ...formData, extraCost: e.target.value })}
                     placeholder="0"
                     className="w-full h-11 px-3 text-sm border border-line bg-surface text-ink-strong rounded-xl focus:outline-none focus:border-flame"
                   />
@@ -586,12 +679,11 @@ function ProductsContent() {
               <input
                 type="number"
                 step="0.01"
-                min="0"
-                required
-                value={formData.salePrice || ''}
-                onChange={(e) =>
-                  setFormData({ ...formData, salePrice: parseFloat(e.target.value) || 0 })
-                }
+                min="0.01"
+                max={MAX_SAFE_MONEY}
+                value={formData.salePrice}
+                onChange={(e) => setFormData({ ...formData, salePrice: e.target.value })}
+                placeholder="0.00"
                 className="w-full h-11 px-3 text-sm border border-line bg-surface rounded-xl font-black text-danger-text dark:text-flame focus:outline-none focus:border-flame"
               />
             </div>
@@ -602,7 +694,7 @@ function ProductsContent() {
                 <div className="h-11 px-3 rounded-xl bg-surface-alt border border-line flex items-center justify-between font-mono font-bold text-sm text-ink-strong">
                   <span>{formatPercent(liveMargin)}</span>
                   <span className="text-xs text-ink-muted font-sans">
-                    ربح: {formatCurrency(Math.max(0, formData.salePrice - (formData.costPrice + formData.extraCost)))}
+                    ربح: {formatCurrency(Math.max(0, parsedSalePrice - (parsedCostPrice + parsedExtraCost)))}
                   </span>
                 </div>
               </div>
@@ -614,10 +706,9 @@ function ProductsContent() {
                 <input
                   type="number"
                   min="0"
+                  max={1000000}
                   value={formData.openingStock}
-                  onChange={(e) =>
-                    setFormData({ ...formData, openingStock: parseInt(e.target.value) || 0 })
-                  }
+                  onChange={(e) => setFormData({ ...formData, openingStock: e.target.value })}
                   className="w-full h-11 px-3 text-sm border border-line bg-surface text-ink-strong rounded-xl focus:outline-none focus:border-flame"
                 />
               </div>
@@ -627,11 +718,10 @@ function ProductsContent() {
               <label className="text-xs font-bold text-ink block mb-1">حد تنبيه النواقص</label>
               <input
                 type="number"
-                min="1"
+                min="0"
+                max={1000000}
                 value={formData.minStockAlert}
-                onChange={(e) =>
-                  setFormData({ ...formData, minStockAlert: parseInt(e.target.value) || 5 })
-                }
+                onChange={(e) => setFormData({ ...formData, minStockAlert: e.target.value })}
                 className="w-full h-11 px-3 text-sm border border-line bg-surface text-ink-strong rounded-xl focus:outline-none focus:border-flame"
               />
             </div>

@@ -27,8 +27,10 @@ import { Input } from '@/components/ui/input';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { LIST_ITEM_TRANSITION } from '@/lib/motion';
 import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
+import { buildSupplierStatement } from '@/lib/calculations';
+import { findDuplicatePhone, validatePhone } from '@/lib/validation';
 import { ICON_TOKENS } from '@/lib/design-tokens';
-import { getShopTodayDateKey } from '@/lib/timezone';
+import { getShopTodayDateKey, toShopDateKey } from '@/lib/timezone';
 
 interface PurchaseLineFormItem {
   isNew: boolean;
@@ -41,6 +43,7 @@ interface PurchaseLineFormItem {
 
 export default function SuppliersPage() {
   const {
+    shopTimezone,
     suppliers,
     products,
     purchaseInvoices,
@@ -184,11 +187,26 @@ export default function SuppliersPage() {
 
   const handleSaveSupplier = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newSupplierData.name.trim()) return;
+    if (!newSupplierData.name.trim()) {
+      alert('يرجى إدخال اسم المورد');
+      return;
+    }
+    const phoneCheck = validatePhone(newSupplierData.phone, { required: false, label: 'رقم هاتف المورد' });
+    if (!phoneCheck.valid) {
+      alert(phoneCheck.error || 'رقم الهاتف غير صالح');
+      return;
+    }
+    const dupSup = findDuplicatePhone(phoneCheck.normalized, suppliers);
+    if (dupSup) {
+      const proceed = window.confirm(
+        `تنبيه: رقم الهاتف (${phoneCheck.normalized}) مسجل بالفعل للمورد "${dupSup.name}". هل تريد المتابعة وحفظ مورد جديد بنفس الرقم؟`
+      );
+      if (!proceed) return;
+    }
 
     const res = await addSupplier({
       name: newSupplierData.name.trim(),
-      phone: newSupplierData.phone.trim(),
+      phone: phoneCheck.normalized,
       initialBalance: newSupplierData.initialBalance,
       notes: '',
     });
@@ -314,64 +332,15 @@ export default function SuppliersPage() {
   };
 
   const getSupplierLedger = (supplierId: string) => {
-    interface LedgerEntry {
-      id: string;
-      date: string;
-      type: 'INVOICE' | 'PAYMENT';
-      title: string;
-      reference: string;
-      method?: string;
-      debitOwed: number;
-      creditPaid: number;
-      notes?: string;
-    }
-
-    const entries: LedgerEntry[] = [];
-
-    purchaseInvoices
-      .filter((inv) => inv.supplierId === supplierId)
-      .forEach((inv) => {
-        entries.push({
-          id: inv.id,
-          date: inv.createdAt,
-          type: 'INVOICE',
-          title: `فاتورة توريد بضاعة #${inv.invoiceNumber}`,
-          reference: inv.invoiceNumber,
-          method: inv.paymentMethod,
-          debitOwed: inv.totalAmount,
-          creditPaid: 0,
-          notes: inv.notes,
-        });
-      });
-
-    supplierPayments
-      .filter((pay) => pay.supplierId === supplierId)
-      .forEach((pay) => {
-        entries.push({
-          id: pay.id,
-          date: pay.paymentDate || pay.createdAt,
-          type: 'PAYMENT',
-          title: 'سداد دفعة للمورد',
-          reference: pay.notes || 'سداد نقدي/إلكتروني',
-          method: pay.paymentMethod,
-          debitOwed: 0,
-          creditPaid: pay.amount,
-          notes: pay.notes,
-        });
-      });
-
-    entries.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
-
-    let runningBalance = 0;
-    const ledgerWithBalance = entries.map((entry) => {
-      runningBalance = runningBalance + entry.debitOwed - entry.creditPaid;
-      return {
-        ...entry,
-        runningBalance: Number(runningBalance.toFixed(2)),
-      };
+    const sup = suppliers.find((s) => s.id === supplierId);
+    const statement = buildSupplierStatement({
+      supplierId,
+      currentOwedBalance: sup ? sup.owedBalance : 0,
+      purchaseInvoices,
+      supplierPayments,
+      toDateKey: (raw) => toShopDateKey(raw, shopTimezone),
     });
-
-    return ledgerWithBalance.reverse();
+    return statement.entries;
   };
 
   return (
@@ -756,10 +725,14 @@ export default function SuppliersPage() {
                           }
                         >
                           <td className="p-2.5 font-mono text-ink-muted text-[11px]">
-                            {row.date.split('T')[0]}
+                            {row.dayKey || row.date.split('T')[0]}
                           </td>
                           <td className="p-2.5 font-bold">
-                            {row.type === 'INVOICE' ? (
+                            {row.type === 'OPENING' ? (
+                              <Badge variant="default" className="text-[10px]">
+                                رصيد افتتاحي
+                              </Badge>
+                            ) : row.type === 'INVOICE' ? (
                               <Badge variant="info" className="text-[10px]">
                                 توريد بضاعة
                               </Badge>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { AnimatePresence, m } from 'framer-motion';
 import { X } from 'lucide-react';
 import { cn } from './button';
@@ -14,6 +14,9 @@ interface DialogProps {
   description?: string;
   children: React.ReactNode;
   maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl';
+  /** تحذير قبل تجاهل التعديلات عند الإغلاق بـ Escape أو النقر بالخارج (يُكشف تلقائياً عند تعديل أي حقل ما لم يُمرَّر false) */
+  isDirty?: boolean;
+  confirmDiscardMessage?: string;
 }
 
 export function Dialog({
@@ -23,7 +26,27 @@ export function Dialog({
   description,
   children,
   maxWidth = 'md',
+  isDirty,
+  confirmDiscardMessage = 'لديك بيانات غير محفوظة في هذا النموذج. هل تريد تجاهل التعديلات والإغلاق؟',
 }: DialogProps) {
+  const autoDirtyRef = useRef(false);
+
+  useEffect(() => {
+    if (!isOpen) {
+      autoDirtyRef.current = false;
+    }
+  }, [isOpen]);
+
+  const requestClose = useCallback(() => {
+    const shouldConfirm = isDirty === true || (isDirty === undefined && autoDirtyRef.current);
+    if (shouldConfirm) {
+      const ok = window.confirm(confirmDiscardMessage);
+      if (!ok) return;
+    }
+    autoDirtyRef.current = false;
+    onClose();
+  }, [isDirty, confirmDiscardMessage, onClose]);
+
   useEffect(() => {
     if (isOpen) {
       document.body.style.overflow = 'hidden';
@@ -38,11 +61,25 @@ export function Dialog({
   useEffect(() => {
     if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        requestClose();
+      }
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, requestClose]);
+
+  const markDirtyIfFormControl = (e: React.SyntheticEvent) => {
+    const target = e.target;
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement
+    ) {
+      autoDirtyRef.current = true;
+    }
+  };
 
   const maxW = {
     sm: 'max-w-sm',
@@ -61,7 +98,7 @@ export function Dialog({
           animate={MODAL_BACKDROP_TRANSITION.animate}
           exit={MODAL_BACKDROP_TRANSITION.exit}
           transition={MODAL_BACKDROP_TRANSITION.transition}
-          onClick={onClose}
+          onClick={requestClose}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4 bg-abyssal/60 backdrop-blur-sm"
         >
           <m.div
@@ -71,6 +108,8 @@ export function Dialog({
             exit={MODAL_PANEL_TRANSITION.exit}
             transition={MODAL_PANEL_TRANSITION.transition}
             onClick={(e) => e.stopPropagation()}
+            onInput={markDirtyIfFormControl}
+            onChange={markDirtyIfFormControl}
             className={cn(
               'w-full bg-surface text-ink rounded-t-card sm:rounded-card shadow-elevated dark:shadow-none border border-line overflow-hidden max-h-[90vh] flex flex-col',
               maxW
@@ -83,7 +122,7 @@ export function Dialog({
               </div>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={requestClose}
                 aria-label="إغلاق"
                 className="inline-flex items-center justify-center w-10 h-10 text-ink-muted hover:text-ink-strong rounded-control hover:bg-surface-alt transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >

@@ -318,7 +318,8 @@ test('مسير مرتبات الشهر: إظهار جميع الموظفين (ا
   assert.strictEqual(validRes.expense.category, 'مرتبات');
   assert.strictEqual(validRes.expense.type, 'fixed');
   assert.strictEqual(validRes.expense.isCash, false); // مصروف غير نقدي
-  assert.strictEqual(validRes.expense.amount, 7000);
+  assert.strictEqual(validRes.expense.paymentMethod, 'non_cash');
+  assert.strictEqual(validRes.expense.amount, 18000); // إجمالي الرواتب (Gross) لا الصافي
   assert.strictEqual(validRes.expense.salaryRunId, 'run-dec');
   assert.strictEqual(validRes.expense.salaryRunMonth, '2026-12');
 });
@@ -385,7 +386,7 @@ test('قائمة الدخل تحتوي تكلفة المرتبات الكامل�
   assert.strictEqual(beforePnL.totalSalaryCostInPnL, 0);
   assert.strictEqual(beforePnL.fixedCosts, 300); // كهرباء فقط — لا مرتبات قبل اعتماد المسير
 
-  // 3. الاعتماد الأول: يكتب مصروف «مرتبات» غير نقدي واحد فقط بالمتبقي المستحق (8000)
+  // 3. الاعتماد الأول: يكتب مصروف «مرتبات» غير نقدي واحد بإجمالي الرواتب (15000) ولا يمس الدرج
   const firstApprove = closing.applySalaryRunApprovalToLocalState({
     monthKey: '2026-12',
     employees,
@@ -399,7 +400,8 @@ test('قائمة الدخل تحتوي تكلفة المرتبات الكامل�
   });
   assert.strictEqual(firstApprove.ok, true);
   assert.strictEqual(firstApprove.expenses.length, 3);
-  assert.strictEqual(firstApprove.expense.amount, 8000);
+  assert.strictEqual(firstApprove.expense.amount, 15000);
+  assert.strictEqual(firstApprove.expense.paymentMethod, 'non_cash');
   assert.strictEqual(firstApprove.expense.isCash, false);
 
   // 4. الاعتماد الثاني (Idempotency): لا ينشئ مصروفاً ثانياً
@@ -466,7 +468,10 @@ test('قائمة الدخل تحتوي تكلفة المرتبات الكامل�
   assert.strictEqual(editedApprove.ok, true);
   assert.strictEqual(editedApprove.expenses.length, 3);
   assert.strictEqual(editedApprove.expense.id, 'exp-sal-dec');
-  assert.strictEqual(editedApprove.expense.amount, 7500); // 4000 + 3500
+  assert.strictEqual(editedApprove.run.totalNetPayable, 7500); // 4000 + 3500
+  assert.strictEqual(editedApprove.expense.amount, 15000); // إجمالي الرواتب (Gross) غير نقدي
+  assert.strictEqual(editedApprove.expense.paymentMethod, 'non_cash');
+  assert.strictEqual(editedApprove.expense.isCash, false);
 });
 
 test('المصروف غير النقدي (isCash = false) مثل قيد اعتماد المرتبات لا يغيّر النقدية المتوقعة في الإقفال اليومي', () => {

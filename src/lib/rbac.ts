@@ -223,6 +223,7 @@ export function hasPermission(
 export const ROUTE_PERMISSION_MAP: Array<{ prefix: string; exact?: boolean; permission: PermissionKey }> = [
   { prefix: '/', exact: true, permission: 'dashboard.view' },
   { prefix: '/sales/new', exact: true, permission: 'pos.view' },
+  { prefix: '/pos', exact: true, permission: 'pos.view' },
   { prefix: '/sales', exact: true, permission: 'sales.view' },
   { prefix: '/products', permission: 'products.view' },
   { prefix: '/customers', permission: 'customers.view' },

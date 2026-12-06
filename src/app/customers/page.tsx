@@ -16,6 +16,12 @@ import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import {
+  validatePhone,
+  findDuplicatePhone,
+  validateNumberField,
+  MAX_SAFE_MONEY,
+} from '@/lib/validation';
 
 export default function CustomersPage() {
   const { customers, salesInvoices, addCustomer, addCustomerPayment, can, isInitialLoading } = useShop();
@@ -28,13 +34,18 @@ export default function CustomersPage() {
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wallet' | 'instapay'>('cash');
   const [paymentNotes, setPaymentNotes] = useState('');
 
+  const [customerFormError, setCustomerFormError] = useState<string | null>(null);
+  const [paymentFormError, setPaymentFormError] = useState<string | null>(null);
+
   const [newCustomerData, setNewCustomerData] = useState({
     name: '',
     phone: '',
-    creditLimit: 0,
-    initialBalance: 0,
+    creditLimit: '',
+    initialBalance: '',
     notes: '',
   });
+
+  const duplicateCustomerByPhone = findDuplicatePhone(newCustomerData.phone, customers);
 
   const filteredCustomers = customers.filter((c) => {
     if (!searchQuery.trim()) return true;
@@ -44,37 +55,91 @@ export default function CustomersPage() {
 
   const handleSaveCustomer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newCustomerData.name.trim()) return;
+    setCustomerFormError(null);
+
+    if (!newCustomerData.name.trim()) {
+      setCustomerFormError('اسم العميل مطلوب.');
+      return;
+    }
+
+    const phoneCheck = validatePhone(newCustomerData.phone, { required: false });
+    if (!phoneCheck.valid) {
+      setCustomerFormError(phoneCheck.error || 'رقم الهاتف غير صالح.');
+      return;
+    }
+
+    const creditLimitCheck = validateNumberField(newCustomerData.creditLimit, 'سقف الائتمان', {
+      required: false,
+      min: 0,
+      max: MAX_SAFE_MONEY,
+    });
+    if (!creditLimitCheck.valid) {
+      setCustomerFormError(creditLimitCheck.error || 'قيمة سقف الائتمان غير صالحة.');
+      return;
+    }
+
+    const initialBalanceCheck = validateNumberField(
+      newCustomerData.initialBalance,
+      'الرصيد الافتتاحي',
+      {
+        required: false,
+        min: 0,
+        max: MAX_SAFE_MONEY,
+      }
+    );
+    if (!initialBalanceCheck.valid) {
+      setCustomerFormError(initialBalanceCheck.error || 'قيمة الرصيد الافتتاحي غير صالحة.');
+      return;
+    }
+
+    if (duplicateCustomerByPhone) {
+      const proceed = window.confirm(
+        `رقم الهاتف "${phoneCheck.normalized}" مسجل بالفعل للعميل "${duplicateCustomerByPhone.name}". هل تريد حفظ عميل جديد بنفس الرقم؟`
+      );
+      if (!proceed) return;
+    }
 
     const res = await addCustomer({
       name: newCustomerData.name.trim(),
-      phone: newCustomerData.phone.trim(),
-      creditLimit: newCustomerData.creditLimit,
-      initialBalance: newCustomerData.initialBalance,
+      phone: phoneCheck.normalized,
+      creditLimit: creditLimitCheck.value,
+      initialBalance: initialBalanceCheck.value,
       notes: newCustomerData.notes,
     });
 
     if (!res.ok) {
-      alert(res.error || 'تعذر حفظ العميل في قاعدة البيانات');
+      setCustomerFormError(res.error || 'تعذر حفظ العميل في قاعدة البيانات. راجع القيم المدخلة.');
       return;
     }
 
     setIsAddModalOpen(false);
-    setNewCustomerData({ name: '', phone: '', creditLimit: 0, initialBalance: 0, notes: '' });
+    setCustomerFormError(null);
+    setNewCustomerData({ name: '', phone: '', creditLimit: '', initialBalance: '', notes: '' });
   };
 
   const handleConfirmPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedCustomer) return;
-    const amt = parseFloat(paymentAmount);
-    if (!amt || amt <= 0) return;
+    setPaymentFormError(null);
 
-    const res = await addCustomerPayment(selectedCustomer.id, amt, paymentMethod, paymentNotes);
+    const amtCheck = validateNumberField(paymentAmount, 'المبلغ المحصل', {
+      required: true,
+      min: 0.01,
+      max: selectedCustomer.currentBalance,
+      strictlyPositive: true,
+    });
+    if (!amtCheck.valid) {
+      setPaymentFormError(amtCheck.error || 'يرجى إدخال مبلغ تحصيل صحيح.');
+      return;
+    }
+
+    const res = await addCustomerPayment(selectedCustomer.id, amtCheck.value, paymentMethod, paymentNotes);
     if (!res.ok) {
-      alert(res.error || 'تعذر تسجيل الدفعة في قاعدة البيانات');
+      setPaymentFormError(res.error || 'تعذر تسجيل الدفعة في قاعدة البيانات.');
       return;
     }
     setIsPaymentModalOpen(false);
+    setPaymentFormError(null);
     setPaymentAmount('');
     setPaymentNotes('');
   };
@@ -345,7 +410,16 @@ export default function CustomersPage() {
           title={`تحصيل سداد دين: ${selectedCustomer.name}`}
           maxWidth="md"
         >
-          <form onSubmit={handleConfirmPayment} className="space-y-4">
+          <form onSubmit={handleConfirmPayment} noValidate className="space-y-4">
+            {paymentFormError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
+              >
+                <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{paymentFormError}</span>
+              </div>
+            )}
             <div className="bg-danger-bg p-3 rounded-xl border border-danger-border text-xs flex justify-between text-ink-strong">
               <span>إجمالي الدين الحالي على العميل:</span>
               <span className="font-black text-danger-text">{formatCurrency(selectedCustomer.currentBalance)}</span>
@@ -400,16 +474,28 @@ export default function CustomersPage() {
       {/* نافذة إضافة عميل جديد */}
       <Dialog
         isOpen={isAddModalOpen}
-        onClose={() => setIsAddModalOpen(false)}
+        onClose={() => {
+          setIsAddModalOpen(false);
+          setCustomerFormError(null);
+        }}
         title="إضافة عميل جديد"
         maxWidth="md"
       >
-        <form onSubmit={handleSaveCustomer} className="space-y-4">
+        <form onSubmit={handleSaveCustomer} noValidate className="space-y-4">
+          {customerFormError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
+            >
+              <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{customerFormError}</span>
+            </div>
+          )}
+
           <div>
             <label className="text-xs font-bold text-ink block mb-1">اسم العميل *</label>
             <input
               type="text"
-              required
               value={newCustomerData.name}
               onChange={(e) => setNewCustomerData({ ...newCustomerData, name: e.target.value })}
               placeholder="مثال: م. أحمد عبد العزيز"
@@ -424,8 +510,13 @@ export default function CustomersPage() {
               value={newCustomerData.phone}
               onChange={(e) => setNewCustomerData({ ...newCustomerData, phone: e.target.value })}
               placeholder="01xxxxxxxxx"
-              className="w-full h-11 px-3 text-sm border border-line bg-surface text-ink-strong placeholder:text-ink-muted rounded-xl focus:outline-none focus:border-flame"
+              className="w-full h-11 px-3 text-sm font-mono border border-line bg-surface text-ink-strong placeholder:text-ink-muted rounded-xl focus:outline-none focus:border-flame"
             />
+            {duplicateCustomerByPhone && (
+              <p className="text-[11px] text-warning font-bold mt-1">
+                تنبيه: هذا الرقم مسجل بالفعل للعميل &quot;{duplicateCustomerByPhone.name}&quot;.
+              </p>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -433,9 +524,11 @@ export default function CustomersPage() {
               <label className="text-xs font-bold text-ink block mb-1">سقف الائتمان (أقصى دين مسموح)</label>
               <input
                 type="number"
+                step="0.01"
                 min="0"
-                value={newCustomerData.creditLimit || ''}
-                onChange={(e) => setNewCustomerData({ ...newCustomerData, creditLimit: parseFloat(e.target.value) || 0 })}
+                max={MAX_SAFE_MONEY}
+                value={newCustomerData.creditLimit}
+                onChange={(e) => setNewCustomerData({ ...newCustomerData, creditLimit: e.target.value })}
                 placeholder="مثال: 1000"
                 className="w-full h-10 px-3 text-xs border border-line bg-surface text-ink-strong rounded-xl focus:outline-none focus:border-flame"
               />
@@ -445,9 +538,11 @@ export default function CustomersPage() {
               <label className="text-xs font-bold text-ink block mb-1">الرصيد الافتتاحي (دين قديم إن وجد)</label>
               <input
                 type="number"
+                step="0.01"
                 min="0"
-                value={newCustomerData.initialBalance || ''}
-                onChange={(e) => setNewCustomerData({ ...newCustomerData, initialBalance: parseFloat(e.target.value) || 0 })}
+                max={MAX_SAFE_MONEY}
+                value={newCustomerData.initialBalance}
+                onChange={(e) => setNewCustomerData({ ...newCustomerData, initialBalance: e.target.value })}
                 placeholder="0.00"
                 className="w-full h-10 px-3 text-xs border border-line bg-surface text-ink-strong rounded-xl focus:outline-none focus:border-flame"
               />

@@ -548,6 +548,8 @@ export default function SalesHistoryPage() {
         <Dialog
           isOpen={true}
           onClose={() => setIsReturnModalOpen(false)}
+          isDirty={true}
+          confirmDiscardMessage="لديك نموذج مرتجع مفتوح لم يُحفظ بعد. هل تريد إلغاء المرتجع وتجاهل البيانات؟"
           title={`تسجيل مرتجع للصنف: ${returnItem.productName}`}
           maxWidth="md"
         >
@@ -646,17 +648,33 @@ export default function SalesHistoryPage() {
               </span>
             </div>
 
-            <Button
-              size="lg"
-              variant="danger"
-              saveState={returnSaveState}
-              savedText="تم تسجيل المرتجع"
-              disabled={!liveReturnValidation.valid}
-              onClick={handleConfirmReturn}
-              className="w-full font-bold"
-            >
-              تأكيد وحفظ المرتجع
-            </Button>
+            <div className="flex flex-col sm:flex-row gap-2">
+              <Button
+                size="lg"
+                variant="danger"
+                saveState={returnSaveState}
+                savedText="تم تسجيل المرتجع"
+                disabled={!liveReturnValidation.valid}
+                onClick={handleConfirmReturn}
+                className="flex-1 font-bold"
+              >
+                تأكيد وحفظ المرتجع
+              </Button>
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                onClick={() => {
+                  const ok = window.confirm(
+                    'هل تريد إلغاء نموذج المرتجع وتجاهل البيانات المدخلة؟'
+                  );
+                  if (ok) setIsReturnModalOpen(false);
+                }}
+                className="sm:w-40 font-bold"
+              >
+                إلغاء وتجاهل
+              </Button>
+            </div>
           </div>
         </Dialog>
       )}

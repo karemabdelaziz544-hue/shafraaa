@@ -77,15 +77,34 @@ export default function SettingsPage() {
     setIsSavingTimeout(false);
   };
 
-  const handleDownloadBackup = () => {
-    const jsonStr = exportDatabaseJSON();
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `نسخة_احتياطية_${shopName.replace(/\s+/g, '_')}_${getShopTodayDateKey()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const [isDownloadingBackup, setIsDownloadingBackup] = useState(false);
+
+  const handleDownloadBackup = async () => {
+    setIsDownloadingBackup(true);
+    try {
+      let jsonStr: string;
+      if (isSupabaseConfigured) {
+        const res = await fetch('/api/settings/backup', { method: 'GET' });
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          setRestoreStatus(errJson.error || 'تعذر تنزيل النسخة الاحتياطية الكاملة من الخادم.');
+          return;
+        }
+        const fullPayload = await res.json();
+        jsonStr = JSON.stringify(fullPayload, null, 2);
+      } else {
+        jsonStr = exportDatabaseJSON();
+      }
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `نسخة_احتياطية_كاملة_${shopName.replace(/\s+/g, '_')}_${getShopTodayDateKey()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsDownloadingBackup(false);
+    }
   };
 
   const handleRestoreBackup = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -387,7 +406,13 @@ export default function SettingsPage() {
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
             {can('export.data') && (
-              <Button variant="primary" size="lg" onClick={handleDownloadBackup} className="gap-2">
+              <Button
+                variant="primary"
+                size="lg"
+                onClick={handleDownloadBackup}
+                isLoading={isDownloadingBackup}
+                className="gap-2"
+              >
                 <Download strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
                 <span>تنزيل نسخة احتياطية كاملة (JSON)</span>
               </Button>

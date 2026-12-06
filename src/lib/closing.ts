@@ -221,11 +221,13 @@ export interface SalaryRunExpenseLike {
   type: 'fixed' | 'variable';
   category: string;
   amount: number;
-  paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank';
+  paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank' | 'non_cash';
   isCash?: boolean;
   date: string;
   notes: string;
   createdBy: string;
+  createdByName?: string;
+  createdAt?: string;
   salaryRunId?: string | null;
   salaryRunMonth?: string | null;
 }
@@ -514,8 +516,9 @@ export function computeDailyClosePreview(params: {
   expenses: Array<{
     date: string;
     amount: number;
-    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank';
+    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank' | 'non_cash';
     isCash?: boolean;
+    salaryRunId?: string | null;
   }>;
   supplierPayments: Array<{
     paymentDate: string;
@@ -664,16 +667,23 @@ export function computeDailyClosePreview(params: {
   const directCashCollected = round2(posCashCollected + directOnlineCash);
   const transfersTotal = round2(posTransfers + shippingSettlementsTransfers);
 
-  const dayExpenses = params.expenses.filter((e) => e.date === day);
+  const dayExpenses = params.expenses.filter((e) => toShopDateKey(e.date, tz) === day);
   const expensesPaid = round2(dayExpenses.reduce((s, e) => s + Number(e.amount || 0), 0));
-  // المصروفات غير النقدية (مثل قيد اعتماد المرتبات isCash = false) لا تخصم من نقدية الدرج المتوقعة
+  // المصروفات غير النقدية (مثل قيد اعتماد المرتبات isCash = false أو paymentMethod = 'non_cash' أو salaryRunId) لا تُخصم أبداً من درج النقدية
   const expensesPaidCash = round2(
     dayExpenses
-      .filter((e) => e.paymentMethod === 'cash' && e.isCash !== false)
+      .filter(
+        (e) =>
+          e.paymentMethod === 'cash' &&
+          e.isCash !== false &&
+          !e.salaryRunId
+      )
       .reduce((s, e) => s + Number(e.amount || 0), 0)
   );
 
-  const daySupplierPayments = params.supplierPayments.filter((p) => p.paymentDate === day);
+  const daySupplierPayments = params.supplierPayments.filter(
+    (p) => toShopDateKey(p.paymentDate, tz) === day
+  );
   const supplierPayments = round2(
     daySupplierPayments.reduce((s, p) => s + Number(p.amount || 0), 0)
   );
@@ -685,14 +695,14 @@ export function computeDailyClosePreview(params: {
 
   const dayEmpCashOut = params.employeeTransactions.filter(
     (t) =>
-      t.date === day &&
+      toShopDateKey(t.date, tz) === day &&
       (t.type === 'advance' || t.type === 'expense' || t.type === 'salary_payment')
   );
   const employeeAdvances = round2(dayEmpCashOut.reduce((s, t) => s + Number(t.amount || 0), 0));
 
   const adjustmentsCashDelta = round2(
     params.closingAdjustments
-      .filter((a) => a.adjustmentDate === day && a.affectsCash)
+      .filter((a) => toShopDateKey(a.adjustmentDate, tz) === day && a.affectsCash)
       .reduce((s, a) => s + Number(a.amountDelta || 0), 0)
   );
 
@@ -985,23 +995,23 @@ export function applySalaryRunApprovalToLocalState<TExp extends SalaryRunExpense
   let linkedExpense: TExp | null = null;
   let expenseId: string | null = null;
 
-  if (totalNetPayable > 0) {
+  if (totalGrossSalary > 0) {
     expenseId = existingLinkedExpense?.id || params.newExpenseId || `exp-sal-${monthKey}`;
-    const noteText = `اعتماد متبقي مسير مرتبات شهر ${monthKey} (${includedCount} موظف، مدفوع مسبقاً ${totalAlreadyPaid} ج.م)`;
+    const noteText = `اعتماد مسير مرتبات شهر ${monthKey} — إجمالي الرواتب ${totalGrossSalary} ج.م (${includedCount} موظف، سلف ${totalAdvances} ج.م، مدفوع مسبقاً ${totalAlreadyPaid} ج.م، متبقي ${totalNetPayable} ج.م)`;
     const updatedExpense = {
       ...(existingLinkedExpense || {}),
       id: expenseId,
       type: 'fixed' as const,
       category: 'مرتبات',
-      amount: totalNetPayable,
-      paymentMethod: existingLinkedExpense?.paymentMethod || ('cash' as const),
+      amount: totalGrossSalary,
+      paymentMethod: 'non_cash' as const,
       isCash: false,
       date: lastDay,
       notes: noteText,
       createdBy: actorName || 'الإدارة',
       salaryRunId: runId,
       salaryRunMonth: monthKey,
-    } as TExp;
+    } as unknown as TExp;
 
     if (existingLinkedExpense) {
       nextExpenses = nextExpenses.map((e) => (e.id === existingLinkedExpense.id ? updatedExpense : e));
@@ -1302,10 +1312,24 @@ export function computePeriodPnL(params: {
   }
   damagesLossAtCost = round2(damagesLossAtCost);
 
-  // مسيرات المرتبات المعتمدة في الفترة (الأرقام المجمّدة على المسير فقط)
-  const approvedRunsInPeriod = (params.salaryRuns || []).filter(
-    (r) => r.status === 'approved' && matchesPeriod(r.monthKey)
-  );
+  // مسيرات المرتبات المعتمدة في الفترة — التصفية دائماً بتاريخ المصروف المرتبط (بتوقيت المحل) أو بشهر المسير عند عدم وجود صف مصروف
+  const linkedExpenseByRunId = new Map<string, { date: string; amount: number }>();
+  for (const exp of params.expenses) {
+    if (exp.salaryRunId) {
+      linkedExpenseByRunId.set(exp.salaryRunId, { date: exp.date, amount: Number(exp.amount || 0) });
+    }
+  }
+  const approvedRunsInPeriod = (params.salaryRuns || []).filter((r) => {
+    if (r.status !== 'approved') return false;
+    const linked = linkedExpenseByRunId.get(r.id);
+    if (linked && linked.date) {
+      return matchesPeriod(linked.date);
+    }
+    if (periodMode === 'day') {
+      return matchesPeriod(getLastDayOfMonth(r.monthKey));
+    }
+    return matchesPeriod(r.monthKey);
+  });
   const approvedRunIdSet = new Set(approvedRunsInPeriod.map((r) => r.id));
   const approvedRunMonthSet = new Set(approvedRunsInPeriod.map((r) => r.monthKey));
 
@@ -1607,5 +1631,103 @@ export function computeMonthlyClosePreview(params: {
       suppliersOwedTotal,
       employeeAdvancesBalance,
     },
+  };
+}
+
+export interface DailyDrawerRolloverPlan {
+  todayKey: string;
+  hasTodaySession: boolean;
+  todayOpenSessionId: string | null;
+  staleOpenSessions: Array<{ id: string; openedDay: string }>;
+  suggestedOpeningCash: number;
+  openingCashSource: 'previous_daily_close_counted' | 'previous_drawer_actual' | 'previous_drawer_expected' | 'zero';
+}
+
+/**
+ * سياسة وردية واحدة لكل يوم ميلادي (بتوقيت المحل):
+ * - تكتشف أي وردية مفتوحة عابرة لمنتصف الليل من يوم سابق حتى تُغلق على يومها.
+ * - تحسب رصيد الافتتاح التلقائي لليوم الجديد من النقدية المعدودة في إقفال اليوم السابق (أو الدرج المغلق السابق).
+ */
+export function resolveDailyDrawerRollover(params: {
+  todayKey?: string;
+  timeZone?: string;
+  drawerSessions: Array<{
+    id: string;
+    openedAt: string;
+    status: 'open' | 'closed';
+    openingCash: number;
+    expectedCash: number;
+    actualCash?: number | null;
+  }>;
+  dailyCloses: Array<{
+    closeDate: string;
+    status: 'closed' | 'reopened';
+    countedCash: number;
+  }>;
+}): DailyDrawerRolloverPlan {
+  const tz = params.timeZone || DEFAULT_SHOP_TIMEZONE;
+  const todayKey = params.todayKey || getTodayDateKey(tz);
+
+  const todaySessions = params.drawerSessions.filter(
+    (s) => toShopDateKey(s.openedAt, tz) === todayKey
+  );
+  const todayOpen = todaySessions.find((s) => s.status === 'open') || null;
+  const staleOpenSessions = params.drawerSessions
+    .filter((s) => s.status === 'open' && toShopDateKey(s.openedAt, tz) < todayKey)
+    .map((s) => ({ id: s.id, openedDay: toShopDateKey(s.openedAt, tz) }));
+
+  // أولوية رصيد الافتتاح: النقدية المعدودة من أحدث إقفال يومي سابق
+  const prevClosedDay = params.dailyCloses
+    .filter((d) => d.status === 'closed' && d.closeDate < todayKey)
+    .sort((a, b) => b.closeDate.localeCompare(a.closeDate))[0];
+
+  if (prevClosedDay && Number.isFinite(Number(prevClosedDay.countedCash))) {
+    return {
+      todayKey,
+      hasTodaySession: todaySessions.length > 0,
+      todayOpenSessionId: todayOpen?.id || null,
+      staleOpenSessions,
+      suggestedOpeningCash: round2(Number(prevClosedDay.countedCash)),
+      openingCashSource: 'previous_daily_close_counted',
+    };
+  }
+
+  // بديل ثانٍ: أحدث جلسة درج سابقة مغلقة لها عد فعلي
+  const prevSessions = params.drawerSessions
+    .filter((s) => toShopDateKey(s.openedAt, tz) < todayKey)
+    .sort((a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime());
+
+  const prevWithActual = prevSessions.find(
+    (s) => s.status === 'closed' && s.actualCash !== null && s.actualCash !== undefined
+  );
+  if (prevWithActual) {
+    return {
+      todayKey,
+      hasTodaySession: todaySessions.length > 0,
+      todayOpenSessionId: todayOpen?.id || null,
+      staleOpenSessions,
+      suggestedOpeningCash: round2(Number(prevWithActual.actualCash)),
+      openingCashSource: 'previous_drawer_actual',
+    };
+  }
+
+  if (prevSessions.length > 0) {
+    return {
+      todayKey,
+      hasTodaySession: todaySessions.length > 0,
+      todayOpenSessionId: todayOpen?.id || null,
+      staleOpenSessions,
+      suggestedOpeningCash: round2(Number(prevSessions[0].expectedCash || 0)),
+      openingCashSource: 'previous_drawer_expected',
+    };
+  }
+
+  return {
+    todayKey,
+    hasTodaySession: todaySessions.length > 0,
+    todayOpenSessionId: todayOpen?.id || null,
+    staleOpenSessions,
+    suggestedOpeningCash: 0,
+    openingCashSource: 'zero',
   };
 }

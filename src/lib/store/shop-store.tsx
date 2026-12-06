@@ -47,6 +47,7 @@ import {
   computeDailyClosePreview,
   computeMonthlyClosePreview,
   getTodayDateKey,
+  resolveDailyDrawerRollover,
   round2,
   type ExpenseCategory,
   type ExpenseCostType,
@@ -240,7 +241,7 @@ export interface Expense {
   type: 'fixed' | 'variable';
   category: string;
   amount: number;
-  paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank';
+  paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank' | 'non_cash';
   isCash?: boolean;
   date: string;
   notes?: string;
@@ -586,6 +587,11 @@ interface ShopContextType {
   isDateLocked: (dateStr: string) => { locked: boolean; scope?: 'daily' | 'monthly'; reason?: string };
 
   addOwnerWithdrawal: (data: Omit<OwnerWithdrawal, 'id' | 'createdAt' | 'ownerName'>) => Promise<ActionResult>;
+  updateOwnerWithdrawal: (
+    id: string,
+    updates: Partial<Pick<OwnerWithdrawal, 'amount' | 'paymentMethod' | 'date' | 'reason'>>
+  ) => Promise<ActionResult>;
+  deleteOwnerWithdrawal: (id: string) => Promise<ActionResult>;
 
   addEmployee: (data: Omit<Employee, 'id' | 'createdAt' | 'deletedAt'>) => Promise<ActionResult & { employee?: Employee }>;
   updateEmployee: (id: string, updates: Partial<Employee>) => Promise<ActionResult>;
@@ -609,7 +615,12 @@ interface ShopContextType {
   closeDrawerSession: (actualCash: number, closingNotes?: string) => Promise<ActionResult>;
   reopenDrawerSession: (sessionId?: string) => Promise<ActionResult>;
 
-  importDataFromExcel: (type: string, data: any[]) => Promise<ActionResult>;
+  importDataFromExcel: (
+    type: string,
+    data: any[]
+  ) => Promise<
+    ActionResult & { importedCount?: number; skippedCount?: number; skippedReasons?: string[] }
+  >;
   exportDatabaseJSON: () => string;
   restoreDatabaseJSON: (json: string) => boolean;
   resetToSampleData: () => void;
@@ -2166,7 +2177,175 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     [supabase, shopId, userId, userEmail, cloudError, hydrateFromSupabase, successToast, errorToast]
   );
 
-  const activeDrawer = drawerSessions.find((s) => s.status === 'open') || null;
+  const todayCalendarKey = getTodayDateKey(shopTimezone);
+  // سياسة وردية واحدة لكل يوم ميلادي (بتوقيت المحل): الدرج النشط يجب أن يكون مفتوحاً في يوم اليوم فقط
+  const activeDrawer =
+    drawerSessions.find(
+      (s) => s.status === 'open' && toShopDateKey(s.openedAt, shopTimezone) === todayCalendarKey
+    ) || null;
+
+  const rolloverAttemptedDateRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isLoaded || isAuthChecking || !isAuthenticated) return;
+    if (!can('drawer.open_close')) return;
+    if (rolloverAttemptedDateRef.current === todayCalendarKey) return;
+
+    const plan = resolveDailyDrawerRollover({
+      todayKey: todayCalendarKey,
+      timeZone: shopTimezone,
+      drawerSessions,
+      dailyCloses,
+    });
+
+    if (plan.hasTodaySession && plan.staleOpenSessions.length === 0) {
+      rolloverAttemptedDateRef.current = todayCalendarKey;
+      return;
+    }
+
+    rolloverAttemptedDateRef.current = todayCalendarKey;
+
+    const runRollover = async () => {
+      const nowIso = new Date().toISOString();
+      // 1. إغلاق أي وردية عابرة لمنتصف الليل من يوم سابق على حساب يومها
+      if (plan.staleOpenSessions.length > 0) {
+        if (!supabase) {
+          setDrawerSessions((prev) =>
+            prev.map((d) => {
+              const stale = plan.staleOpenSessions.find((st) => st.id === d.id);
+              if (!stale) return d;
+              const prevDayPreview = computeDailyClosePreview({
+                closeDate: stale.openedDay,
+                timeZone: shopTimezone,
+                openingCash: d.openingCash,
+                drawerSessions: prev,
+                ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
+                salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
+                salesReturns,
+                onlineOrders,
+                shippingSettlements,
+                expenses: expenses.filter((e) => !e.deletedAt),
+                supplierPayments,
+                employeeTransactions,
+                closingAdjustments,
+              });
+              return {
+                ...d,
+                status: 'closed' as const,
+                closedAt: nowIso,
+                expectedCash: prevDayPreview.expectedCash,
+                closingNotes: d.closingNotes || `إغلاق تلقائي عند انتهاء يوم ${stale.openedDay}`,
+              };
+            })
+          );
+        } else if (shopId && userId) {
+          for (const stale of plan.staleOpenSessions) {
+            const staleSession = drawerSessions.find((d) => d.id === stale.id);
+            if (!staleSession) continue;
+            const prevDayPreview = computeDailyClosePreview({
+              closeDate: stale.openedDay,
+              timeZone: shopTimezone,
+              openingCash: staleSession.openingCash,
+              drawerSessions,
+              ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
+              salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
+              salesReturns,
+              onlineOrders,
+              shippingSettlements,
+              expenses: expenses.filter((e) => !e.deletedAt),
+              supplierPayments,
+              employeeTransactions,
+              closingAdjustments,
+            });
+            await supabase
+              .from('drawer_sessions')
+              .update({
+                status: 'closed',
+                closed_at: nowIso,
+                expected_cash: prevDayPreview.expectedCash,
+                closing_notes: `إغلاق تلقائي عند انتهاء يوم ${stale.openedDay}`,
+                closed_by: userId,
+                closed_by_name: currentUserName,
+              })
+              .eq('id', stale.id)
+              .eq('shop_id', shopId);
+          }
+        }
+      }
+
+      // 2. فتح وردية اليوم الجديد تلقائياً برصيد النقدية المعدودة من اليوم السابق
+      if (!plan.hasTodaySession) {
+        const opening = round2(Math.max(0, plan.suggestedOpeningCash));
+        const newId = generateUuid();
+        const nextSessionNumber =
+          drawerSessions.reduce((max, s) => Math.max(max, Number(s.sessionNumber || 0)), 0) + 1;
+        const newSession: DrawerSession = {
+          id: newId,
+          sessionNumber: nextSessionNumber,
+          openedAt: nowIso,
+          status: 'open',
+          openingCash: opening,
+          cashSales: 0,
+          cashReturns: 0,
+          cashDebtPayments: 0,
+          cashSupplierPayments: 0,
+          cashExpenses: 0,
+          cashWithdrawals: 0,
+          cashEmployeePayments: 0,
+          expectedCash: opening,
+          actualCash: null,
+          difference: null,
+          walletTotal: 0,
+          instapayTotal: 0,
+          openedByName: currentUserName,
+        };
+        if (!supabase) {
+          setDrawerSessions((prev) => [newSession, ...prev]);
+        } else if (shopId && userId) {
+          const { error } = await supabase.from('drawer_sessions').insert({
+            id: newId,
+            shop_id: shopId,
+            status: 'open',
+            opened_at: nowIso,
+            opening_cash: opening,
+            expected_cash: opening,
+            opened_by: userId,
+            opened_by_name: currentUserName,
+          });
+          if (!error) {
+            await hydrateFromSupabase(userId, userEmail);
+          }
+        }
+      } else if (plan.staleOpenSessions.length > 0 && supabase && userId) {
+        await hydrateFromSupabase(userId, userEmail);
+      }
+    };
+
+    void runRollover();
+  }, [
+    isLoaded,
+    isAuthChecking,
+    isAuthenticated,
+    todayCalendarKey,
+    shopTimezone,
+    drawerSessions,
+    dailyCloses,
+    can,
+    supabase,
+    shopId,
+    userId,
+    userEmail,
+    currentUserName,
+    ownerWithdrawals,
+    salesInvoices,
+    salesReturns,
+    onlineOrders,
+    shippingSettlements,
+    expenses,
+    supplierPayments,
+    employeeTransactions,
+    closingAdjustments,
+    hydrateFromSupabase,
+  ]);
 
   const insertAuditRow = async (
     sb: NonNullable<typeof supabase>,
@@ -2969,8 +3148,28 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       });
 
       const unitCost = Number((prod.costPrice + prod.extraCost).toFixed(2));
-      const unitPrice = item.unitPrice !== undefined ? item.unitPrice : prod.salePrice;
-      const discount = item.discount || 0;
+      const unitPrice = item.unitPrice !== undefined ? Number(item.unitPrice) : prod.salePrice;
+      const discount = Number(item.discount || 0);
+
+      // حظر أي بند بسعر صفر أو سالب (مطلقاً)
+      if (!Number.isFinite(unitPrice) || unitPrice <= 0) {
+        return {
+          ok: false,
+          invoice: null,
+          error: `سعر بيع الصنف "${prod.name}" يجب أن يكون أكبر من صفر.`,
+        };
+      }
+
+      // تقييد تعديل سعر الوحدة أو الخصم بصلاحية pos.apply_discount
+      const priceWasEdited = Math.abs(unitPrice - Number(prod.salePrice)) > 0.009;
+      if ((priceWasEdited || discount > 0) && !can('pos.apply_discount')) {
+        return {
+          ok: false,
+          invoice: null,
+          error: 'ليس لديك صلاحية تعديل سعر البيع أو تطبيق خصم على الفاتورة.',
+        };
+      }
+
       const lineTotal = Number(Math.max(0, item.quantity * unitPrice - discount).toFixed(2));
       const lineCost = Number((item.quantity * unitCost).toFixed(2));
       const lineProfit = Number((lineTotal - lineCost).toFixed(2));
@@ -3033,6 +3232,26 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       data.overallDiscount || 0,
       data.paidAmount
     );
+
+    if (Number(data.overallDiscount || 0) > 0 && !can('pos.apply_discount')) {
+      return {
+        ok: false,
+        invoice: null,
+        error: 'ليس لديك صلاحية تطبيق خصم إضافي على الفاتورة.',
+      };
+    }
+
+    // حظر إنشاء أي دين أو بيع آجل/سداد جزئي على «عميل نقدي» بدون حساب عميل مسجل
+    if (!data.customerId && (data.paymentMethod === 'credit' || totals.remainingDebt > 0)) {
+      const msg =
+        'يجب اختيار عميل مسجل قبل إتمام بيع آجل أو سداد جزئي يترتب عليه متبقي دين.';
+      errorToast(msg);
+      return {
+        ok: false,
+        invoice: null,
+        error: msg,
+      };
+    }
 
     const invoiceNumber = `INV-${new Date().getFullYear()}-${String(salesInvoices.length + 1).padStart(5, '0')}`;
     const invId = generateUuid();
@@ -4068,7 +4287,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     };
 
     let drawerExpUpdate: { cash_expenses: number; expected_cash: number } | null = null;
-    if (activeDrawer && data.paymentMethod === 'cash') {
+    const isCashExpense =
+      data.paymentMethod === 'cash' && data.isCash !== false && !data.salaryRunId;
+    if (activeDrawer && isCashExpense) {
       const newExpenses = activeDrawer.cashExpenses + data.amount;
       const expected = calculateDrawerExpectedCash({
         openingCash: activeDrawer.openingCash,
@@ -4165,15 +4386,59 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     return res;
   };
 
-  // 8. مسحوبات المالك
+  // 8. مسحوبات المالك (مع سقف النقدية المتاحة بالدرج + التعديل والحذف مع سجل التدقيق)
+  const computeAvailableDrawerCashForDate = (targetDate: string, excludeWithdrawalId?: string): number => {
+    const dayKey = toShopDateKey(targetDate, shopTimezone);
+    const preview = computeDailyClosePreview({
+      closeDate: dayKey,
+      timeZone: shopTimezone,
+      drawerSessions,
+      ownerWithdrawals: ownerWithdrawals.filter(
+        (w) => !w.deletedAt && (!excludeWithdrawalId || w.id !== excludeWithdrawalId)
+      ),
+      salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
+      salesReturns,
+      onlineOrders,
+      shippingSettlements,
+      expenses: expenses.filter((e) => !e.deletedAt),
+      supplierPayments,
+      employeeTransactions,
+      closingAdjustments,
+    });
+    return round2(Math.max(0, preview.expectedCash));
+  };
+
   const addOwnerWithdrawal = async (
     data: Omit<OwnerWithdrawal, 'id' | 'createdAt' | 'ownerName'>
   ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('withdrawals.create');
     if (denied) return denied;
+    const wDate = data.date || getTodayDateKey(shopTimezone);
+    const locked = denyIfDateLocked(wDate);
+    if (locked) return locked;
+
+    const amt = round2(Number(data.amount || 0));
+    if (!Number.isFinite(amt) || amt <= 0) {
+      return { ok: false, error: 'يجب إدخال مبلغ مسحوبات أكبر من صفر.' };
+    }
+    if (amt > 999999999.99) {
+      return { ok: false, error: 'مبلغ المسحوبات يتجاوز الحد الأقصى المسموح.' };
+    }
+
+    if (data.paymentMethod === 'cash') {
+      const available = computeAvailableDrawerCashForDate(wDate);
+      if (amt > available + 0.009) {
+        const msg = `لا يمكن سحب ${amt.toFixed(2)} ج.م نقداً لأن النقدية المتاحة بالدرج في يوم ${wDate} هي ${available.toFixed(2)} ج.م فقط.`;
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+
     const wthId = generateUuid();
     const newWithdrawal: OwnerWithdrawal = {
       ...data,
+      amount: amt,
+      date: wDate,
       id: wthId,
       ownerName,
       createdAt: new Date().toISOString(),
@@ -4181,8 +4446,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     };
 
     let drawerWthUpdate: { cash_withdrawals: number; expected_cash: number } | null = null;
-    if (activeDrawer && data.paymentMethod === 'cash') {
-      const newWithdrawals = activeDrawer.cashWithdrawals + data.amount;
+    if (activeDrawer && data.paymentMethod === 'cash' && toShopDateKey(activeDrawer.openedAt, shopTimezone) === wDate) {
+      const newWithdrawals = round2(activeDrawer.cashWithdrawals + amt);
       const expected = calculateDrawerExpectedCash({
         openingCash: activeDrawer.openingCash,
         cashSales: activeDrawer.cashSales,
@@ -4211,7 +4476,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           )
         );
       }
-      pushLocalAudit('WITHDRAWAL', 'owner_withdrawals', `مسحوبات مالك ${data.amount} ج.م`);
+      pushLocalAudit('WITHDRAWAL', 'owner_withdrawals', `مسحوبات مالك ${amt} ج.م`);
       return { ok: true };
     }
 
@@ -4221,9 +4486,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         await sb.from('owner_withdrawals').insert({
           id: wthId,
           shop_id: sId,
-          amount: data.amount,
+          amount: amt,
           payment_method: data.paymentMethod,
-          withdrawal_date: data.date,
+          withdrawal_date: wDate,
           drawer_session_id: activeDrawerId,
           reason: data.reason || null,
           created_by: uId,
@@ -4247,10 +4512,221 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         uId,
         'WITHDRAWAL',
         'owner_withdrawals',
-        `مسحوبات شخصية للمالك (${ownerName}) بمبلغ ${data.amount} ج.م (${data.reason})`,
+        `مسحوبات شخصية للمالك (${ownerName}) بمبلغ ${amt} ج.م (${data.reason})`,
         wthId
       );
     });
+  };
+
+  const updateOwnerWithdrawal = async (
+    id: string,
+    updates: Partial<Pick<OwnerWithdrawal, 'amount' | 'paymentMethod' | 'date' | 'reason'>>
+  ): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('withdrawals.create');
+    if (denied) return denied;
+    const existing = ownerWithdrawals.find((w) => w.id === id);
+    if (!existing) return { ok: false, error: 'قيد المسحوبات غير موجود.' };
+
+    const lockOld = denyIfDateLocked(existing.date);
+    if (lockOld) return lockOld;
+    const nextDate = updates.date || existing.date;
+    if (nextDate !== existing.date) {
+      const lockNew = denyIfDateLocked(nextDate);
+      if (lockNew) return lockNew;
+    }
+
+    const nextAmount = updates.amount !== undefined ? round2(Number(updates.amount)) : existing.amount;
+    const nextMethod = updates.paymentMethod || existing.paymentMethod;
+    const nextReason = (updates.reason !== undefined ? updates.reason : existing.reason).trim();
+
+    if (!Number.isFinite(nextAmount) || nextAmount <= 0) {
+      return { ok: false, error: 'يجب إدخال مبلغ مسحوبات أكبر من صفر.' };
+    }
+    if (nextMethod === 'cash') {
+      const available = computeAvailableDrawerCashForDate(nextDate, id);
+      if (nextAmount > available + 0.009) {
+        const msg = `لا يمكن تعديل المسحوبات إلى ${nextAmount.toFixed(2)} ج.م لأن النقدية المتاحة بالدرج في يوم ${nextDate} هي ${available.toFixed(2)} ج.م فقط.`;
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+
+    const oldCash = existing.paymentMethod === 'cash' ? existing.amount : 0;
+    const newCash = nextMethod === 'cash' ? nextAmount : 0;
+    const cashDelta = round2(newCash - oldCash);
+
+    if (!supabase) {
+      setOwnerWithdrawals((prev) =>
+        prev.map((w) =>
+          w.id === id
+            ? { ...w, amount: nextAmount, paymentMethod: nextMethod, date: nextDate, reason: nextReason }
+            : w
+        )
+      );
+      if (activeDrawer && cashDelta !== 0) {
+        setDrawerSessions((prev) =>
+          prev.map((d) => {
+            if (d.id !== activeDrawer.id) return d;
+            const nw = round2(Math.max(0, d.cashWithdrawals + cashDelta));
+            const exp = calculateDrawerExpectedCash({
+              openingCash: d.openingCash,
+              cashSales: d.cashSales,
+              cashDebtPayments: d.cashDebtPayments,
+              cashExpenses: d.cashExpenses,
+              cashSupplierPayments: d.cashSupplierPayments,
+              cashReturns: d.cashReturns,
+              cashWithdrawals: nw,
+              cashEmployeePayments: d.cashEmployeePayments || 0,
+            }).expectedCash;
+            return { ...d, cashWithdrawals: nw, expectedCash: exp };
+          })
+        );
+      }
+      pushLocalAudit(
+        'UPDATE',
+        'owner_withdrawals',
+        `تعديل مسحوبات مالك من ${existing.amount} إلى ${nextAmount} ج.م (${nextReason})`
+      );
+      successToast('تم تعديل قيد المسحوبات بنجاح');
+      return { ok: true };
+    }
+
+    return runSupabaseWrite(
+      'تعديل مسحوبات المالك',
+      async (sb, sId, uId) => {
+        assertSupabaseOk(
+          await sb
+            .from('owner_withdrawals')
+            .update({
+              amount: nextAmount,
+              payment_method: nextMethod,
+              withdrawal_date: nextDate,
+              reason: nextReason || null,
+            })
+            .eq('id', id)
+            .eq('shop_id', sId),
+          'تعديل قيد المسحوبات'
+        );
+        if (existing.drawerSessionId && cashDelta !== 0) {
+          const targetDrawer = drawerSessions.find((d) => d.id === existing.drawerSessionId);
+          if (targetDrawer) {
+            const nw = round2(Math.max(0, targetDrawer.cashWithdrawals + cashDelta));
+            const exp = calculateDrawerExpectedCash({
+              openingCash: targetDrawer.openingCash,
+              cashSales: targetDrawer.cashSales,
+              cashDebtPayments: targetDrawer.cashDebtPayments,
+              cashExpenses: targetDrawer.cashExpenses,
+              cashSupplierPayments: targetDrawer.cashSupplierPayments,
+              cashReturns: targetDrawer.cashReturns,
+              cashWithdrawals: nw,
+              cashEmployeePayments: targetDrawer.cashEmployeePayments || 0,
+            }).expectedCash;
+            await sb
+              .from('drawer_sessions')
+              .update({ cash_withdrawals: nw, expected_cash: exp })
+              .eq('id', targetDrawer.id)
+              .eq('shop_id', sId);
+          }
+        }
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'UPDATE',
+          'owner_withdrawals',
+          `تعديل مسحوبات المالك من ${existing.amount} ج.م إلى ${nextAmount} ج.م (${nextReason})`,
+          id
+        );
+      },
+      'تم تعديل مسحوبات المالك وتحديث سجل التدقيق'
+    );
+  };
+
+  const deleteOwnerWithdrawal = async (id: string): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('withdrawals.create');
+    if (denied) return denied;
+    const existing = ownerWithdrawals.find((w) => w.id === id);
+    if (!existing) return { ok: false, error: 'قيد المسحوبات غير موجود.' };
+
+    const locked = denyIfDateLocked(existing.date);
+    if (locked) return locked;
+
+    const oldCash = existing.paymentMethod === 'cash' ? existing.amount : 0;
+
+    if (!supabase) {
+      setOwnerWithdrawals((prev) => prev.filter((w) => w.id !== id));
+      if (activeDrawer && oldCash > 0) {
+        setDrawerSessions((prev) =>
+          prev.map((d) => {
+            if (d.id !== activeDrawer.id) return d;
+            const nw = round2(Math.max(0, d.cashWithdrawals - oldCash));
+            const exp = calculateDrawerExpectedCash({
+              openingCash: d.openingCash,
+              cashSales: d.cashSales,
+              cashDebtPayments: d.cashDebtPayments,
+              cashExpenses: d.cashExpenses,
+              cashSupplierPayments: d.cashSupplierPayments,
+              cashReturns: d.cashReturns,
+              cashWithdrawals: nw,
+              cashEmployeePayments: d.cashEmployeePayments || 0,
+            }).expectedCash;
+            return { ...d, cashWithdrawals: nw, expectedCash: exp };
+          })
+        );
+      }
+      pushLocalAudit(
+        'DELETE',
+        'owner_withdrawals',
+        `حذف مسحوبات مالك بقيمة ${existing.amount} ج.م (${existing.reason})`
+      );
+      successToast('تم حذف قيد المسحوبات وإعادة المبلغ للدرج');
+      return { ok: true };
+    }
+
+    return runSupabaseWrite(
+      'حذف مسحوبات المالك',
+      async (sb, sId, uId) => {
+        assertSupabaseOk(
+          await sb
+            .from('owner_withdrawals')
+            .update({ deleted_at: new Date().toISOString() })
+            .eq('id', id)
+            .eq('shop_id', sId),
+          'حذف قيد المسحوبات'
+        );
+        if (existing.drawerSessionId && oldCash > 0) {
+          const targetDrawer = drawerSessions.find((d) => d.id === existing.drawerSessionId);
+          if (targetDrawer) {
+            const nw = round2(Math.max(0, targetDrawer.cashWithdrawals - oldCash));
+            const exp = calculateDrawerExpectedCash({
+              openingCash: targetDrawer.openingCash,
+              cashSales: targetDrawer.cashSales,
+              cashDebtPayments: targetDrawer.cashDebtPayments,
+              cashExpenses: targetDrawer.cashExpenses,
+              cashSupplierPayments: targetDrawer.cashSupplierPayments,
+              cashReturns: targetDrawer.cashReturns,
+              cashWithdrawals: nw,
+              cashEmployeePayments: targetDrawer.cashEmployeePayments || 0,
+            }).expectedCash;
+            await sb
+              .from('drawer_sessions')
+              .update({ cash_withdrawals: nw, expected_cash: exp })
+              .eq('id', targetDrawer.id)
+              .eq('shop_id', sId);
+          }
+        }
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'DELETE',
+          'owner_withdrawals',
+          `حذف مسحوبات المالك بقيمة ${existing.amount} ج.م (${existing.reason}) وإعادة أثرها للدرج`,
+          id
+        );
+      },
+      'تم حذف مسحوبات المالك وتوثيق ذلك بسجل التدقيق'
+    );
   };
 
   // 9. الجرد الفعلي للمخزون
@@ -4501,10 +4977,23 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
-  // 10. الدرج اليومي
+  // 10. الدرج اليومي (وردية واحدة لكل يوم ميلادي)
   const openNewDrawerSession = async (openingCash: number): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('drawer.open_close');
     if (denied) return denied;
+    const todayKey = getTodayDateKey(shopTimezone);
+    const existingToday = drawerSessions.find(
+      (s) => toShopDateKey(s.openedAt, shopTimezone) === todayKey
+    );
+    if (existingToday) {
+      if (existingToday.status === 'open') {
+        return { ok: false, error: `يوجد بالفعل وردية درج مفتوحة ليوم ${todayKey}.` };
+      }
+      return {
+        ok: false,
+        error: `تم فتح وردية ليوم ${todayKey} مسبقاً وإغلاقها (جلسة #${existingToday.sessionNumber}). استخدم «إعادة فتح الدرج» لاستكمال العمل في نفس اليوم.`,
+      };
+    }
     const drawerId = generateUuid();
     const openedAt = new Date().toISOString();
     const newSession: DrawerSession = {
@@ -4748,58 +5237,98 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     return res;
   };
 
-  // 11. استيراد الإكسيل
-  const importDataFromExcel = async (type: string, data: any[]): Promise<ActionResult> => {
+  // 11. استيراد الإكسيل (حفظ الصفوف الصالحة حتى عند فشل صفوف أخرى + توثيق سجل التدقيق)
+  const importDataFromExcel = async (
+    type: string,
+    data: any[]
+  ): Promise<
+    ActionResult & { importedCount?: number; skippedCount?: number; skippedReasons?: string[] }
+  > => {
     const denied = denyIfUnauthorized('import.execute');
     if (denied) return denied;
     if (type === 'products') {
       const normalized = data.map((d) => ({ ...d, id: generateUuid() }));
-      if (!supabase) {
-        setProducts((prev) => [...normalized, ...prev]);
-        recordLocalStockMovements(
-          normalized
-            .filter((p) => Number(p.currentStock ?? p.openingStock ?? 0) > 0)
-            .map((p) => {
-              const qty = Number(p.currentStock ?? p.openingStock ?? 0);
-              return {
-                productId: p.id,
-                movementType: 'adjustment' as StockMovementType,
-                quantityDelta: qty,
-                unitCost: Number(((p.costPrice || 0) + (p.extraCost || 0)).toFixed(2)),
-                referenceType: 'excel_import' as StockReferenceType,
-                referenceId: p.id,
-                balanceAfter: qty,
-                note: 'رصيد افتتاحي من استيراد شيت الإكسيل',
-              };
-            })
-        );
-        pushLocalAudit('IMPORT', 'products', `استيراد ${normalized.length} صنف`);
-        return { ok: true };
+      const existingBarcodeSet = new Set(
+        products
+          .filter((p) => !p.deletedAt && p.barcode)
+          .map((p) => p.barcode.trim().toLowerCase())
+      );
+      const validToInsert: any[] = [];
+      const skippedReasons: string[] = [];
+
+      for (const p of normalized) {
+        const cleanBc = (p.barcode || '').trim().toLowerCase();
+        if (cleanBc && existingBarcodeSet.has(cleanBc)) {
+          skippedReasons.push(`"${p.name}": الباركود (${p.barcode}) مكرر ومستخدم بالفعل`);
+          continue;
+        }
+        if (cleanBc) existingBarcodeSet.add(cleanBc);
+        validToInsert.push(p);
       }
-      return runSupabaseWrite('استيراد المنتجات', async (sb, sId, uId) => {
-        if (normalized.length > 0) {
-          assertSupabaseOk(
-            await sb.from('products').insert(
-              normalized.map((p) => ({
-                id: p.id,
-                shop_id: sId,
-                name: p.name,
-                barcode: p.barcode || null,
-                category_name: p.category || 'عام',
-                cost_price: p.costPrice || 0,
-                extra_cost: p.extraCost || 0,
-                sale_price: p.salePrice || 0,
-                opening_stock: p.openingStock || 0,
-                current_stock: 0,
-                min_stock_alert: p.minStockAlert || 5,
-                unit: p.unit || 'قطعة',
-              }))
-            ),
-            'استيراد المنتجات'
+
+      if (!supabase) {
+        if (validToInsert.length > 0) {
+          setProducts((prev) => [...validToInsert, ...prev]);
+          recordLocalStockMovements(
+            validToInsert
+              .filter((p) => Number(p.currentStock ?? p.openingStock ?? 0) > 0)
+              .map((p) => {
+                const qty = Number(p.currentStock ?? p.openingStock ?? 0);
+                return {
+                  productId: p.id,
+                  movementType: 'adjustment' as StockMovementType,
+                  quantityDelta: qty,
+                  unitCost: Number(((p.costPrice || 0) + (p.extraCost || 0)).toFixed(2)),
+                  referenceType: 'excel_import' as StockReferenceType,
+                  referenceId: p.id,
+                  balanceAfter: qty,
+                  note: 'رصيد افتتاحي من استيراد شيت الإكسيل',
+                };
+              })
           );
-          for (const p of normalized) {
-            const qty = Number(p.currentStock ?? p.openingStock ?? 0);
-            if (qty > 0) {
+        }
+        pushLocalAudit(
+          'IMPORT',
+          'products',
+          `استيراد ${validToInsert.length} صنف (وتخطي ${skippedReasons.length})`
+        );
+        return {
+          ok: validToInsert.length > 0,
+          importedCount: validToInsert.length,
+          skippedCount: skippedReasons.length,
+          skippedReasons,
+          error:
+            validToInsert.length === 0
+              ? `لم يتم استيراد أي صنف: ${skippedReasons.join(' | ')}`
+              : undefined,
+        };
+      }
+
+      let importedCount = 0;
+      const serverSkipped = [...skippedReasons];
+      const res = await runSupabaseWrite('استيراد المنتجات', async (sb, sId, uId) => {
+        for (const p of validToInsert) {
+          const qty = Number(p.currentStock ?? p.openingStock ?? 0);
+          const { error: rowErr } = await sb.from('products').insert({
+            id: p.id,
+            shop_id: sId,
+            name: p.name,
+            barcode: p.barcode || null,
+            category_name: p.category || 'عام',
+            cost_price: p.costPrice || 0,
+            extra_cost: p.extraCost || 0,
+            sale_price: p.salePrice || 0,
+            opening_stock: p.openingStock || 0,
+            current_stock: 0,
+            min_stock_alert: p.minStockAlert || 5,
+            unit: p.unit || 'قطعة',
+          });
+          if (rowErr) {
+            serverSkipped.push(`"${p.name}": ${rowErr.message}`);
+            continue;
+          }
+          if (qty > 0) {
+            try {
               await applyStockMovementOnServer(sb, {
                 productId: p.id,
                 movementType: 'adjustment',
@@ -4811,61 +5340,106 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
                 allowZeroBase: true,
                 actionLabel: 'تسجيل رصيد الإكسيل في سجل الحركات',
               });
+            } catch (mvErr: any) {
+              await sb.from('products').delete().eq('id', p.id).eq('shop_id', sId);
+              serverSkipped.push(`"${p.name}": ${mvErr?.message || 'تعذر تسجيل الرصيد الافتتاحي'}`);
+              continue;
             }
           }
+          importedCount += 1;
         }
-        await insertAuditRow(sb, sId, uId, 'IMPORT', 'products', `استيراد ${normalized.length} صنف من ملف الإكسيل`);
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'IMPORT',
+          'products',
+          `استيراد ${importedCount} صنف من ملف الإكسيل (تم تخطي ${serverSkipped.length} صف)`
+        );
       });
+      if (!res.ok) return { ...res, importedCount, skippedCount: serverSkipped.length, skippedReasons: serverSkipped };
+      return {
+        ok: importedCount > 0,
+        importedCount,
+        skippedCount: serverSkipped.length,
+        skippedReasons: serverSkipped,
+        error:
+          importedCount === 0
+            ? `لم يتم حفظ أي صف صالح: ${serverSkipped.join(' | ')}`
+            : undefined,
+      };
     } else if (type === 'customers') {
       const normalized = data.map((d) => ({ ...d, id: generateUuid() }));
       if (!supabase) {
         setCustomers((prev) => [...normalized, ...prev]);
-        return { ok: true };
+        pushLocalAudit('IMPORT', 'customers', `استيراد ${normalized.length} عميل من ملف الإكسيل`);
+        return { ok: true, importedCount: normalized.length, skippedCount: 0, skippedReasons: [] };
       }
-      return runSupabaseWrite('استيراد العملاء', async (sb, sId, uId) => {
-        if (normalized.length > 0) {
-          assertSupabaseOk(
-            await sb.from('customers').insert(
-              normalized.map((c) => ({
-                id: c.id,
-                shop_id: sId,
-                name: c.name,
-                phone: c.phone || null,
-                credit_limit: c.creditLimit || 0,
-                current_balance: c.currentBalance || 0,
-                notes: c.notes || null,
-              }))
-            ),
-            'استيراد العملاء'
-          );
+      let importedCount = 0;
+      const skippedReasons: string[] = [];
+      const res = await runSupabaseWrite('استيراد العملاء', async (sb, sId, uId) => {
+        for (const c of normalized) {
+          const { error: rowErr } = await sb.from('customers').insert({
+            id: c.id,
+            shop_id: sId,
+            name: c.name,
+            phone: c.phone || null,
+            credit_limit: c.creditLimit || 0,
+            current_balance: c.currentBalance || 0,
+            notes: c.notes || null,
+          });
+          if (rowErr) {
+            skippedReasons.push(`"${c.name}": ${rowErr.message}`);
+            continue;
+          }
+          importedCount += 1;
         }
-        await insertAuditRow(sb, sId, uId, 'IMPORT', 'customers', `استيراد ${normalized.length} عميل`);
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'IMPORT',
+          'customers',
+          `استيراد ${importedCount} عميل من ملف الإكسيل (تخطي ${skippedReasons.length})`
+        );
       });
+      return { ...res, importedCount, skippedCount: skippedReasons.length, skippedReasons };
     } else if (type === 'suppliers') {
       const normalized = data.map((d) => ({ ...d, id: generateUuid() }));
       if (!supabase) {
         setSuppliers((prev) => [...normalized, ...prev]);
-        return { ok: true };
+        pushLocalAudit('IMPORT', 'suppliers', `استيراد ${normalized.length} مورد من ملف الإكسيل`);
+        return { ok: true, importedCount: normalized.length, skippedCount: 0, skippedReasons: [] };
       }
-      return runSupabaseWrite('استيراد الموردين', async (sb, sId, uId) => {
-        if (normalized.length > 0) {
-          assertSupabaseOk(
-            await sb.from('suppliers').insert(
-              normalized.map((s) => ({
-                id: s.id,
-                shop_id: sId,
-                name: s.name,
-                company: s.company || null,
-                phone: s.phone || null,
-                owed_balance: s.owedBalance || 0,
-                notes: s.notes || null,
-              }))
-            ),
-            'استيراد الموردين'
-          );
+      let importedCount = 0;
+      const skippedReasons: string[] = [];
+      const res = await runSupabaseWrite('استيراد الموردين', async (sb, sId, uId) => {
+        for (const s of normalized) {
+          const { error: rowErr } = await sb.from('suppliers').insert({
+            id: s.id,
+            shop_id: sId,
+            name: s.name,
+            company: s.company || null,
+            phone: s.phone || null,
+            owed_balance: s.owedBalance || 0,
+            notes: s.notes || null,
+          });
+          if (rowErr) {
+            skippedReasons.push(`"${s.name}": ${rowErr.message}`);
+            continue;
+          }
+          importedCount += 1;
         }
-        await insertAuditRow(sb, sId, uId, 'IMPORT', 'suppliers', `استيراد ${normalized.length} مورد`);
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'IMPORT',
+          'suppliers',
+          `استيراد ${importedCount} مورد من ملف الإكسيل (تخطي ${skippedReasons.length})`
+        );
       });
+      return { ...res, importedCount, skippedCount: skippedReasons.length, skippedReasons };
     } else if (type === 'opening_stock') {
       const updatedExisting: Product[] = [];
       const insertedNew: Product[] = [];
@@ -6280,13 +6854,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
-  // 12. النسخ الاحتياطي
+  // 12. النسخ الاحتياطي (محلي)
   const exportDatabaseJSON = () => {
     const canSeeCostProfit = can('finance.view_cost_profit');
     const data = {
-      version: '1.0',
+      version: '2.0',
       exportDate: new Date().toISOString(),
       shopName,
+      shopTimezone,
       ownerName,
       products: sanitizeExportDataByPermission(products, canSeeCostProfit),
       customers,
@@ -6295,11 +6870,19 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       damagedItems: canSeeCostProfit ? damagedItems : [],
       salesInvoices: sanitizeExportDataByPermission(salesInvoices, canSeeCostProfit),
       salesReturns,
+      onlineOrders,
       purchaseInvoices,
       expenses,
+      expenseCategories,
+      recurringExpenseTemplates,
       ownerWithdrawals,
       physicalCounts,
       drawerSessions,
+      dailyCloses,
+      monthlyCloses,
+      monthlySalaryRuns,
+      shippingSettlements,
+      closingAdjustments,
       auditLogs,
       stockMovements,
       employees,
@@ -6445,6 +7028,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         approveMonthlySalaryRun,
         isDateLocked,
         addOwnerWithdrawal,
+        updateOwnerWithdrawal,
+        deleteOwnerWithdrawal,
         addEmployee,
         updateEmployee,
         deleteEmployee,

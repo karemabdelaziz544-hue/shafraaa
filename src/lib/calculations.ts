@@ -477,3 +477,161 @@ export function calculateReturnFinancialAdjustments(params: {
     newInvoiceRemaining: Number(Math.max(0, params.invoiceRemainingAmount).toFixed(2)),
   };
 }
+
+export interface SupplierStatementEntry {
+  id: string;
+  date: string;
+  dayKey: string;
+  type: 'OPENING' | 'INVOICE' | 'PAYMENT';
+  title: string;
+  reference: string;
+  method?: string;
+  debitOwed: number;
+  creditPaid: number;
+  runningBalance: number;
+  notes?: string;
+}
+
+/**
+ * كشف حساب المورد بترتيب زمني صحيح (رصيد أول المدة ← فواتير التوريد ← الدفعات في نفس اليوم)
+ * مع إعادة احتساب الرصيد التراكمي بدقة بحيث يطابق آخر صف الرصيد المستحق الفعلي للمورد.
+ */
+export function buildSupplierStatement(params: {
+  supplierId: string;
+  currentOwedBalance: number;
+  purchaseInvoices: Array<{
+    id: string;
+    supplierId?: string | null;
+    invoiceNumber: string;
+    totalAmount: number;
+    paymentMethod: string;
+    notes?: string;
+    createdAt: string;
+  }>;
+  supplierPayments: Array<{
+    id: string;
+    supplierId: string;
+    amount: number;
+    paymentMethod: string;
+    paymentDate?: string;
+    notes?: string;
+    createdAt: string;
+  }>;
+  toDateKey?: (raw: string) => string;
+}): {
+  openingBalance: number;
+  closingBalance: number;
+  entries: SupplierStatementEntry[];
+} {
+  const toDay =
+    params.toDateKey ||
+    ((raw: string) => {
+      if (!raw) return '1970-01-01';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(raw.trim())) return raw.trim();
+      const d = new Date(raw);
+      if (isNaN(d.getTime())) return raw.slice(0, 10);
+      return d.toISOString().slice(0, 10);
+    });
+
+  const supInvoices = params.purchaseInvoices.filter((inv) => inv.supplierId === params.supplierId);
+  const supPayments = params.supplierPayments.filter((pay) => pay.supplierId === params.supplierId);
+
+  const sumInvoices = supInvoices.reduce((s, i) => s + Number(i.totalAmount || 0), 0);
+  const sumPayments = supPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
+  const rawOpening = Number(
+    (Number(params.currentOwedBalance || 0) - (sumInvoices - sumPayments)).toFixed(2)
+  );
+  const openingBalance = Math.abs(rawOpening) < 0.01 ? 0 : rawOpening;
+
+  type RawEntry = Omit<SupplierStatementEntry, 'runningBalance'> & {
+    sortTypeRank: number;
+    sortTs: number;
+  };
+  const rawEntries: RawEntry[] = [];
+
+  for (const inv of supInvoices) {
+    const dayKey = toDay(inv.createdAt);
+    const ts = new Date(inv.createdAt).getTime();
+    rawEntries.push({
+      id: inv.id,
+      date: inv.createdAt,
+      dayKey,
+      type: 'INVOICE',
+      title: `فاتورة توريد بضاعة #${inv.invoiceNumber}`,
+      reference: inv.invoiceNumber,
+      method: inv.paymentMethod,
+      debitOwed: Number(Number(inv.totalAmount || 0).toFixed(2)),
+      creditPaid: 0,
+      notes: inv.notes,
+      sortTypeRank: 1,
+      sortTs: Number.isFinite(ts) ? ts : 0,
+    });
+  }
+
+  for (const pay of supPayments) {
+    const dayKey = toDay(pay.paymentDate || pay.createdAt);
+    const ts = new Date(pay.createdAt || `${dayKey}T23:59:59Z`).getTime();
+    rawEntries.push({
+      id: pay.id,
+      date: pay.createdAt || pay.paymentDate || dayKey,
+      dayKey,
+      type: 'PAYMENT',
+      title: 'سداد دفعة للمورد',
+      reference: pay.notes || 'سداد نقدي/إلكتروني',
+      method: pay.paymentMethod,
+      debitOwed: 0,
+      creditPaid: Number(Number(pay.amount || 0).toFixed(2)),
+      notes: pay.notes,
+      sortTypeRank: 2,
+      sortTs: Number.isFinite(ts) ? ts : 0,
+    });
+  }
+
+  // الترتيب الزمني الصارم: حسب اليوم تصاعدياً، وفي نفس اليوم الفاتورة قبل الدفعة التي سددتها ثم وقت الإنشاء
+  rawEntries.sort((a, b) => {
+    const dayCmp = a.dayKey.localeCompare(b.dayKey);
+    if (dayCmp !== 0) return dayCmp;
+    if (a.sortTypeRank !== b.sortTypeRank) return a.sortTypeRank - b.sortTypeRank;
+    return a.sortTs - b.sortTs;
+  });
+
+  const entries: SupplierStatementEntry[] = [];
+  let running = openingBalance;
+
+  if (openingBalance !== 0) {
+    entries.push({
+      id: `opening-${params.supplierId}`,
+      date: rawEntries[0]?.dayKey || '',
+      dayKey: rawEntries[0]?.dayKey || '',
+      type: 'OPENING',
+      title: 'رصيد أول المدة للمورد',
+      reference: 'رصيد افتتاحي',
+      debitOwed: openingBalance > 0 ? openingBalance : 0,
+      creditPaid: openingBalance < 0 ? Math.abs(openingBalance) : 0,
+      runningBalance: openingBalance,
+    });
+  }
+
+  for (const row of rawEntries) {
+    running = Number((running + row.debitOwed - row.creditPaid).toFixed(2));
+    entries.push({
+      id: row.id,
+      date: row.date,
+      dayKey: row.dayKey,
+      type: row.type,
+      title: row.title,
+      reference: row.reference,
+      method: row.method,
+      debitOwed: row.debitOwed,
+      creditPaid: row.creditPaid,
+      runningBalance: running,
+      notes: row.notes,
+    });
+  }
+
+  return {
+    openingBalance,
+    closingBalance: running,
+    entries,
+  };
+}

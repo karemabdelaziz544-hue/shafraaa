@@ -24,6 +24,7 @@ import { PosSkeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/motion/toast-provider';
 import { LIST_ITEM_TRANSITION } from '@/lib/motion';
 import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
+import { findDuplicatePhone, validatePhone } from '@/lib/validation';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 const BarcodeScannerModal = dynamic(
@@ -92,11 +93,23 @@ export default function NewSalePage() {
       setAddCustError('يرجى إدخال اسم العميل');
       return;
     }
+    const phoneCheck = validatePhone(newCustPhone, { required: false, label: 'رقم الهاتف' });
+    if (!phoneCheck.valid) {
+      setAddCustError(phoneCheck.error || 'رقم الهاتف غير صحيح');
+      return;
+    }
+    const dupCust = findDuplicatePhone(phoneCheck.normalized, customers);
+    if (dupCust) {
+      const proceed = window.confirm(
+        `تنبيه: رقم الهاتف (${phoneCheck.normalized}) مسجل بالفعل للعميل "${dupCust.name}". هل تريد المتابعة وإضافة عميل جديد بنفس الرقم؟`
+      );
+      if (!proceed) return;
+    }
     custLockRef.current = true;
     setCustSaveState('saving');
     const res = await addCustomer({
       name: newCustName.trim(),
-      phone: newCustPhone.trim(),
+      phone: phoneCheck.normalized,
       creditLimit: 0,
       initialBalance: 0,
       notes: 'تمت الإضافة سريعاً من شاشة نقطة البيع',
@@ -195,10 +208,23 @@ export default function NewSalePage() {
     );
   };
 
+  const canEditPriceOrDiscount = can('pos.apply_discount');
+
   const updateUnitPrice = (productId: string, newPrice: number) => {
+    if (!canEditPriceOrDiscount) {
+      const msg = 'ليس لديك صلاحية تعديل سعر الوحدة في نقطة البيع.';
+      setInvoiceWarning(msg);
+      errorToast(msg);
+      return;
+    }
+    if (!Number.isFinite(newPrice) || newPrice <= 0) {
+      setInvoiceWarning('سعر البيع يجب أن يكون أكبر من صفر ولا يمكن بيع بند بسعر 0.00 ج.م.');
+      return;
+    }
+    setInvoiceWarning(null);
     setCart((prev) =>
       prev.map((item) =>
-        item.product.id === productId ? { ...item, unitPrice: Math.max(0, newPrice) } : item
+        item.product.id === productId ? { ...item, unitPrice: Number(newPrice.toFixed(2)) } : item
       )
     );
   };
@@ -237,8 +263,19 @@ export default function NewSalePage() {
 
     if (cart.length === 0) return;
 
-    if (paymentMethod === 'credit' && !selectedCustomerId) {
-      setInvoiceWarning('يجب اختيار عميل مسجل لإتمام البيع الآجل (على الحساب)');
+    const zeroPriceItem = cart.find((item) => !Number.isFinite(item.unitPrice) || item.unitPrice <= 0);
+    if (zeroPriceItem) {
+      const msg = `لا يمكن إتمام الفاتورة لأن سعر الصنف "${zeroPriceItem.product.name}" يساوي صفراً أو غير صالح.`;
+      setInvoiceWarning(msg);
+      errorToast(msg);
+      return;
+    }
+
+    if ((paymentMethod === 'credit' || remainingDebt > 0) && !selectedCustomerId) {
+      const msg =
+        'يجب اختيار عميل مسجل لإتمام البيع الآجل أو السداد الجزئي الذي يترك متبقي دين (لا يمكن تسجيل دين على «عميل نقدي»).';
+      setInvoiceWarning(msg);
+      errorToast(msg);
       return;
     }
 
@@ -507,15 +544,34 @@ export default function NewSalePage() {
                             {item.product.name}
                           </p>
                           <div className="flex items-center gap-2 mt-1">
-                            <input
-                              type="number"
-                              value={item.unitPrice}
-                              onChange={(e) =>
-                                updateUnitPrice(item.product.id, parseFloat(e.target.value) || 0)
-                              }
-                              className="w-20 h-7 text-xs px-1.5 border border-line bg-surface text-ink-strong rounded text-center font-bold focus:outline-none focus:border-flame"
-                              title="تعديل سعر البيع لهذا البند"
-                            />
+                            {canEditPriceOrDiscount ? (
+                              <input
+                                type="number"
+                                min="0.01"
+                                step="0.01"
+                                value={item.unitPrice}
+                                onChange={(e) => {
+                                  const parsed = parseFloat(e.target.value);
+                                  if (!Number.isFinite(parsed) || parsed <= 0) {
+                                    setInvoiceWarning(
+                                      `سعر الصنف "${item.product.name}" يجب أن يكون أكبر من صفر.`
+                                    );
+                                    return;
+                                  }
+                                  updateUnitPrice(item.product.id, parsed);
+                                }}
+                                className="w-20 h-7 text-xs px-1.5 border border-line bg-surface text-ink-strong rounded text-center font-bold focus:outline-none focus:border-flame"
+                                title="تعديل سعر البيع لهذا البند"
+                              />
+                            ) : (
+                              <span
+                                className="inline-flex items-center gap-1 h-7 px-2 rounded border border-line bg-surface-alt text-xs font-bold font-mono text-ink-strong"
+                                title="تعديل السعر يتطلب صلاحية الخصم/تعديل السعر"
+                              >
+                                <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 text-ink-muted" />
+                                <span>{item.unitPrice.toFixed(2)}</span>
+                              </span>
+                            )}
                             <span className="text-[11px] text-ink-muted">ج.م/قطعة</span>
                           </div>
                         </div>
