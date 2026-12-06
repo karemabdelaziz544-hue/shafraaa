@@ -18,6 +18,12 @@ import {
   Truck,
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
+import {
+  computeDailyClosePreview,
+  computePeriodPnL,
+  resolveActivityExpenseAmount,
+} from '@/lib/closing';
+import { getShopTodayDateKey, toShopDateKey } from '@/lib/timezone';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -29,11 +35,24 @@ import { ICON_TOKENS } from '@/lib/design-tokens';
 export default function HomePage() {
   const {
     ownerName,
+    shopTimezone,
     products,
     customers,
     suppliers,
     salesInvoices,
+    salesReturns,
+    onlineOrders,
+    purchaseInvoices,
+    stockMovements,
     expenses,
+    expenseCategories,
+    monthlySalaryRuns,
+    shippingSettlements,
+    supplierPayments,
+    employeeTransactions,
+    ownerWithdrawals,
+    closingAdjustments,
+    drawerSessions,
     activeDrawer,
     currentUserName,
     can,
@@ -44,18 +63,58 @@ export default function HomePage() {
     return <DashboardSkeleton />;
   }
 
-  // تصفية حركات اليوم
-  const todayStr = new Date().toISOString().split('T')[0];
+  // تصفية حركات اليوم حسب المنطقة الزمنية للمحل (Africa/Cairo افتراضياً)
+  const todayStr = getShopTodayDateKey(shopTimezone);
 
-  const todaySalesInvoices = salesInvoices.filter((inv) => inv.createdAt.startsWith(todayStr));
-  const todaySalesTotal = todaySalesInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-  const todayGrossProfit = todaySalesInvoices.reduce((sum, inv) => sum + inv.grossProfit, 0);
+  const todaySalesInvoices = salesInvoices.filter(
+    (inv) => inv.status !== 'cancelled' && toShopDateKey(inv.createdAt, shopTimezone) === todayStr
+  );
 
-  const todayExpenses = expenses.filter((e) => e.date === todayStr);
-  const todayExpensesTotal = todayExpenses.reduce((sum, e) => sum + e.amount, 0);
+  // مجمل ربح وصافي إيراد اليوم من نفس معادلة قائمة الدخل الموحدة (تخصم المرتجعات والخصومات وتعكس تكلفة المرتجع السليم)
+  const todayPnL = computePeriodPnL({
+    periodMode: 'day',
+    periodKey: todayStr,
+    timeZone: shopTimezone,
+    products,
+    salesInvoices,
+    salesReturns,
+    onlineOrders,
+    purchaseInvoices,
+    stockMovements,
+    expenses,
+    expenseCategories,
+    salaryRuns: monthlySalaryRuns,
+  });
+  const todaySalesTotal = todayPnL.netRevenue;
+  const todayGrossProfit = todayPnL.grossProfit;
 
-  // نقدية الدرج الحالية المتوقعة
-  const currentDrawerCash = activeDrawer ? activeDrawer.expectedCash : 0;
+  const todayExpenses = expenses.filter((e) => toShopDateKey(e.date, shopTimezone) === todayStr);
+  const todayExpensesTotal = todayExpenses.reduce((sum, e) => {
+    const resolved = resolveActivityExpenseAmount(e, monthlySalaryRuns);
+    return sum + resolved.amount;
+  }, 0);
+
+  // نقدية الدرج الحالية المتوقعة من نفس مصدر الحقيقة الموحد لـ /drawer و /closing/daily (دون تكرار رصيد الافتتاح)
+  const activeDrawerDate = activeDrawer ? toShopDateKey(activeDrawer.openedAt, shopTimezone) : null;
+  const unifiedDrawerCash =
+    activeDrawer && activeDrawerDate
+      ? computeDailyClosePreview({
+          closeDate: activeDrawerDate,
+          timeZone: shopTimezone,
+          openingCash: activeDrawer.openingCash,
+          drawerSessions,
+          ownerWithdrawals,
+          salesInvoices,
+          salesReturns,
+          onlineOrders,
+          shippingSettlements,
+          expenses,
+          supplierPayments,
+          employeeTransactions,
+          closingAdjustments,
+        })
+      : null;
+  const currentDrawerCash = unifiedDrawerCash ? unifiedDrawerCash.expectedCash : 0;
 
   // 1. التنبيهات الذكية
   const lowStockProducts = products.filter((p) => p.currentStock <= p.minStockAlert);
@@ -65,7 +124,7 @@ export default function HomePage() {
   const owedSuppliers = suppliers.filter((s) => s.owedBalance > 0);
   const totalSuppliersOwed = owedSuppliers.reduce((sum, s) => sum + s.owedBalance, 0);
 
-  // آخر العمليات
+  // آخر العمليات (قيد المرتبات المعتمد يعرض إجمالي الراتب الكامل من نفس مصدر قائمة الدخل)
   const recentActivities = [
     ...salesInvoices.slice(0, 5).map((inv) => ({
       id: inv.id,
@@ -75,14 +134,21 @@ export default function HomePage() {
       type: 'sale',
       time: inv.createdAt,
     })),
-    ...expenses.slice(0, 3).map((exp) => ({
-      id: exp.id,
-      title: `مصروف: ${exp.category}`,
-      subtitle: exp.type === 'fixed' ? 'مصروف ثابت' : 'مصروف متغير',
-      amount: exp.amount,
-      type: 'expense',
-      time: exp.createdAt,
-    })),
+    ...expenses.slice(0, 3).map((exp) => {
+      const resolved = resolveActivityExpenseAmount(exp, monthlySalaryRuns);
+      return {
+        id: exp.id,
+        title: `مصروف: ${exp.category}`,
+        subtitle: resolved.isApprovedSalaryRun
+          ? 'مسير مرتبات معتمد (إجمالي الراتب)'
+          : exp.type === 'fixed'
+          ? 'مصروف ثابت'
+          : 'مصروف متغير',
+        amount: resolved.amount,
+        type: 'expense',
+        time: exp.createdAt,
+      };
+    }),
   ]
     .sort((a, b) => new Date(b.time).getTime() - new Date(a.time).getTime())
     .slice(0, 6);
@@ -458,6 +524,7 @@ export default function HomePage() {
                       </td>
                       <td className="px-5 py-3.5 text-label text-ink-muted whitespace-nowrap">
                         {new Date(act.time).toLocaleTimeString('ar-EG', {
+                          timeZone: shopTimezone,
                           hour: '2-digit',
                           minute: '2-digit',
                         })}

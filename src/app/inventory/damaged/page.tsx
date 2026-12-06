@@ -19,17 +19,15 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { formatCurrency } from '@/lib/formatters';
+import { getShopCurrentMonthKey, getShopTodayDateKey } from '@/lib/timezone';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export default function DamagedInventoryPage() {
-  const { products, damagedItems, addDamagedItem, can, isInitialLoading } = useShop();
+  const { products, damagedItems, addDamagedItem, can, isInitialLoading, shopTimezone, ownerName } = useShop();
   const canViewCost = can('finance.view_cost_profit');
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedMonth, setSelectedMonth] = useState(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  });
+  const [selectedMonth, setSelectedMonth] = useState(() => getShopCurrentMonthKey(shopTimezone));
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [formData, setFormData] = useState<{
@@ -48,7 +46,7 @@ export default function DamagedInventoryPage() {
     quantity: 1,
     unitCost: 0,
     reason: 'كسر أثناء النسخ أو التجربة',
-    date: new Date().toISOString().split('T')[0],
+    date: getShopTodayDateKey(shopTimezone),
     notes: '',
   });
 
@@ -65,16 +63,16 @@ export default function DamagedInventoryPage() {
     return matchesMonth && matchesSearch;
   });
 
-  const currentMonthStr = `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, '0')}`;
+  const currentMonthStr = getShopCurrentMonthKey(shopTimezone);
   const thisMonthLosses = damagedItems
     .filter((d) => d.date.startsWith(currentMonthStr))
-    .reduce((sum, d) => sum + d.totalLoss, 0);
+    .reduce((sum, d) => sum + Math.abs(d.totalLoss), 0);
 
   const thisMonthPieces = damagedItems
     .filter((d) => d.date.startsWith(currentMonthStr))
     .reduce((sum, d) => sum + d.quantity, 0);
 
-  const allTimeLosses = damagedItems.reduce((sum, d) => sum + d.totalLoss, 0);
+  const allTimeLosses = damagedItems.reduce((sum, d) => sum + Math.abs(d.totalLoss), 0);
 
   const handleOpenAdd = () => {
     setFormData({
@@ -84,7 +82,7 @@ export default function DamagedInventoryPage() {
       quantity: 1,
       unitCost: products[0] ? products[0].costPrice + products[0].extraCost : 0,
       reason: 'كسر أثناء النسخ أو التجربة',
-      date: new Date().toISOString().split('T')[0],
+      date: getShopTodayDateKey(shopTimezone),
       notes: '',
     });
     setIsAddModalOpen(true);
@@ -137,7 +135,7 @@ export default function DamagedInventoryPage() {
             <span>سجل الهالك والتوالف وفاقد المخزون</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا كريم - تسجيل التوالف يخفض المخزون ويحسب خسارة بالتكلفة لضبط الأرباح الصافية
+            أهلًا يا {ownerName} - تسجيل التوالف يخفض المخزون ويحسب خسارة بالتكلفة لضبط الأرباح الصافية
           </p>
         </div>
 
@@ -305,7 +303,7 @@ export default function DamagedInventoryPage() {
                       {formatCurrency(item.unitCost)}
                     </td>
                     <td className="p-3 sm:p-4 text-center font-mono font-black text-danger-text">
-                      -{formatCurrency(item.totalLoss)}
+                      {formatCurrency(Math.abs(item.totalLoss))}
                     </td>
                     <td className="p-3 sm:p-4">
                       <Badge variant="danger" className="text-[11px]">

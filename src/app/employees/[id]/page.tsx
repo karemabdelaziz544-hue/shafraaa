@@ -33,6 +33,7 @@ import { Button, type SaveButtonState } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { TablePageSkeleton } from '@/components/ui/skeleton';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { getShopTodayDateKey } from '@/lib/timezone';
 
 const TX_TYPES: EmployeeTransactionType[] = [
   'advance',
@@ -52,10 +53,11 @@ export default function EmployeeDetailPage() {
     deleteEmployeeTransaction,
     can,
     isInitialLoading,
+    shopTimezone,
   } = useShop();
 
   const canManage = can('employees.manage');
-  const currentMonth = useMemo(() => getCurrentMonthKey(), []);
+  const currentMonth = useMemo(() => getCurrentMonthKey(shopTimezone), [shopTimezone]);
   const currentMonthLabel = useMemo(() => formatMonthArabic(currentMonth), [currentMonth]);
 
   const [monthFilter, setMonthFilter] = useState<string>('all');
@@ -64,7 +66,7 @@ export default function EmployeeDetailPage() {
   // نافذة إضافة حركة
   const [isTxModalOpen, setIsTxModalOpen] = useState(false);
   const [txType, setTxType] = useState<EmployeeTransactionType>('advance');
-  const [txDate, setTxDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [txDate, setTxDate] = useState(() => getShopTodayDateKey(shopTimezone));
   const [txAmount, setTxAmount] = useState('');
   const [txNote, setTxNote] = useState('');
   const [confirmNegative, setConfirmNegative] = useState(false);
@@ -157,7 +159,7 @@ export default function EmployeeDetailPage() {
 
   const openTxModal = () => {
     setTxType('advance');
-    setTxDate(new Date().toISOString().split('T')[0]);
+    setTxDate(getShopTodayDateKey(shopTimezone));
     setTxAmount('');
     setTxNote('');
     setConfirmNegative(false);

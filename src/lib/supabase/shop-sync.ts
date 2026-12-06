@@ -84,9 +84,12 @@ export async function uploadInvoicePhotoToStorage(
   }
 }
 
+import { DEFAULT_SHOP_TIMEZONE } from '@/lib/timezone';
+
 export interface LoadedShopPayload {
   shopId: string;
   shopName: string;
+  shopTimezone: string;
   ownerName: string;
   currentUserName: string;
   userRole: RoleKey;
@@ -130,7 +133,7 @@ export async function loadShopDataFromSupabase(
 ): Promise<LoadShopResult> {
   const { data: profile, error: profError } = await supabase
     .from('profiles')
-    .select('id, shop_id, full_name, role, is_active, shops(name, owner_name, session_timeout_minutes)')
+    .select('id, shop_id, full_name, role, is_active, shops(*)')
     .eq('id', userId)
     .maybeSingle();
 
@@ -160,6 +163,8 @@ export async function loadShopDataFromSupabase(
   const shopId = profile.shop_id as string;
   const shopRow = Array.isArray(profile.shops) ? profile.shops[0] : profile.shops;
   const shopName = (shopRow as { name?: string } | null)?.name || 'محل شفرة';
+  const shopTimezone =
+    ((shopRow as { timezone?: string } | null)?.timezone || '').trim() || DEFAULT_SHOP_TIMEZONE;
   const currentUserName = profile.full_name || 'المستخدم';
   const sessionTimeoutMinutes = Number(
     (shopRow as { session_timeout_minutes?: number } | null)?.session_timeout_minutes || 120
@@ -1061,6 +1066,7 @@ export async function loadShopDataFromSupabase(
     payload: {
       shopId,
       shopName,
+      shopTimezone,
       ownerName,
       currentUserName,
       userRole,

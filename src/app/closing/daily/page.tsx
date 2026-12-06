@@ -51,12 +51,13 @@ export default function DailyClosePage() {
     userRole,
     can,
     isInitialLoading,
+    shopTimezone,
   } = useShop();
 
   const canManage = can('closing.manage');
   const isOwner = userRole === 'admin';
 
-  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateKey());
+  const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateKey(shopTimezone));
   const [countedCashInput, setCountedCashInput] = useState<string>('');
   const [closeNote, setCloseNote] = useState<string>('');
   const [closeSaveState, setCloseSaveState] = useState<SaveButtonState>('idle');
@@ -114,6 +115,7 @@ export default function DailyClosePage() {
     () =>
       computeDailyClosePreview({
         closeDate: selectedDate,
+        timeZone: shopTimezone,
         drawerSessions,
         ownerWithdrawals,
         salesInvoices,
@@ -127,6 +129,7 @@ export default function DailyClosePage() {
       }),
     [
       selectedDate,
+      shopTimezone,
       drawerSessions,
       ownerWithdrawals,
       salesInvoices,
@@ -365,7 +368,7 @@ export default function DailyClosePage() {
       {/* شريط حالة اليوم (مقفل / مفتوح / أعيد فتحه) */}
       {isClosed && existingClose ? (
         (() => {
-          const todayKey = getTodayDateKey();
+          const todayKey = getTodayDateKey(shopTimezone);
           const isSelectedToday = selectedDate === todayKey;
           const isTodayClosed = dailyCloses.some((d) => d.closeDate === todayKey && d.status === 'closed');
           const canReopenThisDay = (isOwner || (isSelectedToday && canManage)) && !isMonthClosed;
@@ -981,7 +984,7 @@ export default function DailyClosePage() {
       <Dialog
         isOpen={isAdjOpen}
         onClose={() => setIsAdjOpen(false)}
-        title={`تسجيل قيد تصحيح بتاريخ اليوم (${getTodayDateKey()})`}
+        title={`تسجيل قيد تصحيح بتاريخ اليوم (${getTodayDateKey(shopTimezone)})`}
         description={`إشارة إلى اليوم المغلق ${selectedDate} — لا يغير لقطة اليوم المغلق ويُثبت في حسابات اليوم الحالي.`}
         maxWidth="md"
       >

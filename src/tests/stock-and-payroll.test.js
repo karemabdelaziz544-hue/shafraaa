@@ -4,8 +4,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ts = require('typescript');
 
+const moduleCache = new Map();
 function loadTsModule(relPath) {
-  const fullPath = path.join(process.cwd(), relPath);
+  const fullPath = path.isAbsolute(relPath) ? relPath : path.join(process.cwd(), relPath);
+  if (moduleCache.has(fullPath)) return moduleCache.get(fullPath).exports;
   const src = fs.readFileSync(fullPath, 'utf8');
   const transpiled = ts.transpileModule(src, {
     compilerOptions: {
@@ -15,8 +17,20 @@ function loadTsModule(relPath) {
     },
   });
   const mod = { exports: {} };
+  moduleCache.set(fullPath, mod);
+  const customRequire = (spec) => {
+    if (spec.startsWith('@/')) {
+      const target = path.join(process.cwd(), 'src', spec.slice(2) + '.ts');
+      if (fs.existsSync(target)) return loadTsModule(target);
+    }
+    if (spec.startsWith('./') || spec.startsWith('../')) {
+      const target = path.resolve(path.dirname(fullPath), spec + '.ts');
+      if (fs.existsSync(target)) return loadTsModule(target);
+    }
+    return require(spec);
+  };
   const fn = new Function('require', 'module', 'exports', transpiled.outputText);
-  fn(require, mod, mod.exports);
+  fn(customRequire, mod, mod.exports);
   return mod.exports;
 }
 

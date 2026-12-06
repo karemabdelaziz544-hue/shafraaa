@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { getShopTodayDateKey } from '@/lib/timezone';
 
 export default function SettingsPage() {
   const {
@@ -82,7 +83,7 @@ export default function SettingsPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `نسخة_احتياطية_${shopName.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}.json`;
+    a.download = `نسخة_احتياطية_${shopName.replace(/\s+/g, '_')}_${getShopTodayDateKey()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };

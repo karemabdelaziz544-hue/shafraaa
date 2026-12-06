@@ -1,5 +1,11 @@
 import type { StockMovement } from '@/lib/stock-ledger';
 import type { Employee, EmployeeTransaction } from '@/lib/payroll';
+import {
+  DEFAULT_SHOP_TIMEZONE,
+  getShopTodayDateKey,
+  toShopDateKey,
+  toShopMonthKey,
+} from '@/lib/timezone';
 
 export type ExpenseCostType = 'fixed' | 'variable';
 
@@ -239,8 +245,59 @@ export const DEFAULT_EXPENSE_CATEGORIES: Omit<ExpenseCategory, 'id'>[] = [
 
 export const round2 = (n: number): number => Number((Number.isFinite(n) ? n : 0).toFixed(2));
 
-export function getTodayDateKey(): string {
-  return new Date().toISOString().slice(0, 10);
+export function getTodayDateKey(timeZone: string = DEFAULT_SHOP_TIMEZONE): string {
+  return getShopTodayDateKey(timeZone);
+}
+
+/**
+ * استخراج تكلفة المرتبات الإجمالية المجمّدة لمسير مرتبات معتمد (مصدر واحد لقائمة الدخل وآخر العمليات).
+ * إذا كان totalGrossSalary المجمّد يساوي صفراً (مسير قديم قبل Migration 13) نرجع تلقائياً لمجموع رواتب البنود.
+ */
+export function resolveApprovedRunGrossSalary(run: MonthlySalaryRun | null | undefined): number {
+  if (!run) return 0;
+  let frozenGross = round2(Number(run.totalGrossSalary || 0));
+  if (frozenGross <= 0 && Array.isArray(run.items) && run.items.length > 0) {
+    frozenGross = round2(
+      run.items.reduce((sum, item) => {
+        const itemGross = Number(item.monthlySalary || 0);
+        if (itemGross > 0) return sum + itemGross;
+        const derived =
+          Number(item.computedNet || 0) +
+          Number(item.alreadyPaidAmount || 0) +
+          Number(item.advancesAmount || 0);
+        return sum + Math.max(0, derived);
+      }, 0)
+    );
+  }
+  return frozenGross;
+}
+
+/**
+ * تحديد قيمة بند المصروف المعروض في النشاط الأخير (يستخدم إجمالي الراتب المجمّد لمسير المرتبات المعتمد
+ * بدلاً من صافي المتبقي حتى يطابق قائمة الدخل من مصدر واحد).
+ */
+export function resolveActivityExpenseAmount(
+  expense: { amount: number; salaryRunId?: string | null; salaryRunMonth?: string | null },
+  salaryRuns: MonthlySalaryRun[] = []
+): { amount: number; isApprovedSalaryRun: boolean } {
+  if (expense.salaryRunId || expense.salaryRunMonth) {
+    const matchedRun = salaryRuns.find(
+      (r) =>
+        r.status === 'approved' &&
+        ((expense.salaryRunId && r.id === expense.salaryRunId) ||
+          (expense.salaryRunMonth && r.monthKey === expense.salaryRunMonth))
+    );
+    if (matchedRun) {
+      return {
+        amount: resolveApprovedRunGrossSalary(matchedRun),
+        isApprovedSalaryRun: true,
+      };
+    }
+  }
+  return {
+    amount: round2(Number(expense.amount || 0)),
+    isApprovedSalaryRun: false,
+  };
 }
 
 /**
@@ -467,11 +524,13 @@ export function computeDailyClosePreview(params: {
   }>;
   employeeTransactions: EmployeeTransaction[];
   closingAdjustments: ClosingAdjustment[];
+  timeZone?: string;
 }): DailyClosePreview {
-  const day = params.closeDate;
+  const tz = params.timeZone || DEFAULT_SHOP_TIMEZONE;
+  const day = toShopDateKey(params.closeDate, tz);
 
-  // مصدر نقدية واحد موحد مع الدرج: رصيد الافتتاح + سداد ديون العملاء نقداً من جلسة/جلسات نفس اليوم
-  const dayDrawers = (params.drawerSessions || []).filter((d) => d.openedAt.slice(0, 10) === day);
+  // مصدر نقدية واحد موحد مع الدرج: رصيد الافتتاح + سداد ديون العملاء نقداً من جلسة/جلسات نفس اليوم (بتوقيت المحل)
+  const dayDrawers = (params.drawerSessions || []).filter((d) => toShopDateKey(d.openedAt, tz) === day);
   const openingCash = round2(
     params.openingCash !== undefined
       ? Number(params.openingCash || 0)
@@ -484,23 +543,23 @@ export function computeDailyClosePreview(params: {
   );
   const cashWithdrawals = round2(
     (params.ownerWithdrawals || [])
-      .filter((w) => w.date === day && w.paymentMethod === 'cash')
+      .filter((w) => toShopDateKey(w.date, tz) === day && w.paymentMethod === 'cash')
       .reduce((s, w) => s + Number(w.amount || 0), 0)
   );
 
   const dayPosInvoices = params.salesInvoices.filter(
-    (inv) => inv.createdAt.slice(0, 10) === day && inv.status !== 'cancelled'
+    (inv) => toShopDateKey(inv.createdAt, tz) === day && inv.status !== 'cancelled'
   );
-  const dayPosReturns = params.salesReturns.filter((r) => r.createdAt.slice(0, 10) === day);
+  const dayPosReturns = params.salesReturns.filter((r) => toShopDateKey(r.createdAt, tz) === day);
 
   const dayOnlineActive = params.onlineOrders.filter(
-    (o) => o.createdAt.slice(0, 10) === day && o.status !== 'cancelled'
+    (o) => toShopDateKey(o.createdAt, tz) === day && o.status !== 'cancelled'
   );
   const dayOnlineDelivered = params.onlineOrders.filter(
-    (o) => o.status === 'delivered' && (o.deliveredAt || o.createdAt).slice(0, 10) === day
+    (o) => o.status === 'delivered' && toShopDateKey(o.deliveredAt || o.createdAt, tz) === day
   );
   const dayOnlineCancelled = params.onlineOrders.filter(
-    (o) => o.status === 'cancelled' && (o.cancelledAt || o.createdAt).slice(0, 10) === day
+    (o) => o.status === 'cancelled' && toShopDateKey(o.cancelledAt || o.createdAt, tz) === day
   );
 
   const posOrderCount = dayPosInvoices.length;
@@ -1057,8 +1116,9 @@ export interface PeriodPnLResult {
  *   بحيث لا يظهر أي راتب قبل الاعتماد ولا تضيع السلف ولا تتكرر أي دفعة تُسجَّل بعد الاعتماد.
  */
 export function computePeriodPnL(params: {
-  periodMode: 'month' | 'year' | 'all';
-  periodKey: string; // YYYY-MM when month, YYYY when year, '' when all
+  periodMode: 'day' | 'month' | 'year' | 'all';
+  periodKey: string; // YYYY-MM-DD when day, YYYY-MM when month, YYYY when year, '' when all
+  timeZone?: string;
   products: Array<{
     id: string;
     name: string;
@@ -1102,10 +1162,13 @@ export function computePeriodPnL(params: {
   salaryRuns?: MonthlySalaryRun[];
 }): PeriodPnLResult {
   const { periodMode, periodKey } = params;
+  const tz = params.timeZone || DEFAULT_SHOP_TIMEZONE;
   const matchesPeriod = (dateOrIso: string): boolean => {
     if (periodMode === 'all') return true;
-    if (periodMode === 'month') return (dateOrIso || '').startsWith(periodKey);
-    return (dateOrIso || '').startsWith(periodKey.slice(0, 4));
+    if (!dateOrIso) return false;
+    if (periodMode === 'day') return toShopDateKey(dateOrIso, tz) === periodKey;
+    if (periodMode === 'month') return toShopMonthKey(dateOrIso, tz) === periodKey;
+    return toShopMonthKey(dateOrIso, tz).startsWith(periodKey.slice(0, 4));
   };
 
   const productMap = new Map(params.products.map((p) => [p.id, p]));
@@ -1303,20 +1366,7 @@ export function computePeriodPnL(params: {
   for (const run of approvedRunsInPeriod) {
     const frozenAlreadyPaid = round2(Number(run.totalAlreadyPaid || 0));
     const frozenNetPayable = round2(Number(run.totalNetPayable || 0));
-    let frozenGrossSalary = round2(Number(run.totalGrossSalary || 0));
-    if (frozenGrossSalary <= 0 && Array.isArray(run.items) && run.items.length > 0) {
-      frozenGrossSalary = round2(
-        run.items.reduce((sum, item) => {
-          const itemGross = Number(item.monthlySalary || 0);
-          if (itemGross > 0) return sum + itemGross;
-          const derived =
-            Number(item.computedNet || 0) +
-            Number(item.alreadyPaidAmount || 0) +
-            Number(item.advancesAmount || 0);
-          return sum + Math.max(0, derived);
-        }, 0)
-      );
-    }
+    const frozenGrossSalary = resolveApprovedRunGrossSalary(run);
     salaryAlreadyPaidTotal = round2(salaryAlreadyPaidTotal + frozenAlreadyPaid);
     salaryRunApprovedTotal = round2(salaryRunApprovedTotal + frozenNetPayable);
     if (frozenGrossSalary > 0) {
@@ -1430,9 +1480,11 @@ export function computeMonthlyClosePreview(params: {
   employees: Employee[];
   employeeTransactions: EmployeeTransaction[];
   salaryRuns?: MonthlySalaryRun[];
+  timeZone?: string;
 }): MonthlyClosePreview {
+  const tz = params.timeZone || DEFAULT_SHOP_TIMEZONE;
   const monthKey = params.monthKey;
-  const todayKey = params.todayKey || getTodayDateKey();
+  const todayKey = params.todayKey || getTodayDateKey(tz);
 
   // 1. الأيام المفتوحة في الشهر
   const trackedDays = getDaysInMonthUpToCutoff(monthKey, todayKey);
@@ -1447,6 +1499,7 @@ export function computeMonthlyClosePreview(params: {
   const pnl = computePeriodPnL({
     periodMode: 'month',
     periodKey: monthKey,
+    timeZone: tz,
     products: params.products,
     salesInvoices: params.salesInvoices,
     salesReturns: params.salesReturns,

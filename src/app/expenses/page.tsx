@@ -21,6 +21,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { formatCurrency, formatArabicDate } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { getShopCurrentMonthKey, getShopTodayDateKey } from '@/lib/timezone';
 
 export default function ExpensesPage() {
   const {
@@ -39,6 +40,7 @@ export default function ExpensesPage() {
     isDateLocked,
     can,
     isInitialLoading,
+    shopTimezone,
   } = useShop();
 
   const canManage = can('expenses.create');
@@ -48,7 +50,7 @@ export default function ExpensesPage() {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   const [filterType, setFilterType] = useState<'all' | 'fixed' | 'variable'>('all');
-  const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [selectedMonth, setSelectedMonth] = useState(() => getShopCurrentMonthKey(shopTimezone));
 
   // نموذج إضافة / تعديل مصروف
   const [formData, setFormData] = useState<{
@@ -63,7 +65,7 @@ export default function ExpensesPage() {
     category: 'تغليف',
     amount: 0,
     paymentMethod: 'cash',
-    date: new Date().toISOString().split('T')[0],
+    date: getShopTodayDateKey(shopTimezone),
     notes: '',
   });
 
@@ -101,7 +103,7 @@ export default function ExpensesPage() {
     if (isInitialLoading || autoPostedRef.current || !canManage) return;
     if (recurringExpenseTemplates.length === 0) return;
     autoPostedRef.current = true;
-    const todayKey = new Date().toISOString().slice(0, 10);
+    const todayKey = getShopTodayDateKey(shopTimezone);
     const curMonth = todayKey.slice(0, 7);
     const todayDay = Number(todayKey.slice(8, 10));
     const hasDue = recurringExpenseTemplates.some(
@@ -110,7 +112,7 @@ export default function ExpensesPage() {
     if (hasDue) {
       void postDueRecurringExpenses();
     }
-  }, [isInitialLoading, canManage, recurringExpenseTemplates, postDueRecurringExpenses]);
+  }, [isInitialLoading, canManage, recurringExpenseTemplates, postDueRecurringExpenses, shopTimezone]);
 
   const activeCategories = useMemo(
     () => expenseCategories.filter((c) => c.isActive),
@@ -141,7 +143,7 @@ export default function ExpensesPage() {
       category: firstVar?.name || 'أخرى',
       amount: 0,
       paymentMethod: 'cash',
-      date: new Date().toISOString().split('T')[0],
+      date: getShopTodayDateKey(shopTimezone),
       notes: '',
     });
     setIsAddModalOpen(true);

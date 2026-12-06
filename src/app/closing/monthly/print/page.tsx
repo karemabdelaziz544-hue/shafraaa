@@ -15,6 +15,7 @@ import { ICON_TOKENS } from '@/lib/design-tokens';
 export default function PrintableMonthlyReportPage() {
   const {
     shopName,
+    shopTimezone,
     ownerName,
     products,
     suppliers,
@@ -32,7 +33,7 @@ export default function PrintableMonthlyReportPage() {
     monthlySalaryRuns,
   } = useShop();
 
-  const [monthKey, setMonthKey] = useState<string>(() => getCurrentMonthKey());
+  const [monthKey, setMonthKey] = useState<string>(() => getCurrentMonthKey(shopTimezone));
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -58,6 +59,7 @@ export default function PrintableMonthlyReportPage() {
     () =>
       computeMonthlyClosePreview({
         monthKey,
+        timeZone: shopTimezone,
         dailyCloses,
         products,
         salesInvoices,
@@ -74,6 +76,7 @@ export default function PrintableMonthlyReportPage() {
       }),
     [
       monthKey,
+      shopTimezone,
       dailyCloses,
       products,
       salesInvoices,

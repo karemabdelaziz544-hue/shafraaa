@@ -28,6 +28,8 @@ import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export default function InventoryPage() {
   const {
+    ownerName,
+    shopTimezone,
     products,
     stockMovements,
     physicalCounts,
@@ -92,7 +94,7 @@ export default function InventoryPage() {
             <span>المخزون والجرد الفعلي وقيمة البضاعة</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا كريم - معادلة المخزون الصارمة: رصيد أول + مشتريات - مبيعات + مرتجع سليم - توالف
+            أهلًا يا {ownerName} - معادلة المخزون الصارمة: رصيد أول + مشتريات - مبيعات + مرتجع سليم - توالف
           </p>
         </div>
 
@@ -189,6 +191,7 @@ export default function InventoryPage() {
                   <th className="p-3 sm:p-4">القسم</th>
                   <th className="p-3 sm:p-4 text-center">إجمالي الوارد</th>
                   <th className="p-3 sm:p-4 text-center">الكمية المباعة</th>
+                  <th className="p-3 sm:p-4 text-center">الهالك / التالف</th>
                   <th className="p-3 sm:p-4 text-center">الرصيد الحالي</th>
                   {canViewCost && <th className="p-3 sm:p-4">سعر التكلفة</th>}
                   {canViewCost && <th className="p-3 sm:p-4">قيمة الرصيد بالتكلفة</th>}
@@ -204,6 +207,7 @@ export default function InventoryPage() {
                   const summary = stockSummaryByProduct.get(p.id);
                   const totalReceived = summary ? summary.totalIn : p.openingStock;
                   const totalSold = summary ? summary.totalSold : 0;
+                  const totalDamaged = summary ? summary.totalDamaged : 0;
 
                   return (
                     <tr key={p.id} className="hover:bg-surface-alt/60 transition-colors">
@@ -224,6 +228,9 @@ export default function InventoryPage() {
                       </td>
                       <td className="p-3 sm:p-4 text-center font-mono font-bold text-info">
                         {formatNumber(totalSold)}
+                      </td>
+                      <td className="p-3 sm:p-4 text-center font-mono font-bold text-danger-text">
+                        {totalDamaged > 0 ? `-${formatNumber(totalDamaged)}` : formatNumber(0)}
                       </td>
                       <td className="p-3 sm:p-4 text-center font-mono font-black text-ink-strong">
                         {formatNumber(p.currentStock)} {p.unit}
@@ -300,7 +307,10 @@ export default function InventoryPage() {
                       {count.notes && <p className="text-xs text-ink-muted mt-0.5">{count.notes}</p>}
                       {count.approvedAt && (
                         <p className="text-[11px] text-success font-semibold mt-1">
-                          اعتمدها: {count.approvedBy} في {new Date(count.approvedAt).toLocaleDateString('ar-EG')}
+                          اعتمدها: {count.approvedBy} في{' '}
+                          {new Date(count.approvedAt).toLocaleDateString('ar-EG', {
+                            timeZone: shopTimezone,
+                          })}
                         </p>
                       )}
                     </div>
@@ -366,6 +376,7 @@ export default function InventoryPage() {
                             <th className="p-2.5">الصنف</th>
                             <th className="p-2.5 text-center">إجمالي الوارد</th>
                             <th className="p-2.5 text-center">المباع</th>
+                            <th className="p-2.5 text-center">التالف</th>
                             <th className="p-2.5 text-center">الرصيد الحالي / النظام</th>
                             <th className="p-2.5 text-center">العدد الفعلي</th>
                             <th className="p-2.5 text-center">الفارق</th>
@@ -386,6 +397,11 @@ export default function InventoryPage() {
                                 </td>
                                 <td className="p-2.5 text-center font-mono text-info font-bold">
                                   {formatNumber(sum?.totalSold || 0)}
+                                </td>
+                                <td className="p-2.5 text-center font-mono text-danger-text font-bold">
+                                  {(sum?.totalDamaged || 0) > 0
+                                    ? `-${formatNumber(sum?.totalDamaged || 0)}`
+                                    : formatNumber(0)}
                                 </td>
                                 <td className="p-2.5 text-center font-mono text-ink-strong">
                                   {formatNumber(it.systemStock)}
@@ -444,6 +460,7 @@ export default function InventoryPage() {
                     <th className="p-2.5">الصنف</th>
                     <th className="p-2.5 text-center">إجمالي الوارد</th>
                     <th className="p-2.5 text-center">المباع</th>
+                    <th className="p-2.5 text-center">التالف</th>
                     <th className="p-2.5 text-center">الرصيد الحالي</th>
                     <th className="p-2.5 text-center w-28">العدد الفعلي</th>
                     <th className="p-2.5 text-center">الفارق</th>
@@ -467,6 +484,11 @@ export default function InventoryPage() {
                         </td>
                         <td className="p-2.5 text-center font-mono font-bold text-info">
                           {formatNumber(summary?.totalSold ?? 0)}
+                        </td>
+                        <td className="p-2.5 text-center font-mono font-bold text-danger-text">
+                          {(summary?.totalDamaged ?? 0) > 0
+                            ? `-${formatNumber(summary?.totalDamaged ?? 0)}`
+                            : formatNumber(0)}
                         </td>
                         <td className="p-2.5 text-center font-mono font-bold text-ink-strong">
                           {formatNumber(p.currentStock)}

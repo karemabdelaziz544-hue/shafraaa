@@ -29,6 +29,7 @@ import { Button, type SaveButtonState } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { TablePageSkeleton } from '@/components/ui/skeleton';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { getShopTodayDateKey } from '@/lib/timezone';
 
 export default function EmployeesListPage() {
   const {
@@ -38,10 +39,11 @@ export default function EmployeesListPage() {
     updateEmployee,
     can,
     isInitialLoading,
+    shopTimezone,
   } = useShop();
 
   const canManage = can('employees.manage');
-  const currentMonth = useMemo(() => getCurrentMonthKey(), []);
+  const currentMonth = useMemo(() => getCurrentMonthKey(shopTimezone), [shopTimezone]);
   const currentMonthLabel = useMemo(() => formatMonthArabic(currentMonth), [currentMonth]);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -57,7 +59,7 @@ export default function EmployeesListPage() {
     phone: '',
     role: 'موظف مبيعات',
     salary: 0,
-    startDate: new Date().toISOString().split('T')[0],
+    startDate: getShopTodayDateKey(shopTimezone),
     paydayDay: 1,
     active: true,
     note: '',
@@ -116,7 +118,7 @@ export default function EmployeesListPage() {
       phone: '',
       role: 'موظف مبيعات',
       salary: 0,
-      startDate: new Date().toISOString().split('T')[0],
+      startDate: getShopTodayDateKey(shopTimezone),
       paydayDay: 1,
       active: true,
       note: '',

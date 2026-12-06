@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
 import { computeDailyClosePreview } from '@/lib/closing';
+import { toShopDateKey } from '@/lib/timezone';
 import { Button, SaveButtonState } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -22,6 +23,7 @@ import { ICON_TOKENS } from '@/lib/design-tokens';
 export default function DrawerPage() {
   const {
     ownerName,
+    shopTimezone,
     activeDrawer,
     drawerSessions,
     salesInvoices,
@@ -49,12 +51,13 @@ export default function DrawerPage() {
   const [drawerSaveState, setDrawerSaveState] = useState<SaveButtonState>('idle');
   const drawerLockRef = useRef(false);
 
-  // مصدر نقدية واحد موحد مع الإقفال اليومي لنفس اليوم (يشمل سلف/رواتب الموظفين وتسويات الشحن والمسحوبات)
-  const activeDrawerDate = activeDrawer ? activeDrawer.openedAt.slice(0, 10) : null;
+  // مصدر نقدية واحد موحد مع الإقفال اليومي لنفس اليوم (بتوقيت المحل، شامل كل البنود)
+  const activeDrawerDate = activeDrawer ? toShopDateKey(activeDrawer.openedAt, shopTimezone) : null;
   const unifiedCash = useMemo(() => {
     if (!activeDrawer || !activeDrawerDate) return null;
     return computeDailyClosePreview({
       closeDate: activeDrawerDate,
+      timeZone: shopTimezone,
       openingCash: activeDrawer.openingCash,
       drawerSessions,
       ownerWithdrawals,
@@ -70,6 +73,7 @@ export default function DrawerPage() {
   }, [
     activeDrawer,
     activeDrawerDate,
+    shopTimezone,
     drawerSessions,
     ownerWithdrawals,
     salesInvoices,
@@ -203,61 +207,131 @@ export default function DrawerPage() {
               </div>
             </div>
 
-            {/* تفاصيل معادلة الدرج الصارمة (موحدة بالكامل مع الإقفال اليومي) */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 pt-5 text-xs">
-              <div className="bg-abyssal/50 p-3 rounded-2xl border border-oatmeal/20">
-                <span className="text-oatmeal block mb-1">الرصيد الافتتاحي:</span>
-                <span className="text-base font-bold text-palladian font-mono">
+            {/* تفاصيل معادلة الدرج الصارمة (تفصيل كامل لكل بند وارد ومنصرف للتحقق المباشر من المجموع) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-5 text-xs">
+              <div className="bg-abyssal/50 p-3.5 rounded-2xl border border-oatmeal/20 space-y-2">
+                <span className="text-oatmeal block">الرصيد الافتتاحي:</span>
+                <span className="text-lg font-bold text-palladian font-mono block">
                   {formatCurrency(unifiedCash ? unifiedCash.openingCash : activeDrawer.openingCash)}
                 </span>
+                {unifiedCash && unifiedCash.adjustmentsCashDelta !== 0 && (
+                  <div className="pt-2 border-t border-oatmeal/15 flex items-center justify-between text-[11px] text-oatmeal">
+                    <span>تسويات نقدية:</span>
+                    <span className="font-mono font-bold text-palladian">
+                      {unifiedCash.adjustmentsCashDelta > 0 ? '+' : ''}
+                      {formatCurrency(unifiedCash.adjustmentsCashDelta)}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              <div className="bg-success-bg/20 p-3 rounded-2xl border border-success-border/40">
-                <span className="text-truffle-ink block mb-1">إجمالي الوارد كاش (+):</span>
-                <span className="text-base font-bold text-flame font-mono">
-                  +{formatCurrency(
-                    unifiedCash
-                      ? unifiedCash.totalCashIn
-                      : activeDrawer.cashSales + activeDrawer.cashDebtPayments
-                  )}
-                </span>
-                <span className="text-[10px] text-truffle-ink block mt-0.5">
-                  (مبيعات + سداد ديون + تسويات شحن)
-                </span>
+              <div className="bg-success-bg/20 p-3.5 rounded-2xl border border-success-border/40 space-y-2">
+                <div>
+                  <span className="text-truffle-ink block mb-0.5">إجمالي الوارد كاش (+):</span>
+                  <span className="text-lg font-bold text-flame font-mono">
+                    +{formatCurrency(
+                      unifiedCash
+                        ? unifiedCash.totalCashIn
+                        : activeDrawer.cashSales + activeDrawer.cashDebtPayments
+                    )}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-oatmeal/20 space-y-1 text-[11px] text-truffle-ink">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>المبيعات النقدية:</span>
+                    <span className="font-mono font-bold">
+                      {formatCurrency(unifiedCash ? unifiedCash.directCashCollected : activeDrawer.cashSales)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>سداد ديون العملاء:</span>
+                    <span className="font-mono font-bold">
+                      {formatCurrency(unifiedCash ? unifiedCash.cashDebtPayments : activeDrawer.cashDebtPayments)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>تسويات الشحن (كاش):</span>
+                    <span className="font-mono font-bold">
+                      {formatCurrency(unifiedCash ? unifiedCash.shippingSettlementsCash : 0)}
+                    </span>
+                  </div>
+                </div>
               </div>
 
-              <div className="bg-truffle p-3 rounded-2xl border border-truffle">
-                <span className="text-truffle-ink block mb-1">إجمالي المنصرف كاش (-):</span>
-                <span className="text-base font-bold text-truffle-ink font-mono">
-                  -{formatCurrency(
-                    unifiedCash
-                      ? unifiedCash.totalCashOut
-                      : activeDrawer.cashExpenses +
-                        activeDrawer.cashSupplierPayments +
-                        activeDrawer.cashReturns +
-                        activeDrawer.cashWithdrawals +
-                        (activeDrawer.cashEmployeePayments || 0)
-                  )}
-                </span>
-                <span className="text-[10px] text-truffle-ink block mt-0.5">
-                  (مصروفات + موردين + مرتجع + مسحوبات + موظفين:{' '}
-                  {formatCurrency(unifiedCash ? unifiedCash.employeeAdvances : activeDrawer.cashEmployeePayments || 0)})
-                </span>
+              <div className="bg-truffle p-3.5 rounded-2xl border border-truffle space-y-2">
+                <div>
+                  <span className="text-truffle-ink block mb-0.5">إجمالي المنصرف كاش (-):</span>
+                  <span className="text-lg font-bold text-truffle-ink font-mono">
+                    -{formatCurrency(
+                      unifiedCash
+                        ? unifiedCash.totalCashOut
+                        : activeDrawer.cashExpenses +
+                          activeDrawer.cashSupplierPayments +
+                          activeDrawer.cashReturns +
+                          activeDrawer.cashWithdrawals +
+                          (activeDrawer.cashEmployeePayments || 0)
+                    )}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-truffle-ink/20 space-y-1 text-[11px] text-truffle-ink">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>المصروفات النقدية:</span>
+                    <span className="font-mono font-bold">
+                      {formatCurrency(unifiedCash ? unifiedCash.expensesPaidCash : activeDrawer.cashExpenses)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>مدفوعات الموردين:</span>
+                    <span className="font-mono font-bold">
+                      {formatCurrency(unifiedCash ? unifiedCash.supplierPaymentsCash : activeDrawer.cashSupplierPayments)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>المرتجعات النقدية:</span>
+                    <span className="font-mono font-bold">
+                      {formatCurrency(unifiedCash ? unifiedCash.cashReturns : activeDrawer.cashReturns)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>مسحوبات المالك:</span>
+                    <span className="font-mono font-bold">
+                      {formatCurrency(unifiedCash ? unifiedCash.cashWithdrawals : activeDrawer.cashWithdrawals)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>سلف ورواتب الموظفين:</span>
+                    <span className="font-mono font-bold">
+                      {formatCurrency(unifiedCash ? unifiedCash.employeeAdvances : activeDrawer.cashEmployeePayments || 0)}
+                    </span>
+                  </div>
+                </div>
               </div>
 
-              <div className="bg-abyssal/45 p-3 rounded-2xl border border-flame/35">
-                <span className="text-oatmeal block mb-1">المحافظ وإنستاباي:</span>
-                <span className="text-base font-bold text-flame font-mono">
-                  {formatCurrency(
-                    unifiedCash
-                      ? unifiedCash.walletTotal + unifiedCash.instapayTotal
-                      : activeDrawer.walletTotal + activeDrawer.instapayTotal
-                  )}
-                </span>
-                <span className="text-[10px] text-oatmeal block mt-0.5">
-                  (محافظ: {unifiedCash ? unifiedCash.walletTotal : activeDrawer.walletTotal} | إنستاباي:{' '}
-                  {unifiedCash ? unifiedCash.instapayTotal : activeDrawer.instapayTotal})
-                </span>
+              <div className="bg-abyssal/45 p-3.5 rounded-2xl border border-flame/35 space-y-2">
+                <div>
+                  <span className="text-oatmeal block mb-0.5">المحافظ وإنستاباي (خارج الدرج):</span>
+                  <span className="text-lg font-bold text-flame font-mono">
+                    {formatCurrency(
+                      unifiedCash
+                        ? unifiedCash.walletTotal + unifiedCash.instapayTotal
+                        : activeDrawer.walletTotal + activeDrawer.instapayTotal
+                    )}
+                  </span>
+                </div>
+                <div className="pt-2 border-t border-oatmeal/15 space-y-1 text-[11px] text-oatmeal">
+                  <div className="flex items-center justify-between gap-2">
+                    <span>المحافظ الإلكترونية:</span>
+                    <span className="font-mono font-bold text-palladian">
+                      {formatCurrency(unifiedCash ? unifiedCash.walletTotal : activeDrawer.walletTotal)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>إنستاباي:</span>
+                    <span className="font-mono font-bold text-palladian">
+                      {formatCurrency(unifiedCash ? unifiedCash.instapayTotal : activeDrawer.instapayTotal)}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

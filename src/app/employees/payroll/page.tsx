@@ -30,6 +30,7 @@ import { Button, type SaveButtonState } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { TablePageSkeleton } from '@/components/ui/skeleton';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { getShopTodayDateKey } from '@/lib/timezone';
 
 interface PayrollRow {
   employee: Employee;
@@ -43,12 +44,13 @@ export default function MonthlyPayrollPage() {
     addEmployeeTransaction,
     can,
     isInitialLoading,
+    shopTimezone,
   } = useShop();
 
   const canManage = can('employees.manage');
   const canExport = can('export.data');
 
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey(shopTimezone));
   const [includeInactive, setIncludeInactive] = useState(false);
 
   // نافذة صرف الراتب (Mark as Paid)
@@ -118,8 +120,8 @@ export default function MonthlyPayrollPage() {
 
   const handleOpenPayDialog = (row: PayrollRow) => {
     const defaultDate =
-      selectedMonth === getCurrentMonthKey()
-        ? new Date().toISOString().split('T')[0]
+      selectedMonth === getCurrentMonthKey(shopTimezone)
+        ? getShopTodayDateKey(shopTimezone)
         : `${selectedMonth}-${String(Math.min(28, Math.max(1, row.employee.paydayDay))).padStart(2, '0')}`;
 
     setPayingRow(row);

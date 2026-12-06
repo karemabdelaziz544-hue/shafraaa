@@ -58,22 +58,35 @@ export function formatPercent(num: number | string | null | undefined): string {
   return `${Number(num).toFixed(1)}%`;
 }
 
-export function formatArabicDate(dateStr: string | Date | null | undefined): string {
+import { DEFAULT_SHOP_TIMEZONE } from './timezone';
+
+export function formatArabicDate(
+  dateStr: string | Date | null | undefined,
+  timeZone: string = DEFAULT_SHOP_TIMEZONE
+): string {
   if (!dateStr) return '';
-  const date = new Date(dateStr);
+  const date =
+    typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateStr.trim())
+      ? new Date(`${dateStr.trim()}T12:00:00Z`)
+      : new Date(dateStr);
   if (isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('ar-EG', {
+    timeZone,
     year: 'numeric',
     month: 'short',
     day: 'numeric',
   }).format(date);
 }
 
-export function formatArabicDateTime(dateStr: string | Date | null | undefined): string {
+export function formatArabicDateTime(
+  dateStr: string | Date | null | undefined,
+  timeZone: string = DEFAULT_SHOP_TIMEZONE
+): string {
   if (!dateStr) return '';
   const date = new Date(dateStr);
   if (isNaN(date.getTime())) return '';
   return new Intl.DateTimeFormat('ar-EG', {
+    timeZone,
     year: 'numeric',
     month: 'short',
     day: 'numeric',

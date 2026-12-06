@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Skeleton, FormReportSkeleton } from '@/components/ui/skeleton';
 import { AnimatedNumber } from '@/components/motion/animated-number';
 import { computePeriodPnL, round2 } from '@/lib/closing';
+import { getShopCurrentMonthKey, toShopDateKey, toShopMonthKey } from '@/lib/timezone';
 import { formatCurrency } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
@@ -48,12 +49,13 @@ export default function ReportsPage() {
     damagedItems,
     can,
     isInitialLoading,
+    shopTimezone,
   } = useShop();
   const canViewCost = can('finance.view_cost_profit');
   const canExport = can('export.data');
 
   const [selectedPeriod, setSelectedPeriod] = useState<'month' | 'year' | 'all'>('month');
-  const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [selectedMonth, setSelectedMonth] = useState(() => getShopCurrentMonthKey(shopTimezone));
 
   // مصدر حقيقة موحّد تماماً مع الإقفال الشهري وقائمة الدخل (يخصم المرتجعات والخصومات ويستخدم COGS المرجح والمرتبات المعتمدة فقط)
   const pnl = useMemo(
@@ -61,6 +63,7 @@ export default function ReportsPage() {
       computePeriodPnL({
         periodMode: selectedPeriod,
         periodKey: selectedMonth,
+        timeZone: shopTimezone,
         products,
         salesInvoices,
         salesReturns,
@@ -74,6 +77,7 @@ export default function ReportsPage() {
     [
       selectedPeriod,
       selectedMonth,
+      shopTimezone,
       products,
       salesInvoices,
       salesReturns,
@@ -93,8 +97,9 @@ export default function ReportsPage() {
   const filteredSales = salesInvoices.filter((inv) => {
     if (inv.status === 'cancelled') return false;
     if (selectedPeriod === 'all') return true;
-    if (selectedPeriod === 'month') return inv.createdAt.startsWith(selectedMonth);
-    return inv.createdAt.startsWith(selectedMonth.slice(0, 4));
+    const m = toShopMonthKey(inv.createdAt, shopTimezone);
+    if (selectedPeriod === 'month') return m === selectedMonth;
+    return m.startsWith(selectedMonth.slice(0, 4));
   });
 
   const filteredWithdrawals = ownerWithdrawals.filter((w) => {
@@ -146,12 +151,14 @@ export default function ReportsPage() {
 
   const last7Days: { date: string; label: string; total: number }[] = [];
   for (let i = 6; i >= 0; i--) {
-    const d = new Date();
-    d.setDate(d.getDate() - i);
-    const dateStr = d.toISOString().split('T')[0];
-    const dayLabel = d.toLocaleDateString('ar-EG', { weekday: 'short' });
+    const d = new Date(Date.now() - i * 86400000);
+    const dateStr = toShopDateKey(d, shopTimezone);
+    const dayLabel = d.toLocaleDateString('ar-EG', {
+      timeZone: shopTimezone,
+      weekday: 'short',
+    });
     const dayTotal = salesInvoices
-      .filter((inv) => inv.createdAt.startsWith(dateStr))
+      .filter((inv) => inv.status !== 'cancelled' && toShopDateKey(inv.createdAt, shopTimezone) === dateStr)
       .reduce((sum, inv) => sum + inv.totalAmount, 0);
     last7Days.push({ date: dateStr, label: dayLabel, total: dayTotal });
   }

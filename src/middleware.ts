@@ -10,6 +10,7 @@ import {
 
 const SKIP_PATHS = [
   '/login',
+  '/track',
   '/auth/callback',
   '/api/auth/',
   '/manifest.json',

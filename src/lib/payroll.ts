@@ -96,9 +96,10 @@ export const EMPLOYEE_TX_TYPE_META: Record<
   },
 };
 
-export function getCurrentMonthKey(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+import { DEFAULT_SHOP_TIMEZONE, getShopCurrentMonthKey } from './timezone';
+
+export function getCurrentMonthKey(timeZone: string = DEFAULT_SHOP_TIMEZONE): string {
+  return getShopCurrentMonthKey(timeZone);
 }
 
 export function formatMonthArabic(monthKey: string): string {

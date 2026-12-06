@@ -13,9 +13,10 @@ import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { formatCurrency, formatArabicDate } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { getShopTodayDateKey } from '@/lib/timezone';
 
 export default function WithdrawalsPage() {
-  const { ownerName, ownerWithdrawals, addOwnerWithdrawal, can, isInitialLoading } = useShop();
+  const { ownerName, shopTimezone, ownerWithdrawals, addOwnerWithdrawal, can, isInitialLoading } = useShop();
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [formData, setFormData] = useState<{
@@ -26,7 +27,7 @@ export default function WithdrawalsPage() {
   }>({
     amount: 0,
     paymentMethod: 'cash',
-    date: new Date().toISOString().split('T')[0],
+    date: getShopTodayDateKey(shopTimezone),
     reason: 'مصاريف شخصية',
   });
 
@@ -45,7 +46,7 @@ export default function WithdrawalsPage() {
     setFormData({
       amount: 0,
       paymentMethod: 'cash',
-      date: new Date().toISOString().split('T')[0],
+      date: getShopTodayDateKey(shopTimezone),
       reason: 'مصاريف شخصية',
     });
   };

@@ -28,6 +28,7 @@ import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { LIST_ITEM_TRANSITION } from '@/lib/motion';
 import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { getShopTodayDateKey } from '@/lib/timezone';
 
 interface PurchaseLineFormItem {
   isNew: boolean;
@@ -83,7 +84,7 @@ export default function SuppliersPage() {
 
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wallet' | 'instapay' | 'bank'>('cash');
-  const [paymentDate, setPaymentDate] = useState(() => new Date().toISOString().split('T')[0]);
+  const [paymentDate, setPaymentDate] = useState(() => getShopTodayDateKey());
   const [paymentNotes, setPaymentNotes] = useState('');
 
   const [newSupplierData, setNewSupplierData] = useState({
@@ -223,7 +224,7 @@ export default function SuppliersPage() {
     setIsPaymentModalOpen(false);
     setPaymentAmount('');
     setPaymentNotes('');
-    setPaymentDate(new Date().toISOString().split('T')[0]);
+    setPaymentDate(getShopTodayDateKey());
   };
 
   const handleCreatePurchase = async (e: React.FormEvent) => {
@@ -307,7 +308,7 @@ export default function SuppliersPage() {
   const openPaymentModal = (s: Supplier) => {
     setSelectedSupplier(s);
     setPaymentAmount(s.owedBalance > 0 ? String(s.owedBalance) : '');
-    setPaymentDate(new Date().toISOString().split('T')[0]);
+    setPaymentDate(getShopTodayDateKey());
     setPaymentNotes('');
     setIsPaymentModalOpen(true);
   };

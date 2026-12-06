@@ -1,3 +1,5 @@
+import { DEFAULT_SHOP_TIMEZONE, toShopDateKey } from './timezone';
+
 export type StockMovementType =
   | 'purchase_in'
   | 'sale_out'
@@ -203,24 +205,33 @@ export function buildProductSalesSeries(
 
   if (granularity === 'day') {
     for (let i = bucketCount - 1; i >= 0; i--) {
-      const d = new Date(now);
-      d.setDate(d.getDate() - i);
-      const key = d.toISOString().slice(0, 10);
-      const label = d.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
+      const d = new Date(now.getTime() - i * 86400000);
+      const key = toShopDateKey(d, DEFAULT_SHOP_TIMEZONE);
+      const label = d.toLocaleDateString('ar-EG', {
+        timeZone: DEFAULT_SHOP_TIMEZONE,
+        day: 'numeric',
+        month: 'short',
+      });
       buckets.set(key, { key, label, unitsSold: 0, unitsIn: 0 });
     }
   } else {
     const months = Math.min(12, Math.max(6, bucketCount));
+    const [curY, curM] = toShopDateKey(now, DEFAULT_SHOP_TIMEZONE).split('-').map(Number);
     for (let i = months - 1; i >= 0; i--) {
-      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
-      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-      const label = d.toLocaleDateString('ar-EG', { month: 'short', year: '2-digit' });
+      const d = new Date(Date.UTC(curY, curM - 1 - i, 15));
+      const key = `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      const label = d.toLocaleDateString('ar-EG', {
+        timeZone: DEFAULT_SHOP_TIMEZONE,
+        month: 'short',
+        year: '2-digit',
+      });
       buckets.set(key, { key, label, unitsSold: 0, unitsIn: 0 });
     }
   }
 
   for (const m of movements) {
-    const key = granularity === 'day' ? m.createdAt.slice(0, 10) : m.createdAt.slice(0, 7);
+    const dayKey = toShopDateKey(m.createdAt, DEFAULT_SHOP_TIMEZONE);
+    const key = granularity === 'day' ? dayKey : dayKey.slice(0, 7);
     const point = buckets.get(key);
     if (!point) continue;
     if (m.movementType === 'sale_out') {

@@ -56,11 +56,12 @@ export default function MonthlyClosePage() {
     userRole,
     can,
     isInitialLoading,
+    shopTimezone,
   } = useShop();
 
   const canManage = can('closing.manage');
   const isOwner = userRole === 'admin';
-  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey());
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey(shopTimezone));
   const [monthNote, setMonthNote] = useState('');
   const [saveState, setSaveState] = useState<SaveButtonState>('idle');
   const [salarySaveState, setSalarySaveState] = useState<SaveButtonState>('idle');
@@ -141,6 +142,7 @@ export default function MonthlyClosePage() {
     () =>
       computeMonthlyClosePreview({
         monthKey: selectedMonth,
+        timeZone: shopTimezone,
         dailyCloses,
         products,
         salesInvoices,
@@ -157,6 +159,7 @@ export default function MonthlyClosePage() {
       }),
     [
       selectedMonth,
+      shopTimezone,
       dailyCloses,
       products,
       salesInvoices,

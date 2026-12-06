@@ -82,6 +82,8 @@ export default function StoreSettingsPage() {
   const [activeTab, setActiveTab] = useState<'status' | 'categories' | 'products' | 'governorates'>('status');
   const [isLoading, setIsLoading] = useState(true);
   const [isBusy, setIsBusy] = useState(false);
+  const [savingProductIds, setSavingProductIds] = useState<Record<string, boolean>>({});
+  const [savingCategoryIds, setSavingCategoryIds] = useState<Record<string, boolean>>({});
 
   const [isOpen, setIsOpen] = useState(false);
   const [closedMessage, setClosedMessage] = useState('المتجر مغلق حالياً، نعود قريباً إن شاء الله.');
@@ -224,18 +226,34 @@ export default function StoreSettingsPage() {
   };
 
   const handleUpdateCategory = async (cat: StoreCategoryRow, patch: Partial<StoreCategoryRow>) => {
-    if (!supabase || !shopId || cat.is_store_locked) return;
-    const { error } = await supabase
+    if (!supabase || !shopId || cat.is_store_locked || savingCategoryIds[cat.id]) return;
+    const previous = cat;
+    const optimistic: StoreCategoryRow = { ...cat, ...patch };
+    setSavingCategoryIds((prev) => ({ ...prev, [cat.id]: true }));
+    setCategories((prev) => prev.map((c) => (c.id === cat.id ? optimistic : c)));
+    const { data, error } = await supabase
       .from('categories')
       .update(patch)
       .eq('id', cat.id)
-      .eq('shop_id', shopId);
+      .eq('shop_id', shopId)
+      .select('id, name, is_store_locked, is_store_visible, store_sort_order')
+      .single();
+    setSavingCategoryIds((prev) => {
+      const next = { ...prev };
+      delete next[cat.id];
+      return next;
+    });
     if (error) {
+      setCategories((prev) => prev.map((c) => (c.id === cat.id ? previous : c)));
       errorToast(error.message);
       return;
     }
+    if (data) {
+      setCategories((prev) =>
+        prev.map((c) => (c.id === cat.id ? (data as StoreCategoryRow) : c))
+      );
+    }
     successToast(`تم تحديث القسم "${cat.name}"`);
-    await loadStoreConfigData();
   };
 
   const handleBulkShowCategoryProducts = async (cat: StoreCategoryRow) => {
@@ -285,27 +303,70 @@ export default function StoreSettingsPage() {
   };
 
   const handleSaveProductSetting = async (productId: string, next: StoreProductSettingRow) => {
-    if (!supabase || !shopId) return;
+    if (!supabase || !shopId || savingProductIds[productId]) return;
     if (/[<>]/.test(next.store_description)) {
       errorToast('وصف المنتج يجب أن يكون نصاً عادياً بدون وسوم HTML (< أو >).');
       return;
     }
-    const { error } = await supabase.from('store_product_settings').upsert({
-      product_id: productId,
-      shop_id: shopId,
-      is_visible: next.is_visible,
-      is_featured: next.is_featured,
-      is_best_seller: next.is_best_seller,
-      store_description: next.store_description,
-      image_urls: next.image_urls,
-      sort_order: next.sort_order,
-      updated_by: userId,
+    const previous = productSettingsMap[productId];
+    setSavingProductIds((prev) => ({ ...prev, [productId]: true }));
+    // تحديث متفائل فوري حتى ينعكس التغيير على مربع الاختيار من النقرة الأولى دون ارتداد
+    setProductSettingsMap((prev) => ({ ...prev, [productId]: next }));
+
+    const { data, error } = await supabase
+      .from('store_product_settings')
+      .upsert(
+        {
+          product_id: productId,
+          shop_id: shopId,
+          is_visible: next.is_visible,
+          is_featured: next.is_featured,
+          is_best_seller: next.is_best_seller,
+          store_description: next.store_description,
+          image_urls: next.image_urls,
+          sort_order: next.sort_order,
+          updated_by: userId,
+        },
+        { onConflict: 'product_id' }
+      )
+      .select('product_id, is_visible, is_featured, is_best_seller, store_description, image_urls, sort_order')
+      .single();
+
+    setSavingProductIds((prev) => {
+      const copy = { ...prev };
+      delete copy[productId];
+      return copy;
     });
+
     if (error) {
+      // استرجاع الحالة السابقة بدقة عند فشل الحفظ في قاعدة البيانات
+      setProductSettingsMap((prev) => {
+        const copy = { ...prev };
+        if (previous) {
+          copy[productId] = previous;
+        } else {
+          delete copy[productId];
+        }
+        return copy;
+      });
       errorToast(error.message);
       return;
     }
-    setProductSettingsMap((prev) => ({ ...prev, [productId]: next }));
+
+    if (data) {
+      setProductSettingsMap((prev) => ({
+        ...prev,
+        [productId]: {
+          product_id: data.product_id,
+          is_visible: Boolean(data.is_visible),
+          is_featured: Boolean(data.is_featured),
+          is_best_seller: Boolean(data.is_best_seller),
+          store_description: data.store_description || '',
+          image_urls: Array.isArray(data.image_urls) ? data.image_urls : [],
+          sort_order: Number(data.sort_order ?? 100),
+        },
+      }));
+    }
     successToast('تم حفظ إعداد عرض المنتج بالمتجر');
   };
 
@@ -639,7 +700,7 @@ export default function StoreSettingsPage() {
                       type="button"
                       variant={cat.is_store_visible ? 'outline' : 'secondary'}
                       size="sm"
-                      disabled={cat.is_store_locked || isBusy}
+                      disabled={cat.is_store_locked || isBusy || Boolean(savingCategoryIds[cat.id])}
                       onClick={() =>
                         void handleUpdateCategory(cat, { is_store_visible: !cat.is_store_visible })
                       }
@@ -712,6 +773,7 @@ export default function StoreSettingsPage() {
                               <input
                                 type="checkbox"
                                 checked={st.is_visible}
+                                disabled={Boolean(savingProductIds[prod.id])}
                                 onChange={(e) =>
                                   void handleSaveProductSetting(prod.id, {
                                     ...st,
@@ -727,6 +789,7 @@ export default function StoreSettingsPage() {
                               <input
                                 type="checkbox"
                                 checked={st.is_featured}
+                                disabled={Boolean(savingProductIds[prod.id])}
                                 onChange={(e) =>
                                   void handleSaveProductSetting(prod.id, {
                                     ...st,
@@ -742,6 +805,7 @@ export default function StoreSettingsPage() {
                               <input
                                 type="checkbox"
                                 checked={st.is_best_seller}
+                                disabled={Boolean(savingProductIds[prod.id])}
                                 onChange={(e) =>
                                   void handleSaveProductSetting(prod.id, {
                                     ...st,

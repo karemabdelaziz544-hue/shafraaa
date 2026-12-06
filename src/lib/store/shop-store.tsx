@@ -34,6 +34,13 @@ import { isSessionTimedOut } from '@/lib/auth-security';
 import type { StockMovement, StockMovementType, StockReferenceType } from '@/lib/stock-ledger';
 import type { Employee, EmployeeTransaction, EmployeeTransactionType } from '@/lib/payroll';
 import {
+  DEFAULT_SHOP_TIMEZONE,
+  getShopCurrentMonthKey,
+  getShopTodayDateKey,
+  shiftShopDateKey,
+  toShopDateKey,
+} from '@/lib/timezone';
+import {
   DEFAULT_EXPENSE_CATEGORIES,
   applySalaryRunApprovalToLocalState,
   checkDateLockStatus,
@@ -367,6 +374,7 @@ interface ShopContextType {
   shopId: string | null;
   userId: string | null;
   shopName: string;
+  shopTimezone: string;
   ownerName: string;
   currentUserName: string;
   userEmail: string | null;
@@ -741,7 +749,7 @@ const defaultSupplierPayments: SupplierPayment[] = [
     supplierName: 'شركة النور للإلكترونيات والتوريد',
     amount: 1500,
     paymentMethod: 'cash',
-    paymentDate: new Date(Date.now() - 5 * 86400000).toISOString().split('T')[0],
+    paymentDate: shiftShopDateKey(getShopTodayDateKey(), -5),
     notes: 'سداد دفعة نقدية تحت حساب توريد شواحن',
     createdAt: new Date(Date.now() - 5 * 86400000).toISOString(),
   },
@@ -757,14 +765,14 @@ const defaultDamagedItems: DamagedItem[] = [
     totalLoss: 54,
     reason: 'قطع داخلي في السلك أثناء التجربة',
     notes: 'هالك وتالف نهائي لا يصلح للبيع',
-    date: new Date(Date.now() - 2 * 86400000).toISOString().split('T')[0],
+    date: shiftShopDateKey(getShopTodayDateKey(), -2),
     createdAt: new Date(Date.now() - 2 * 86400000).toISOString(),
   },
 ];
 
 const _now = Date.now();
 const _dayMs = 86400000;
-const _curMonth = new Date().toISOString().slice(0, 7);
+const _curMonth = getShopCurrentMonthKey();
 
 const defaultStockMovements: StockMovement[] = [
   {
@@ -1087,9 +1095,9 @@ const defaultEmployeeTransactions: EmployeeTransaction[] = [
   },
 ];
 
-const _todayKey = new Date().toISOString().slice(0, 10);
-const _yesterdayKey = new Date(_now - _dayMs).toISOString().slice(0, 10);
-const _twoDaysAgoKey = new Date(_now - 2 * _dayMs).toISOString().slice(0, 10);
+const _todayKey = getShopTodayDateKey();
+const _yesterdayKey = shiftShopDateKey(_todayKey, -1);
+const _twoDaysAgoKey = shiftShopDateKey(_todayKey, -2);
 
 const defaultExpenseCategories: ExpenseCategory[] = DEFAULT_EXPENSE_CATEGORIES.map((c, idx) => ({
   ...c,
@@ -1461,6 +1469,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState<number>(120);
   const lastActivityRef = useRef<number>(Date.now());
   const [shopName, setShopName] = useState('محل شفرة');
+  const [shopTimezone, setShopTimezone] = useState<string>(DEFAULT_SHOP_TIMEZONE);
   const [ownerName, setOwnerName] = useState('كريم');
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(Boolean(supabase));
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(!supabase);
@@ -1578,6 +1587,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     (p: NonNullable<Awaited<ReturnType<typeof loadShopDataFromSupabase>>['payload']>, email?: string | null) => {
       setShopId(p.shopId);
       setShopName(p.shopName);
+      setShopTimezone(p.shopTimezone || DEFAULT_SHOP_TIMEZONE);
       setOwnerName(p.ownerName);
       setCurrentUserName(p.currentUserName);
       setUserRole(p.userRole);
@@ -2059,12 +2069,23 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   };
 
   const isDateLocked = useCallback(
-    (dateStr: string) => checkDateLockStatus(dateStr, dailyCloses, monthlyCloses, getTodayDateKey()),
-    [dailyCloses, monthlyCloses]
+    (dateStr: string) =>
+      checkDateLockStatus(
+        toShopDateKey(dateStr, shopTimezone),
+        dailyCloses,
+        monthlyCloses,
+        getTodayDateKey(shopTimezone)
+      ),
+    [dailyCloses, monthlyCloses, shopTimezone]
   );
 
   const denyIfDateLocked = (dateStr: string): ActionResult | null => {
-    const check = checkDateLockStatus(dateStr, dailyCloses, monthlyCloses, getTodayDateKey());
+    const check = checkDateLockStatus(
+      toShopDateKey(dateStr, shopTimezone),
+      dailyCloses,
+      monthlyCloses,
+      getTodayDateKey(shopTimezone)
+    );
     if (check.locked) {
       const msg =
         check.reason ||
@@ -2599,6 +2620,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         cashSupplierPayments: activeDrawer.cashSupplierPayments,
         cashReturns: activeDrawer.cashReturns,
         cashWithdrawals: activeDrawer.cashWithdrawals,
+        cashEmployeePayments: activeDrawer.cashEmployeePayments || 0,
       }).expectedCash;
 
       updatedDrawerPayload = {
@@ -2763,13 +2785,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       targetSupplierId = supplierIdOrData.supplierId;
       amount = Number((supplierIdOrData.amount || 0).toFixed(2));
       method = supplierIdOrData.method || 'cash';
-      date = supplierIdOrData.date || new Date().toISOString().split('T')[0];
+      date = supplierIdOrData.date || getTodayDateKey(shopTimezone);
       notes = supplierIdOrData.notes || '';
     } else {
       targetSupplierId = supplierIdOrData;
       amount = Number((amountArg || 0).toFixed(2));
       method = methodArg || 'cash';
-      date = new Date().toISOString().split('T')[0];
+      date = getTodayDateKey(shopTimezone);
       notes = notesArg || '';
     }
 
@@ -2807,6 +2829,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         cashSupplierPayments: newSupplierPays,
         cashReturns: activeDrawer.cashReturns,
         cashWithdrawals: activeDrawer.cashWithdrawals,
+        cashEmployeePayments: activeDrawer.cashEmployeePayments || 0,
       }).expectedCash;
       updatedSupCash = { cash_supplier_payments: newSupplierPays, expected_cash: expected };
     }
@@ -3082,6 +3105,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       cashSupplierPayments: activeDrawer.cashSupplierPayments,
       cashReturns: activeDrawer.cashReturns,
       cashWithdrawals: activeDrawer.cashWithdrawals,
+      cashEmployeePayments: activeDrawer.cashEmployeePayments || 0,
     }).expectedCash;
 
     const drawerUpdatePayload = {
@@ -3301,6 +3325,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         cashSupplierPayments: Number(ld.cash_supplier_payments || 0),
         cashReturns: Number(ld.cash_returns || 0),
         cashWithdrawals: Number(ld.cash_withdrawals || 0),
+        cashEmployeePayments: Number(ld.cash_employee_payments || 0),
       }).expectedCash;
 
       assertSupabaseOk(
@@ -3461,7 +3486,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             totalLoss: Number((data.quantity * lineItem.unitCost).toFixed(2)),
             reason: `مرتجع تالف من فاتورة #${invoice.invoiceNumber}`,
             notes: data.reason,
-            date: new Date().toISOString().split('T')[0],
+            date: getTodayDateKey(shopTimezone),
             createdAt: new Date().toISOString(),
           },
           ...prev,
@@ -3489,6 +3514,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
                 cashSupplierPayments: d.cashSupplierPayments,
                 cashReturns: newReturns,
                 cashWithdrawals: d.cashWithdrawals,
+                cashEmployeePayments: d.cashEmployeePayments || 0,
               }).expectedCash;
               return { ...d, cashReturns: newReturns, expectedCash: expected };
             }
@@ -3670,7 +3696,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             supplierName: data.supplierName,
             amount: paid,
             paymentMethod: settlement.supplierPaymentMethod,
-            paymentDate: new Date().toISOString().split('T')[0],
+            paymentDate: getTodayDateKey(shopTimezone),
             notes: `سداد فوري مع فاتورة توريد رقم #${invoiceNumber}`,
             drawerSessionId: settlement.drawerCashDeduction > 0 ? activeDrawer?.id || null : null,
             createdAt: new Date().toISOString(),
@@ -3947,7 +3973,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     const totalLoss = Number((qty * finalUnitCost).toFixed(2));
     const dmgId = generateUuid();
-    const damageDate = data.date || new Date().toISOString().split('T')[0];
+    const damageDate = data.date || getTodayDateKey(shopTimezone);
     const newDamaged: DamagedItem = {
       id: dmgId,
       productId: data.productId || null,
@@ -4052,6 +4078,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         cashSupplierPayments: activeDrawer.cashSupplierPayments,
         cashReturns: activeDrawer.cashReturns,
         cashWithdrawals: activeDrawer.cashWithdrawals,
+        cashEmployeePayments: activeDrawer.cashEmployeePayments || 0,
       }).expectedCash;
       drawerExpUpdate = { cash_expenses: newExpenses, expected_cash: expected };
     }
@@ -4164,6 +4191,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         cashSupplierPayments: activeDrawer.cashSupplierPayments,
         cashReturns: activeDrawer.cashReturns,
         cashWithdrawals: newWithdrawals,
+        cashEmployeePayments: activeDrawer.cashEmployeePayments || 0,
       }).expectedCash;
       drawerWthUpdate = { cash_withdrawals: newWithdrawals, expected_cash: expected };
     }
@@ -4259,7 +4287,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     const countId = generateUuid();
-    const countDate = new Date().toISOString().split('T')[0];
+    const countDate = getTodayDateKey(shopTimezone);
     const newCount: PhysicalCount = {
       id: countId,
       countNumber: physicalCounts.length + 1,
@@ -4544,9 +4572,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     if (denied) return denied;
     if (!activeDrawer) return { ok: false, error: 'لا توجد وردية درج مفتوحة لإغلاقها' };
 
-    const drawerDate = activeDrawer.openedAt.slice(0, 10);
+    const drawerDate = toShopDateKey(activeDrawer.openedAt, shopTimezone);
     const unified = computeDailyClosePreview({
       closeDate: drawerDate,
+      timeZone: shopTimezone,
       openingCash: activeDrawer.openingCash,
       drawerSessions,
       ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
@@ -4946,7 +4975,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
                 category: e.category || 'عام',
                 amount: e.amount || 0,
                 payment_method: e.paymentMethod || 'cash',
-                expense_date: e.date || new Date().toISOString().split('T')[0],
+                expense_date: e.date || getTodayDateKey(shopTimezone),
                 notes: e.notes || null,
                 created_by: uId,
               }))
@@ -4972,10 +5001,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
     const targetOrder = onlineOrders.find((o) => o.id === orderId);
     if (targetOrder) {
-      const lockCreated = denyIfDateLocked(targetOrder.createdAt.slice(0, 10));
+      const lockCreated = denyIfDateLocked(toShopDateKey(targetOrder.createdAt, shopTimezone));
       if (lockCreated) return lockCreated;
       if (targetOrder.deliveredAt) {
-        const lockDelivered = denyIfDateLocked(targetOrder.deliveredAt.slice(0, 10));
+        const lockDelivered = denyIfDateLocked(toShopDateKey(targetOrder.deliveredAt, shopTimezone));
         if (lockDelivered) return lockDelivered;
       }
     }
@@ -5017,7 +5046,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       phone: (data.phone || '').trim(),
       role: (data.role || 'موظف').trim(),
       salary: Number(Math.max(0, data.salary || 0).toFixed(2)),
-      startDate: data.startDate || new Date().toISOString().split('T')[0],
+      startDate: data.startDate || getTodayDateKey(shopTimezone),
       paydayDay: safePayday,
       active: data.active !== false,
       note: (data.note || '').trim(),
@@ -5151,7 +5180,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const newTx: EmployeeTransaction = {
       id: txId,
       employeeId: data.employeeId,
-      date: data.date || new Date().toISOString().split('T')[0],
+      date: data.date || getTodayDateKey(shopTimezone),
       type: data.type,
       amount,
       note: (data.note || '').trim(),
@@ -5165,7 +5194,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const shouldAffectActiveDrawer =
       Boolean(activeDrawer) &&
       isEmpCashOut &&
-      newTx.date === activeDrawer!.openedAt.slice(0, 10);
+      newTx.date === toShopDateKey(activeDrawer!.openedAt, shopTimezone);
     const nextEmpDrawerOut = shouldAffectActiveDrawer
       ? round2((activeDrawer!.cashEmployeePayments || 0) + amount)
       : null;
@@ -5302,10 +5331,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
     const targetOrder = onlineOrders.find((o) => o.id === orderId);
     if (targetOrder) {
-      const lockCreated = denyIfDateLocked(targetOrder.createdAt.slice(0, 10));
+      const lockCreated = denyIfDateLocked(toShopDateKey(targetOrder.createdAt, shopTimezone));
       if (lockCreated) return lockCreated;
       if (targetOrder.deliveredAt) {
-        const lockDelivered = denyIfDateLocked(targetOrder.deliveredAt.slice(0, 10));
+        const lockDelivered = denyIfDateLocked(toShopDateKey(targetOrder.deliveredAt, shopTimezone));
         if (lockDelivered) return lockDelivered;
       }
     }
@@ -5721,6 +5750,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     const preview = computeDailyClosePreview({
       closeDate: data.closeDate,
+      timeZone: shopTimezone,
       drawerSessions,
       ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
       salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
@@ -5999,6 +6029,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     const preview = computeMonthlyClosePreview({
       monthKey: data.monthKey,
+      timeZone: shopTimezone,
       dailyCloses,
       products: products.filter((p) => !p.deletedAt),
       salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
@@ -6330,6 +6361,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         shopId,
         userId,
         shopName,
+        shopTimezone,
         ownerName,
         currentUserName,
         userEmail,
