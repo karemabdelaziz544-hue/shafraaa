@@ -21,6 +21,7 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import {
   parseExcelWorkbook,
+  revalidateSheetPreview,
   generateProductsTemplate,
   generateCustomersTemplate,
   generateSuppliersTemplate,
@@ -31,14 +32,36 @@ import {
 } from '@/lib/excel-importer';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
+const ENTITY_TYPE_LABELS: Record<string, string> = {
+  products: 'المنتجات والأصناف',
+  customers: 'العملاء',
+  suppliers: 'الموردون',
+  opening_stock: 'المخزون الافتتاحي',
+  expenses: 'المصروفات',
+  general: 'غير محدد (اختر النوع)',
+};
+
 export default function ImportPage() {
   const { importDataFromExcel, products, customers, suppliers, ownerName, can } = useShop();
 
   const [isLoading, setIsLoading] = useState(false);
+  const [isImporting, setIsImporting] = useState(false);
+  const [uploadedFileName, setUploadedFileName] = useState<string>('');
   const [sheetPreviews, setSheetPreviews] = useState<SheetPreview[]>([]);
   const [selectedSheetIndex, setSelectedSheetIndex] = useState<number>(0);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [importSummary, setImportSummary] = useState<{
+    message: string;
+    skippedReasons: string[];
+  } | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
+
+  const getValidationOptions = () => ({
+    existingBarcodes: products
+      .filter((p) => !p.deletedAt && p.barcode)
+      .map((p) => p.barcode),
+    existingCustomerPhones: customers.map((c) => c.phone).filter(Boolean),
+    existingSupplierPhones: suppliers.map((s) => s.phone).filter(Boolean),
+  });
 
   const downloadBlob = (blob: Blob, filename: string) => {
     const url = URL.createObjectURL(blob);
@@ -74,25 +97,40 @@ export default function ImportPage() {
     if (!file) return;
 
     setIsLoading(true);
-    setSuccessMessage(null);
+    setImportSummary(null);
     setImportError(null);
+    setUploadedFileName(file.name);
     try {
-      const previews = await parseExcelWorkbook(file, {
-        existingBarcodes: products.map((p) => p.barcode).filter(Boolean),
-        existingCustomerPhones: customers.map((c) => c.phone).filter(Boolean),
-        existingSupplierPhones: suppliers.map((s) => s.phone).filter(Boolean),
-      });
-      setSheetPreviews(previews);
-      setSelectedSheetIndex(0);
+      const previews = await parseExcelWorkbook(file, getValidationOptions());
+      if (previews.length === 0) {
+        setSheetPreviews([]);
+        setImportError('الملف المرفوع لا يحتوي على أي صفوف بيانات.');
+      } else {
+        setSheetPreviews(previews);
+        setSelectedSheetIndex(0);
+      }
     } catch (err: any) {
       setImportError(`حدث خطأ أثناء فحص ملف الإكسيل: ${err.message}`);
     } finally {
       setIsLoading(false);
+      e.target.value = '';
     }
   };
 
+  const handleChangeSheetEntityType = (nextEntity: string) => {
+    setSheetPreviews((prev) =>
+      prev.map((sheet, idx) =>
+        idx === selectedSheetIndex
+          ? revalidateSheetPreview(sheet, nextEntity, getValidationOptions())
+          : sheet
+      )
+    );
+    setImportError(null);
+    setImportSummary(null);
+  };
+
   const handleImportValidRowsOnly = async () => {
-    if (sheetPreviews.length === 0) return;
+    if (sheetPreviews.length === 0 || isImporting) return;
     const current = sheetPreviews[selectedSheetIndex];
     const valResult = current.validationResult;
     if (!valResult || valResult.validCount === 0) {
@@ -100,26 +138,64 @@ export default function ImportPage() {
       return;
     }
 
-    setImportError(null);
-    const res = await importDataFromExcel(current.detectedEntity, valResult.validData);
-    const saved = res.importedCount ?? (res.ok ? valResult.validCount : 0);
-    const runtimeSkipped = res.skippedCount ?? 0;
-    const totalSkipped = valResult.invalidCount + runtimeSkipped;
-    const skippedDetail =
-      res.skippedReasons && res.skippedReasons.length > 0
-        ? ` — أسباب التخطي: ${res.skippedReasons.slice(0, 5).join(' | ')}`
-        : '';
+    const previewSkippedReasons = valResult.rows
+      .filter((r) => !r.isValid)
+      .map((r) => `سطر ${r.rowIndex}: ${r.errors.join('، ')}`);
 
-    if (saved === 0) {
-      setImportError(res.error || `تعذر حفظ البيانات المستوردة${skippedDetail}`);
-      return;
+    setIsImporting(true);
+    setImportError(null);
+    setImportSummary(null);
+    try {
+      const res = await importDataFromExcel(current.detectedEntity, valResult.validData, {
+        fileName: uploadedFileName || `${current.sheetName}.xlsx`,
+        sheetName: current.sheetName,
+        previewSkippedCount: valResult.invalidCount,
+        previewSkippedReasons,
+      });
+
+      const saved = res.importedCount ?? 0;
+      const totalSkipped = res.skippedCount ?? valResult.invalidCount;
+      const skippedReasons = res.skippedReasons || previewSkippedReasons;
+
+      if (!res.ok || saved === 0) {
+        setImportError(
+          res.error ||
+            `تم استيراد 0 صف، وتم تخطي ${totalSkipped} صف${
+              skippedReasons.length > 0 ? ` — ${skippedReasons.join(' | ')}` : ''
+            }`
+        );
+        return;
+      }
+
+      setImportSummary({
+        message: `تم استيراد ${saved} صف، وتم تخطي ${totalSkipped} صف`,
+        skippedReasons,
+      });
+
+      // إعادة تدقيق المعاينة فوراً حتى تظهر الباركودات المستوردة كمستخدمة ولا تُكرَّر بالخطأ
+      const newlyImportedBarcodes =
+        current.detectedEntity === 'products'
+          ? valResult.validData.map((item: any) => item?.barcode).filter(Boolean)
+          : [];
+      const updatedOptions = {
+        ...getValidationOptions(),
+        existingBarcodes: [
+          ...getValidationOptions().existingBarcodes,
+          ...newlyImportedBarcodes,
+        ],
+      };
+      setSheetPreviews((prev) =>
+        prev.map((sheet, idx) =>
+          idx === selectedSheetIndex
+            ? revalidateSheetPreview(sheet, sheet.detectedEntity, updatedOptions)
+            : sheet
+        )
+      );
+    } catch (err: any) {
+      setImportError(err?.message || 'حدث خطأ غير متوقع أثناء استيراد البيانات.');
+    } finally {
+      setIsImporting(false);
     }
-    setSuccessMessage(
-      `تم بنجاح استيراد ${saved} صف صالح من شيت "${current.sheetName}"` +
-        (totalSkipped > 0
-          ? ` (تم تخطي ${totalSkipped} صف لوجود أخطاء أو تكرار${skippedDetail}).`
-          : '.')
-    );
   };
 
   const currentPreview = sheetPreviews[selectedSheetIndex];
@@ -150,10 +226,22 @@ export default function ImportPage() {
         </Button>
       </div>
 
-      {successMessage && (
-        <div className="p-4 bg-success-bg border border-success-border rounded-2xl text-success text-sm font-bold flex items-center gap-2">
-          <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-success shrink-0" />
-          <span>{successMessage}</span>
+      {importSummary && (
+        <div
+          role="status"
+          className="p-4 bg-success-bg border border-success-border rounded-2xl text-success text-sm font-bold space-y-2"
+        >
+          <div className="flex items-center gap-2">
+            <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-success shrink-0" />
+            <span>{importSummary.message}</span>
+          </div>
+          {importSummary.skippedReasons.length > 0 && (
+            <ul className="text-xs text-ink-strong font-medium list-disc list-inside space-y-1 pr-6">
+              {importSummary.skippedReasons.map((reason, idx) => (
+                <li key={idx}>{reason}</li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -344,10 +432,23 @@ export default function ImportPage() {
 
           <Card className="border-line">
             <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-line bg-surface-alt py-3.5">
-              <div>
-                <CardTitle className="text-sm font-bold flex items-center gap-2">
+              <div className="space-y-1.5">
+                <CardTitle className="text-sm font-bold flex flex-wrap items-center gap-2">
                   <span>تقرير فحص وتدقيق شيت: {currentPreview.sheetName}</span>
-                  <Badge variant="info">النوع: {currentPreview.detectedEntity}</Badge>
+                  <Badge variant={currentPreview.detectedEntity === 'general' ? 'danger' : 'info'}>
+                    النوع: {ENTITY_TYPE_LABELS[currentPreview.detectedEntity] || currentPreview.detectedEntity}
+                  </Badge>
+                  <select
+                    aria-label="نوع بيانات الشيت"
+                    value={currentPreview.detectedEntity}
+                    onChange={(e) => handleChangeSheetEntityType(e.target.value)}
+                    className="h-8 px-2.5 text-xs font-bold rounded-lg border border-line bg-surface text-ink-strong focus:outline-none focus:border-flame"
+                  >
+                    <option value="products">المنتجات والأصناف (products)</option>
+                    <option value="customers">العملاء (customers)</option>
+                    <option value="suppliers">الموردون (suppliers)</option>
+                    <option value="opening_stock">المخزون الافتتاحي (opening_stock)</option>
+                  </select>
                 </CardTitle>
                 <div className="flex items-center gap-3 mt-1 text-xs">
                   <span className="text-ink-muted">
@@ -368,15 +469,19 @@ export default function ImportPage() {
 
               {can('import.execute') && (
                 <Button
+                  type="button"
                   variant="primary"
                   size="md"
-                  disabled={valResult.validCount === 0}
+                  isLoading={isImporting}
+                  disabled={isImporting || valResult.validCount === 0}
                   onClick={handleImportValidRowsOnly}
                   className="font-bold gap-2"
                 >
                   <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
                   <span>
-                    استيراد الصفوف الصالحة فقط ({valResult.validCount} صف)
+                    {isImporting
+                      ? 'جاري استيراد الصفوف الصالحة...'
+                      : `استيراد الصفوف الصالحة فقط (${valResult.validCount} صف)`}
                   </span>
                 </Button>
               )}
@@ -395,14 +500,14 @@ export default function ImportPage() {
                     </span>
                   </div>
                 </div>
-              ) : (
+              ) : valResult.validCount > 0 ? (
                 <div className="p-3 bg-success-bg border border-success-border rounded-xl text-xs text-success flex items-center gap-2">
                   <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-success shrink-0" />
                   <span className="font-bold">
                     جميع الصفوف ({valResult.validCount} صف) سليمة وتطابق الشروط وجاهزة للاستيراد الفوري!
                   </span>
                 </div>
-              )}
+              ) : null}
 
               <div className="border border-line rounded-2xl overflow-hidden">
                 <div className="max-h-[500px] overflow-y-auto">

@@ -617,7 +617,13 @@ interface ShopContextType {
 
   importDataFromExcel: (
     type: string,
-    data: any[]
+    data: any[],
+    meta?: {
+      fileName?: string;
+      sheetName?: string;
+      previewSkippedCount?: number;
+      previewSkippedReasons?: string[];
+    }
   ) => Promise<
     ActionResult & { importedCount?: number; skippedCount?: number; skippedReasons?: string[] }
   >;
@@ -5240,12 +5246,63 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   // 11. استيراد الإكسيل (حفظ الصفوف الصالحة حتى عند فشل صفوف أخرى + توثيق سجل التدقيق)
   const importDataFromExcel = async (
     type: string,
-    data: any[]
+    data: any[],
+    meta?: {
+      fileName?: string;
+      sheetName?: string;
+      previewSkippedCount?: number;
+      previewSkippedReasons?: string[];
+    }
   ): Promise<
     ActionResult & { importedCount?: number; skippedCount?: number; skippedReasons?: string[] }
   > => {
     const denied = denyIfUnauthorized('import.execute');
     if (denied) return denied;
+
+    const fileLabel = meta?.fileName?.trim() || meta?.sheetName?.trim() || 'ملف إكسيل';
+    const previewSkippedReasons = Array.isArray(meta?.previewSkippedReasons)
+      ? meta!.previewSkippedReasons
+      : [];
+    const previewSkippedCount = Math.max(
+      Number(meta?.previewSkippedCount || 0),
+      previewSkippedReasons.length
+    );
+
+    const writeImportAuditRow = async (
+      sb: NonNullable<typeof supabase>,
+      sId: string,
+      uId: string,
+      tableName: string,
+      importedCount: number,
+      totalSkippedCount: number,
+      allReasons: string[]
+    ) => {
+      const id = generateUuid();
+      const details = `استيراد ملف "${fileLabel}" (${tableName}): تم استيراد ${importedCount} صف، وتم تخطي ${totalSkippedCount} صف`;
+      assertSupabaseOk(
+        await sb.from('audit_logs').insert({
+          id,
+          shop_id: sId,
+          table_name: tableName,
+          record_id: id,
+          action: 'IMPORT',
+          new_data: {
+            details,
+            file_name: fileLabel,
+            sheet_name: meta?.sheetName || null,
+            entity_type: type,
+            imported_count: importedCount,
+            skipped_count: totalSkippedCount,
+            skipped_reasons: allReasons.slice(0, 50),
+          },
+          changed_by: uId,
+          actor_name: currentUserName,
+          actor_role: userRole,
+        }),
+        'تسجيل عملية الاستيراد في سجل التدقيق'
+      );
+    };
+
     if (type === 'products') {
       const normalized = data.map((d) => ({ ...d, id: generateUuid() }));
       const existingBarcodeSet = new Set(
@@ -5254,12 +5311,32 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           .map((p) => p.barcode.trim().toLowerCase())
       );
       const validToInsert: any[] = [];
-      const skippedReasons: string[] = [];
+      const runtimeSkippedReasons: string[] = [];
 
       for (const p of normalized) {
-        const cleanBc = (p.barcode || '').trim().toLowerCase();
+        const cleanBc = (p.barcode || '').toString().trim().toLowerCase();
+        const costVal = Number(p.costPrice);
+        const saleVal = Number(p.salePrice);
+        const stockVal = Number(p.currentStock ?? p.openingStock ?? 0);
+
+        if (!p.name || !String(p.name).trim()) {
+          runtimeSkippedReasons.push('صف بدون اسم صنف');
+          continue;
+        }
+        if (!Number.isFinite(costVal) || costVal < 0 || costVal > 999999999.99) {
+          runtimeSkippedReasons.push(`"${p.name}": سعر التكلفة (${p.costPrice}) غير صالح`);
+          continue;
+        }
+        if (!Number.isFinite(saleVal) || saleVal <= 0 || saleVal > 999999999.99) {
+          runtimeSkippedReasons.push(`"${p.name}": سعر البيع (${p.salePrice}) غير صالح`);
+          continue;
+        }
+        if (!Number.isFinite(stockVal) || stockVal < 0) {
+          runtimeSkippedReasons.push(`"${p.name}": رصيد أول المدة (${stockVal}) لا يمكن أن يكون سالباً`);
+          continue;
+        }
         if (cleanBc && existingBarcodeSet.has(cleanBc)) {
-          skippedReasons.push(`"${p.name}": الباركود (${p.barcode}) مكرر ومستخدم بالفعل`);
+          runtimeSkippedReasons.push(`"${p.name}": الباركود (${p.barcode}) مستخدم بالفعل لصنف موجود في المتجر`);
           continue;
         }
         if (cleanBc) existingBarcodeSet.add(cleanBc);
@@ -5287,93 +5364,113 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
               })
           );
         }
+        const totalSkipped = previewSkippedCount + runtimeSkippedReasons.length;
+        const allReasons = [...previewSkippedReasons, ...runtimeSkippedReasons];
         pushLocalAudit(
           'IMPORT',
           'products',
-          `استيراد ${validToInsert.length} صنف (وتخطي ${skippedReasons.length})`
+          `استيراد ملف "${fileLabel}" (products): تم استيراد ${validToInsert.length} صف، وتم تخطي ${totalSkipped} صف`
         );
+        if (validToInsert.length > 0) {
+          successToast(`تم استيراد ${validToInsert.length} صف، وتم تخطي ${totalSkipped} صف`);
+        } else {
+          errorToast(`لم يتم استيراد أي صنف (تم تخطي ${totalSkipped} صف)`);
+        }
         return {
           ok: validToInsert.length > 0,
           importedCount: validToInsert.length,
-          skippedCount: skippedReasons.length,
-          skippedReasons,
+          skippedCount: totalSkipped,
+          skippedReasons: allReasons,
           error:
             validToInsert.length === 0
-              ? `لم يتم استيراد أي صنف: ${skippedReasons.join(' | ')}`
+              ? `تم استيراد 0 صف، وتم تخطي ${totalSkipped} صف${allReasons.length > 0 ? `: ${allReasons.join(' | ')}` : ''}`
               : undefined,
         };
       }
 
       let importedCount = 0;
-      const serverSkipped = [...skippedReasons];
-      const res = await runSupabaseWrite('استيراد المنتجات', async (sb, sId, uId) => {
-        for (const p of validToInsert) {
-          const qty = Number(p.currentStock ?? p.openingStock ?? 0);
-          const { error: rowErr } = await sb.from('products').insert({
-            id: p.id,
-            shop_id: sId,
-            name: p.name,
-            barcode: p.barcode || null,
-            category_name: p.category || 'عام',
-            cost_price: p.costPrice || 0,
-            extra_cost: p.extraCost || 0,
-            sale_price: p.salePrice || 0,
-            opening_stock: p.openingStock || 0,
-            current_stock: 0,
-            min_stock_alert: p.minStockAlert || 5,
-            unit: p.unit || 'قطعة',
-          });
-          if (rowErr) {
-            serverSkipped.push(`"${p.name}": ${rowErr.message}`);
-            continue;
-          }
-          if (qty > 0) {
-            try {
-              await applyStockMovementOnServer(sb, {
-                productId: p.id,
-                movementType: 'adjustment',
-                quantityDelta: qty,
-                unitCost: Number(((p.costPrice || 0) + (p.extraCost || 0)).toFixed(2)),
-                referenceType: 'excel_import',
-                referenceId: p.id,
-                note: 'رصيد افتتاحي من استيراد شيت الإكسيل',
-                allowZeroBase: true,
-                actionLabel: 'تسجيل رصيد الإكسيل في سجل الحركات',
-              });
-            } catch (mvErr: any) {
-              await sb.from('products').delete().eq('id', p.id).eq('shop_id', sId);
-              serverSkipped.push(`"${p.name}": ${mvErr?.message || 'تعذر تسجيل الرصيد الافتتاحي'}`);
+      const serverSkipped = [...runtimeSkippedReasons];
+      const res = await runSupabaseWrite(
+        'استيراد المنتجات',
+        async (sb, sId, uId) => {
+          for (const p of validToInsert) {
+            const qty = Number(p.currentStock ?? p.openingStock ?? 0);
+            const { error: rowErr } = await sb.from('products').insert({
+              id: p.id,
+              shop_id: sId,
+              name: String(p.name).trim(),
+              barcode: p.barcode ? String(p.barcode).trim() : null,
+              category_name: p.category || 'عام',
+              cost_price: Number(p.costPrice || 0),
+              extra_cost: Number(p.extraCost || 0),
+              sale_price: Number(p.salePrice || 0),
+              opening_stock: Number(p.openingStock || 0),
+              current_stock: 0,
+              min_stock_alert: Number(p.minStockAlert ?? 5),
+              unit: p.unit || 'قطعة',
+            });
+            if (rowErr) {
+              serverSkipped.push(`"${p.name}": ${rowErr.message}`);
               continue;
             }
+            if (qty > 0) {
+              try {
+                await applyStockMovementOnServer(sb, {
+                  productId: p.id,
+                  movementType: 'adjustment',
+                  quantityDelta: qty,
+                  unitCost: Number(((p.costPrice || 0) + (p.extraCost || 0)).toFixed(2)),
+                  referenceType: 'excel_import',
+                  referenceId: p.id,
+                  note: 'رصيد افتتاحي من استيراد شيت الإكسيل',
+                  allowZeroBase: true,
+                  actionLabel: 'تسجيل رصيد الإكسيل في سجل الحركات',
+                });
+              } catch (mvErr: any) {
+                await sb.from('products').delete().eq('id', p.id).eq('shop_id', sId);
+                serverSkipped.push(`"${p.name}": ${mvErr?.message || 'تعذر تسجيل الرصيد الافتتاحي'}`);
+                continue;
+              }
+            }
+            importedCount += 1;
           }
-          importedCount += 1;
-        }
-        await insertAuditRow(
-          sb,
-          sId,
-          uId,
-          'IMPORT',
-          'products',
-          `استيراد ${importedCount} صنف من ملف الإكسيل (تم تخطي ${serverSkipped.length} صف)`
-        );
-      });
-      if (!res.ok) return { ...res, importedCount, skippedCount: serverSkipped.length, skippedReasons: serverSkipped };
+          const totalSkipped = previewSkippedCount + serverSkipped.length;
+          const allReasons = [...previewSkippedReasons, ...serverSkipped];
+          await writeImportAuditRow(sb, sId, uId, 'products', importedCount, totalSkipped, allReasons);
+          if (importedCount === 0) {
+            throw new Error(
+              `تم استيراد 0 صف، وتم تخطي ${totalSkipped} صف${allReasons.length > 0 ? `: ${allReasons.join(' | ')}` : ''}`
+            );
+          }
+        },
+        `تم استيراد البيانات من "${fileLabel}" بنجاح`
+      );
+      const totalSkipped = previewSkippedCount + serverSkipped.length;
+      const allReasons = [...previewSkippedReasons, ...serverSkipped];
+      if (!res.ok) {
+        return { ...res, importedCount, skippedCount: totalSkipped, skippedReasons: allReasons };
+      }
       return {
-        ok: importedCount > 0,
+        ok: true,
         importedCount,
-        skippedCount: serverSkipped.length,
-        skippedReasons: serverSkipped,
-        error:
-          importedCount === 0
-            ? `لم يتم حفظ أي صف صالح: ${serverSkipped.join(' | ')}`
-            : undefined,
+        skippedCount: totalSkipped,
+        skippedReasons: allReasons,
       };
     } else if (type === 'customers') {
       const normalized = data.map((d) => ({ ...d, id: generateUuid() }));
       if (!supabase) {
         setCustomers((prev) => [...normalized, ...prev]);
-        pushLocalAudit('IMPORT', 'customers', `استيراد ${normalized.length} عميل من ملف الإكسيل`);
-        return { ok: true, importedCount: normalized.length, skippedCount: 0, skippedReasons: [] };
+        pushLocalAudit(
+          'IMPORT',
+          'customers',
+          `استيراد ملف "${fileLabel}" (customers): تم استيراد ${normalized.length} صف، وتم تخطي ${previewSkippedCount} صف`
+        );
+        return {
+          ok: normalized.length > 0,
+          importedCount: normalized.length,
+          skippedCount: previewSkippedCount,
+          skippedReasons: previewSkippedReasons,
+        };
       }
       let importedCount = 0;
       const skippedReasons: string[] = [];
@@ -5394,22 +5491,33 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           }
           importedCount += 1;
         }
-        await insertAuditRow(
-          sb,
-          sId,
-          uId,
-          'IMPORT',
-          'customers',
-          `استيراد ${importedCount} عميل من ملف الإكسيل (تخطي ${skippedReasons.length})`
-        );
+        const totalSkipped = previewSkippedCount + skippedReasons.length;
+        const allReasons = [...previewSkippedReasons, ...skippedReasons];
+        await writeImportAuditRow(sb, sId, uId, 'customers', importedCount, totalSkipped, allReasons);
       });
-      return { ...res, importedCount, skippedCount: skippedReasons.length, skippedReasons };
+      const totalSkipped = previewSkippedCount + skippedReasons.length;
+      return {
+        ...res,
+        ok: res.ok && importedCount > 0,
+        importedCount,
+        skippedCount: totalSkipped,
+        skippedReasons: [...previewSkippedReasons, ...skippedReasons],
+      };
     } else if (type === 'suppliers') {
       const normalized = data.map((d) => ({ ...d, id: generateUuid() }));
       if (!supabase) {
         setSuppliers((prev) => [...normalized, ...prev]);
-        pushLocalAudit('IMPORT', 'suppliers', `استيراد ${normalized.length} مورد من ملف الإكسيل`);
-        return { ok: true, importedCount: normalized.length, skippedCount: 0, skippedReasons: [] };
+        pushLocalAudit(
+          'IMPORT',
+          'suppliers',
+          `استيراد ملف "${fileLabel}" (suppliers): تم استيراد ${normalized.length} صف، وتم تخطي ${previewSkippedCount} صف`
+        );
+        return {
+          ok: normalized.length > 0,
+          importedCount: normalized.length,
+          skippedCount: previewSkippedCount,
+          skippedReasons: previewSkippedReasons,
+        };
       }
       let importedCount = 0;
       const skippedReasons: string[] = [];
@@ -5430,16 +5538,18 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           }
           importedCount += 1;
         }
-        await insertAuditRow(
-          sb,
-          sId,
-          uId,
-          'IMPORT',
-          'suppliers',
-          `استيراد ${importedCount} مورد من ملف الإكسيل (تخطي ${skippedReasons.length})`
-        );
+        const totalSkipped = previewSkippedCount + skippedReasons.length;
+        const allReasons = [...previewSkippedReasons, ...skippedReasons];
+        await writeImportAuditRow(sb, sId, uId, 'suppliers', importedCount, totalSkipped, allReasons);
       });
-      return { ...res, importedCount, skippedCount: skippedReasons.length, skippedReasons };
+      const totalSkipped = previewSkippedCount + skippedReasons.length;
+      return {
+        ...res,
+        ok: res.ok && importedCount > 0,
+        importedCount,
+        skippedCount: totalSkipped,
+        skippedReasons: [...previewSkippedReasons, ...skippedReasons],
+      };
     } else if (type === 'opening_stock') {
       const updatedExisting: Product[] = [];
       const insertedNew: Product[] = [];
@@ -5480,9 +5590,19 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       }
       if (!supabase) {
         setProducts(working);
-        return { ok: true };
+        pushLocalAudit(
+          'IMPORT',
+          'products',
+          `استيراد ملف "${fileLabel}" (opening_stock): تم استيراد ${data.length} صف، وتم تخطي ${previewSkippedCount} صف`
+        );
+        return {
+          ok: data.length > 0,
+          importedCount: data.length,
+          skippedCount: previewSkippedCount,
+          skippedReasons: previewSkippedReasons,
+        };
       }
-      return runSupabaseWrite('استيراد المخزون الافتتاحي', async (sb, sId, uId) => {
+      const res = await runSupabaseWrite('استيراد المخزون الافتتاحي', async (sb, sId, uId) => {
         for (const p of updatedExisting) {
           // للأصناف الموجودة مسبقاً يحسب الخادم الفارق الذري من opening_stock القديم بالقاعدة ويرفض الهبوط تحت الصفر
           assertSupabaseOk(
@@ -5530,15 +5650,31 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             }
           }
         }
-        await insertAuditRow(sb, sId, uId, 'IMPORT', 'products', `تحديث أرصدة افتتاحية لـ ${data.length} صنف`);
+        await writeImportAuditRow(sb, sId, uId, 'products', data.length, previewSkippedCount, previewSkippedReasons);
       });
+      return {
+        ...res,
+        importedCount: res.ok ? data.length : 0,
+        skippedCount: previewSkippedCount,
+        skippedReasons: previewSkippedReasons,
+      };
     } else if (type === 'expenses') {
       const normalized = data.map((d) => ({ ...d, id: generateUuid() }));
       if (!supabase) {
         setExpenses((prev) => [...normalized, ...prev]);
-        return { ok: true };
+        pushLocalAudit(
+          'IMPORT',
+          'expenses',
+          `استيراد ملف "${fileLabel}" (expenses): تم استيراد ${normalized.length} صف، وتم تخطي ${previewSkippedCount} صف`
+        );
+        return {
+          ok: normalized.length > 0,
+          importedCount: normalized.length,
+          skippedCount: previewSkippedCount,
+          skippedReasons: previewSkippedReasons,
+        };
       }
-      return runSupabaseWrite('استيراد المصروفات', async (sb, sId, uId) => {
+      const res = await runSupabaseWrite('استيراد المصروفات', async (sb, sId, uId) => {
         if (normalized.length > 0) {
           assertSupabaseOk(
             await sb.from('expenses').insert(
@@ -5557,11 +5693,33 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             'استيراد المصروفات'
           );
         }
-        await insertAuditRow(sb, sId, uId, 'IMPORT', 'expenses', `استيراد ${normalized.length} مصروف`);
+        await writeImportAuditRow(
+          sb,
+          sId,
+          uId,
+          'expenses',
+          normalized.length,
+          previewSkippedCount,
+          previewSkippedReasons
+        );
       });
+      return {
+        ...res,
+        importedCount: res.ok ? normalized.length : 0,
+        skippedCount: previewSkippedCount,
+        skippedReasons: previewSkippedReasons,
+      };
     }
 
-    return { ok: true };
+    const unsupportedMsg = `تعذر الاستيراد: نوع الشيت (${type || 'غير معروف'}) غير مدعوم. اختر نوع البيانات الصحيح (منتجات / عملاء / موردين / مخزون افتتاحي).`;
+    errorToast(unsupportedMsg);
+    return {
+      ok: false,
+      importedCount: 0,
+      skippedCount: data.length + previewSkippedCount,
+      skippedReasons: [unsupportedMsg],
+      error: unsupportedMsg,
+    };
   };
 
   const updateOnlineOrderStatus = async (

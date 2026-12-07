@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import { MAX_SAFE_MONEY, validatePhone } from './validation';
+import { MAX_SAFE_MONEY, normalizeDigits, validatePhone } from './validation';
 
 export interface ValidatedRow {
   rowIndex: number;
@@ -23,6 +23,7 @@ export interface SheetPreview {
   sheetName: string;
   rowCount: number;
   columns: string[];
+  allRows: Record<string, any>[];
   sampleData: Record<string, any>[];
   detectedEntity: string;
   mappedColumns: Record<string, string>;
@@ -35,10 +36,10 @@ const COLUMN_ALIASES: Record<string, string[]> = {
   name: ['اسم الصنف', 'اسم المنتج', 'الاسم', 'الصنف', 'البيان', 'product_name', 'name'],
   barcode: ['الباركود', 'باركود الصنف', 'كود الصنف', 'كود', 'باركود', 'barcode', 'code'],
   category: ['القسم', 'التصنيف', 'المجموعة', 'الفئة', 'category'],
-  costPrice: ['سعر التكلفة', 'التكلفة', 'سعر الشراء', 'شراء', 'تكلفة', 'cost', 'cost_price'],
-  extraCost: ['مصاريف إضافية', 'مصاريف نقل', 'تكلفة إضافية', 'نولون', 'extra_cost'],
-  salePrice: ['سعر البيع', 'البيع', 'سعر المستهلك', 'سعر القطاعي', 'قطاعي', 'sale_price', 'price'],
-  openingStock: ['رصيد أول المدة', 'الكمية الافتتاحية الفعلية', 'رصيد أول', 'المخزون الافتتاحي', 'الكمية', 'opening_stock', 'quantity'],
+  costPrice: ['سعر التكلفة', 'سعر الشراء', 'التكلفة', 'شراء', 'تكلفة', 'cost_price', 'cost price', 'cost'],
+  extraCost: ['مصاريف إضافية', 'مصاريف نقل', 'تكلفة إضافية', 'نولون', 'extra_cost', 'extra cost'],
+  salePrice: ['سعر البيع', 'سعر المستهلك', 'سعر القطاعي', 'البيع', 'قطاعي', 'sale_price', 'sale price', 'selling price', 'price'],
+  openingStock: ['رصيد أول المدة', 'الكمية الافتتاحية الفعلية', 'رصيد أول', 'المخزون الافتتاحي', 'الكمية', 'opening_stock', 'opening stock', 'quantity', 'stock'],
   minStockAlert: ['حد الطلب', 'حد إعادة الطلب', 'الحد الأدنى', 'تنبيه النواقص', 'min_alert'],
   unit: ['الوحدة', 'وحدة القياس', 'unit'],
 
@@ -49,15 +50,151 @@ const COLUMN_ALIASES: Record<string, string[]> = {
   notes: ['ملاحظات', 'البيان', 'تفاصيل', 'notes'],
 };
 
-// التعرف على نوع الكيان من اسم الشيت
-export function detectEntityType(sheetName: string): string {
-  const s = sheetName.trim().toLowerCase();
-  if (s.includes('مخزون افتتاحي') || s.includes('رصيد اول') || s.includes('رصيد أول') || s.includes('بداية النشاط')) return 'opening_stock';
-  if (s.includes('منتج') || s.includes('أصناف') || s.includes('اصناف') || s.includes('بضاعة')) return 'products';
-  if (s.includes('عميل') || s.includes('عملاء') || s.includes('زبائن')) return 'customers';
-  if (s.includes('مورد') || s.includes('موردين') || s.includes('شركات')) return 'suppliers';
-  if (s.includes('مصروف') || s.includes('مصاريف') || s.includes('نثريات')) return 'expenses';
+export function mapSheetColumns(columns: string[]): Record<string, string> {
+  const mappedColumns: Record<string, string> = {};
+  const usedCols = new Set<string>();
+
+  for (const [targetKey, aliases] of Object.entries(COLUMN_ALIASES)) {
+    let matched: string | undefined;
+
+    // 1. تطابق تام حسب أولوية الأسماء
+    for (const alias of aliases) {
+      const a = alias.toLowerCase();
+      const found = columns.find((col) => !usedCols.has(col) && col.trim().toLowerCase() === a);
+      if (found) {
+        matched = found;
+        break;
+      }
+    }
+
+    // 2. تطابق جزئي حسب أولوية الأسماء
+    if (!matched) {
+      for (const alias of aliases) {
+        const a = alias.toLowerCase();
+        const found = columns.find((col) => !usedCols.has(col) && col.trim().toLowerCase().includes(a));
+        if (found) {
+          matched = found;
+          break;
+        }
+      }
+    }
+
+    if (matched) {
+      mappedColumns[targetKey] = matched;
+      usedCols.add(matched);
+    }
+  }
+  return mappedColumns;
+}
+
+// التعرف على نوع الكيان من اسم الشيت (عربي وإنجليزي) ثم من رؤوس الأعمدة عند استخدام اسم عام مثل Sheet1
+export function detectEntityType(sheetName: string, columns: string[] = []): string {
+  const s = (sheetName || '').trim().toLowerCase();
+  if (
+    s.includes('مخزون افتتاحي') ||
+    s.includes('رصيد اول') ||
+    s.includes('رصيد أول') ||
+    s.includes('بداية النشاط') ||
+    s.includes('opening_stock') ||
+    s.includes('opening stock')
+  ) {
+    return 'opening_stock';
+  }
+  if (
+    s.includes('منتج') ||
+    s.includes('أصناف') ||
+    s.includes('اصناف') ||
+    s.includes('بضاعة') ||
+    s.includes('product') ||
+    s.includes('item')
+  ) {
+    return 'products';
+  }
+  if (
+    s.includes('عميل') ||
+    s.includes('عملاء') ||
+    s.includes('زبائن') ||
+    s.includes('customer') ||
+    s.includes('client')
+  ) {
+    return 'customers';
+  }
+  if (
+    s.includes('مورد') ||
+    s.includes('موردين') ||
+    s.includes('شركات') ||
+    s.includes('supplier') ||
+    s.includes('vendor')
+  ) {
+    return 'suppliers';
+  }
+  if (
+    s.includes('مصروف') ||
+    s.includes('مصاريف') ||
+    s.includes('نثريات') ||
+    s.includes('expense')
+  ) {
+    return 'expenses';
+  }
+
+  // استنتاج النوع تلقائياً من رؤوس الأعمدة في حال كان اسم الشيت عاماً مثل Sheet1 أو ورقة1
+  if (columns.length > 0) {
+    const normalizedCols = columns.map((c) => c.trim().toLowerCase());
+    const mapped = mapSheetColumns(columns);
+
+    const hasOpeningQtyHeader = normalizedCols.some(
+      (c) => c.includes('الكمية الافتتاحية') || c === 'opening_stock' || c === 'الكمية الفعلية'
+    );
+    if (hasOpeningQtyHeader && !mapped.salePrice) {
+      return 'opening_stock';
+    }
+
+    if (
+      mapped.salePrice ||
+      mapped.costPrice ||
+      mapped.barcode ||
+      mapped.extraCost ||
+      mapped.minStockAlert ||
+      normalizedCols.some((c) => c.includes('اسم الصنف') || c.includes('اسم المنتج'))
+    ) {
+      return 'products';
+    }
+
+    if (
+      mapped.creditLimit ||
+      normalizedCols.some((c) => c.includes('اسم العميل') || c.includes('customer'))
+    ) {
+      return 'customers';
+    }
+
+    if (
+      normalizedCols.some(
+        (c) =>
+          c.includes('اسم المورد') ||
+          c.includes('الرصيد المستحق') ||
+          c.includes('supplier') ||
+          c.includes('owed')
+      )
+    ) {
+      return 'suppliers';
+    }
+  }
+
   return 'general';
+}
+
+function parseExcelNumber(raw: any): { empty: boolean; valid: boolean; value: number } {
+  if (raw === undefined || raw === null) return { empty: true, valid: false, value: NaN };
+  if (typeof raw === 'number') {
+    return { empty: false, valid: Number.isFinite(raw), value: raw };
+  }
+  const str = normalizeDigits(String(raw)).replace(/,/g, '').trim();
+  if (str === '') return { empty: true, valid: false, value: NaN };
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(str)) {
+    return { empty: false, valid: false, value: NaN };
+  }
+  const num = Number(str);
+  return { empty: false, valid: Number.isFinite(num), value: num };
 }
 
 export interface ExcelValidationOptions {
@@ -83,18 +220,8 @@ export async function parseExcelWorkbook(
     if (jsonData.length === 0) continue;
 
     const columns = Object.keys(jsonData[0] || {});
-    const detectedEntity = detectEntityType(sheetName);
-    
-    // محاولة الربط التلقائي للأعمدة
-    const mappedColumns: Record<string, string> = {};
-    for (const [targetKey, aliases] of Object.entries(COLUMN_ALIASES)) {
-      const matched = columns.find(col => 
-        aliases.some(alias => col.trim().toLowerCase() === alias.toLowerCase() || col.trim().includes(alias))
-      );
-      if (matched) {
-        mappedColumns[targetKey] = matched;
-      }
-    }
+    const detectedEntity = detectEntityType(sheetName, columns);
+    const mappedColumns = mapSheetColumns(columns);
 
     const validationResult = validateAndProcessRows(jsonData, detectedEntity, mappedColumns, options);
 
@@ -102,6 +229,7 @@ export async function parseExcelWorkbook(
       sheetName,
       rowCount: jsonData.length,
       columns,
+      allRows: jsonData,
       sampleData: jsonData.slice(0, 10),
       detectedEntity,
       mappedColumns,
@@ -110,6 +238,26 @@ export async function parseExcelWorkbook(
   }
 
   return previews;
+}
+
+export function revalidateSheetPreview(
+  preview: SheetPreview,
+  entityType: string,
+  options: ExcelValidationOptions = {}
+): SheetPreview {
+  const mappedColumns = mapSheetColumns(preview.columns);
+  const validationResult = validateAndProcessRows(
+    preview.allRows || preview.sampleData,
+    entityType,
+    mappedColumns,
+    options
+  );
+  return {
+    ...preview,
+    detectedEntity: entityType,
+    mappedColumns,
+    validationResult,
+  };
 }
 
 // دالة فحص وتدقيق كل صف واكتشاف الأخطاء بدقة (شامل فحص تكرار الباركود في المتجر وداخل الملف)
@@ -123,7 +271,7 @@ export function validateAndProcessRows(
   const validData: any[] = [];
   const existingBarcodes = new Set(
     (options.existingBarcodes || [])
-      .map((b) => String(b || '').trim().toLowerCase())
+      .map((b) => normalizeDigits(String(b || '')).trim().toLowerCase())
       .filter(Boolean)
   );
   const seenFileBarcodes = new Set<string>();
@@ -147,7 +295,11 @@ export function validateAndProcessRows(
         errors.push('اسم الصنف مطلوب');
       }
 
-      const rawBarcode = row[mappedColumns.barcode || 'الباركود']?.toString().trim() || '';
+      const rawBarcodeVal = row[mappedColumns.barcode || 'الباركود'];
+      const rawBarcode =
+        rawBarcodeVal !== undefined && rawBarcodeVal !== null
+          ? normalizeDigits(String(rawBarcodeVal)).trim()
+          : '';
       const cleanBarcode = rawBarcode.toLowerCase();
       if (cleanBarcode) {
         if (existingBarcodes.has(cleanBarcode)) {
@@ -160,36 +312,53 @@ export function validateAndProcessRows(
       }
 
       const costCol = mappedColumns.costPrice || 'سعر التكلفة';
-      const rawCost = row[costCol];
-      const costPrice = parseFloat(rawCost);
-      if (
-        rawCost === undefined ||
-        rawCost === '' ||
-        isNaN(costPrice) ||
-        costPrice < 0 ||
-        costPrice > MAX_SAFE_MONEY
-      ) {
-        errors.push('سعر التكلفة يجب أن يكون رقماً بين 0 و 999,999,999.99');
+      const costParsed = parseExcelNumber(row[costCol]);
+      if (costParsed.empty || !costParsed.valid) {
+        errors.push('سعر التكلفة مطلوب ويجب أن يكون رقماً صحيحاً');
+      } else if (costParsed.value < 0) {
+        errors.push(`سعر التكلفة (${costParsed.value}) لا يمكن أن يكون سالباً`);
+      } else if (costParsed.value > MAX_SAFE_MONEY) {
+        errors.push(`سعر التكلفة يتجاوز الحد الأقصى المسموح (${MAX_SAFE_MONEY.toLocaleString('en-US')})`);
       }
 
       const saleCol = mappedColumns.salePrice || 'سعر البيع';
-      const rawSale = row[saleCol];
-      const salePrice = parseFloat(rawSale);
-      if (
-        rawSale === undefined ||
-        rawSale === '' ||
-        isNaN(salePrice) ||
-        salePrice <= 0 ||
-        salePrice > MAX_SAFE_MONEY
-      ) {
-        errors.push('سعر البيع يجب أن يكون رقماً أكبر من صفر وأقل من مليار');
+      const saleParsed = parseExcelNumber(row[saleCol]);
+      if (saleParsed.empty || !saleParsed.valid) {
+        errors.push('سعر البيع مطلوب ويجب أن يكون رقماً صحيحاً');
+      } else if (saleParsed.value <= 0) {
+        errors.push(`سعر البيع (${saleParsed.value}) يجب أن يكون أكبر من صفر`);
+      } else if (saleParsed.value > MAX_SAFE_MONEY) {
+        errors.push(`سعر البيع يتجاوز الحد الأقصى المسموح (${MAX_SAFE_MONEY.toLocaleString('en-US')})`);
       }
 
-      const extraCost = parseFloat(row[mappedColumns.extraCost || 'مصاريف إضافية']) || 0;
-      const openingStock = parseFloat(row[mappedColumns.openingStock || 'رصيد أول المدة']) || 0;
-      const minAlert = parseFloat(row[mappedColumns.minStockAlert || 'حد الطلب']) || 5;
-      if (openingStock < 0) {
-        errors.push('رصيد أول المدة لا يمكن أن يكون سالباً');
+      const extraParsed = parseExcelNumber(row[mappedColumns.extraCost || 'مصاريف إضافية']);
+      let extraCost = 0;
+      if (!extraParsed.empty) {
+        if (!extraParsed.valid || extraParsed.value < 0 || extraParsed.value > MAX_SAFE_MONEY) {
+          errors.push('المصاريف الإضافية يجب أن تكون رقماً بين 0 و 999,999,999.99');
+        } else {
+          extraCost = extraParsed.value;
+        }
+      }
+
+      const stockParsed = parseExcelNumber(row[mappedColumns.openingStock || 'رصيد أول المدة']);
+      let openingStock = 0;
+      if (!stockParsed.empty) {
+        if (!stockParsed.valid || stockParsed.value < 0 || stockParsed.value > 1_000_000) {
+          errors.push('رصيد أول المدة يجب أن يكون رقماً غير سالب (0 إلى 1,000,000)');
+        } else {
+          openingStock = stockParsed.value;
+        }
+      }
+
+      const minAlertParsed = parseExcelNumber(row[mappedColumns.minStockAlert || 'حد الطلب']);
+      let minAlert = 5;
+      if (!minAlertParsed.empty) {
+        if (!minAlertParsed.valid || minAlertParsed.value < 0 || minAlertParsed.value > 1_000_000) {
+          errors.push('حد الطلب يجب أن يكون رقماً غير سالب');
+        } else {
+          minAlert = minAlertParsed.value;
+        }
       }
 
       if (errors.length === 0) {
@@ -198,12 +367,12 @@ export function validateAndProcessRows(
           name,
           barcode: rawBarcode,
           category: row[mappedColumns.category || 'القسم']?.toString().trim() || 'عام',
-          costPrice: Number(costPrice.toFixed(2)),
-          extraCost: Number(Math.max(0, extraCost).toFixed(2)),
-          salePrice: Number(salePrice.toFixed(2)),
+          costPrice: Number(costParsed.value.toFixed(2)),
+          extraCost: Number(extraCost.toFixed(2)),
+          salePrice: Number(saleParsed.value.toFixed(2)),
           openingStock: Number(openingStock.toFixed(2)),
           currentStock: Number(openingStock.toFixed(2)),
-          minStockAlert: Number(Math.max(0, minAlert).toFixed(2)),
+          minStockAlert: Number(minAlert.toFixed(2)),
           unit: row[mappedColumns.unit || 'الوحدة']?.toString().trim() || 'قطعة',
           createdAt: new Date().toISOString(),
         };
@@ -288,8 +457,10 @@ export function validateAndProcessRows(
         };
       }
     } else {
-      // الكيانات العامة
-      processedItem = row;
+      // عدم السماح بتمرير شيت غير معروف النوع كصفوف صالحة بصمت
+      errors.push(
+        'لم يتم التعرف على نوع الشيت تلقائياً؛ يرجى اختيار نوع البيانات (منتجات / عملاء / موردين / مخزون افتتاحي) من القائمة أعلاه أو استخدام قالب النظام.'
+      );
     }
 
     const isValid = errors.length === 0 && processedItem !== null;
