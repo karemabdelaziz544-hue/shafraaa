@@ -106,6 +106,7 @@ export default function UsersPermissionsPage() {
   // مودال تأكيد الحذف
   const [deletingUser, setDeletingUser] = useState<ManagedUser | null>(null);
   const [isDeletingUser, setIsDeletingUser] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // حفظ مصفوفة الدور
   const [selectedMatrixRole, setSelectedMatrixRole] = useState<'cashier' | 'accountant'>('cashier');
@@ -336,18 +337,26 @@ export default function UsersPermissionsPage() {
   const handleDeleteUser = async () => {
     if (!deletingUser) return;
     setIsDeletingUser(true);
+    setDeleteError(null);
     try {
       const res = await fetch(`/api/admin/users/${deletingUser.id}`, { method: 'DELETE' });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        errorToast(data.error || 'تعذر حذف المستخدم');
+        const msg =
+          data.error ||
+          'تعذر حذف المستخدم. يمكنك إيقاف الحساب مؤقتاً من زر "إيقاف" لمنعه من الدخول.';
+        setDeleteError(msg);
+        errorToast(msg);
         return;
       }
-      successToast(data.message || 'تم حذف المستخدم');
+      successToast(data.message || 'تم حذف المستخدم بنجاح');
       setDeletingUser(null);
+      setDeleteError(null);
       await loadData();
     } catch {
-      errorToast('تعذر الاتصال بالخادم أثناء الحذف');
+      const msg = 'تعذر الاتصال بالخادم أثناء حذف المستخدم. حاول مرة أخرى أو أوقف الحساب مؤقتاً.';
+      setDeleteError(msg);
+      errorToast(msg);
     } finally {
       setIsDeletingUser(false);
     }
@@ -615,7 +624,10 @@ export default function UsersPermissionsPage() {
                                   variant="danger"
                                   size="sm"
                                   disabled={isSelf || isLastAdmin}
-                                  onClick={() => setDeletingUser(u)}
+                                  onClick={() => {
+                                    setDeleteError(null);
+                                    setDeletingUser(u);
+                                  }}
                                   title={isSelf ? 'لا يمكنك حذف نفسك' : isLastAdmin ? 'لا يمكن حذف آخر مدير' : 'حذف المستخدم'}
                                 >
                                   <Trash2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
@@ -988,7 +1000,10 @@ export default function UsersPermissionsPage() {
       {/* مودال تأكيد الحذف */}
       <Dialog
         isOpen={Boolean(deletingUser)}
-        onClose={() => setDeletingUser(null)}
+        onClose={() => {
+          setDeletingUser(null);
+          setDeleteError(null);
+        }}
         title="تأكيد حذف المستخدم"
         maxWidth="sm"
       >
@@ -1000,8 +1015,24 @@ export default function UsersPermissionsPage() {
                 هل أنت متأكد من حذف حساب <strong>{deletingUser.fullName}</strong>؟ سيتم منعه من الدخول نهائياً مع إبقاء سجل عملياته التاريخية في التقارير والتدقيق.
               </p>
             </div>
+            {deleteError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-warning-bg border border-warning-border text-ink-strong text-xs font-bold flex items-start gap-2"
+              >
+                <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-danger-text shrink-0 mt-0.5" />
+                <span>{deleteError}</span>
+              </div>
+            )}
             <div className="flex justify-end gap-2">
-              <Button variant="outline" onClick={() => setDeletingUser(null)}>
+              <Button
+                variant="outline"
+                disabled={isDeletingUser}
+                onClick={() => {
+                  setDeletingUser(null);
+                  setDeleteError(null);
+                }}
+              >
                 تراجع
               </Button>
               <Button variant="danger" isLoading={isDeletingUser} onClick={() => void handleDeleteUser()}>

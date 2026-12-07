@@ -185,9 +185,6 @@ export async function DELETE(
   if (auth.ctx.role !== 'admin') {
     return NextResponse.json({ ok: false, error: 'حذف المستخدمين متاح لمدير النظام فقط' }, { status: 403 });
   }
-  if (auth.ctx.role !== 'admin') {
-    return NextResponse.json({ ok: false, error: 'تعديل المستخدمين متاح لمدير النظام فقط' }, { status: 403 });
-  }
 
   const targetUserId = context.params.id;
   const { supabase, shopId, userId, fullName: actorName, role: actorRole } = auth.ctx;
@@ -199,63 +196,110 @@ export async function DELETE(
     );
   }
 
-  const { data: allProfiles, error: listErr } = await supabase
-    .from('profiles')
-    .select('id, shop_id, full_name, email, role, is_active')
-    .eq('shop_id', shopId);
+  try {
+    const { data: allProfiles, error: listErr } = await supabase
+      .from('profiles')
+      .select('id, shop_id, full_name, email, role, is_active')
+      .eq('shop_id', shopId);
 
-  if (listErr) {
-    return NextResponse.json({ ok: false, error: listErr.message }, { status: 400 });
-  }
+    if (listErr) {
+      return NextResponse.json(
+        { ok: false, error: `تعذر قراءة قائمة المستخدمين: ${listErr.message}` },
+        { status: 400 }
+      );
+    }
 
-  const target = (allProfiles || []).find((p: any) => p.id === targetUserId);
-  if (!target) {
-    return NextResponse.json({ ok: false, error: 'المستخدم غير موجود' }, { status: 404 });
-  }
+    const target = (allProfiles || []).find((p: any) => p.id === targetUserId);
+    if (!target) {
+      return NextResponse.json({ ok: false, error: 'المستخدم غير موجود في هذا المتجر' }, { status: 404 });
+    }
 
-  const activeAdminCount = (allProfiles || []).filter(
-    (p: any) => normalizeRoleKey(p.role) === 'admin' && p.is_active
-  ).length;
-  const targetIsActiveAdmin = normalizeRoleKey(target.role) === 'admin' && Boolean(target.is_active);
+    const activeAdminCount = (allProfiles || []).filter(
+      (p: any) => normalizeRoleKey(p.role) === 'admin' && p.is_active
+    ).length;
+    const targetIsActiveAdmin = normalizeRoleKey(target.role) === 'admin' && Boolean(target.is_active);
 
-  const guard = canManageAdminChange({
-    activeAdminCount,
-    targetIsActiveAdmin,
-    action: 'delete',
-  });
-  if (!guard.allowed) {
-    return NextResponse.json({ ok: false, error: guard.reason }, { status: 400 });
-  }
+    const guard = canManageAdminChange({
+      activeAdminCount,
+      targetIsActiveAdmin,
+      action: 'delete',
+    });
+    if (!guard.allowed) {
+      return NextResponse.json({ ok: false, error: guard.reason }, { status: 400 });
+    }
 
-  const adminSb = createAdminSupabaseClient();
-  if (adminSb) {
+    const adminSb = createAdminSupabaseClient();
+    if (!adminSb) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error:
+            'تعذر حذف الحساب نهائياً لعدم تفعيل مفتاح صلاحيات الخدمة (SUPABASE_SERVICE_ROLE_KEY) على الخادم. يمكنك استخدام خيار "إيقاف" لتعطيل الحساب ومنعه من الدخول فوراً حتى تفعيل المفتاح.',
+        },
+        { status: 400 }
+      );
+    }
+
+    // 1) حفظ اسم المستخدم المحذوف داخل سجلات التدقيق القديمة التي قد تخلو من actor_name قبل فك الارتباط
+    const preservedName = target.full_name || target.email || 'مستخدم محذوف';
+    const preservedRole = normalizeRoleKey(target.role);
+    await adminSb
+      .from('audit_logs')
+      .update({ actor_name: preservedName, actor_role: preservedRole })
+      .eq('shop_id', shopId)
+      .eq('changed_by', targetUserId)
+      .is('actor_name', null);
+
+    // 2) حذف أي تجاوزات صلاحيات فردية خاصة بهذا المستخدم
+    await adminSb
+      .from('user_permission_overrides')
+      .delete()
+      .eq('shop_id', shopId)
+      .eq('user_id', targetUserId);
+
+    // 3) حذف حساب المصادقة (يحذف جلساته وملفه الشخصي وتجاوزاته تلقائياً، ويفك ارتباط سجلاته التاريخية عبر ON DELETE SET NULL)
     const { error: authDelErr } = await adminSb.auth.admin.deleteUser(targetUserId);
     if (authDelErr) {
-      return NextResponse.json({ ok: false, error: authDelErr.message }, { status: 400 });
+      const raw = authDelErr.message || '';
+      const friendly =
+        raw.toLowerCase().includes('database error deleting user') ||
+        raw.toLowerCase().includes('foreign key')
+          ? 'تعذر حذف المستخدم من قاعدة البيانات لوجود سجلات مرتبطة بحسابه لم يُفك ارتباطها بعد. يمكنك إيقاف الحساب مؤقتاً من زر "إيقاف" لمنعه من الدخول، ثم مراجعة تحديث قاعدة البيانات.'
+          : `تعذر حذف المستخدم: ${raw}`;
+      return NextResponse.json({ ok: false, error: friendly }, { status: 400 });
     }
-  } else {
-    const { error: profDelErr } = await supabase
-      .from('profiles')
-      .delete()
-      .eq('id', targetUserId)
-      .eq('shop_id', shopId);
-    if (profDelErr) {
-      return NextResponse.json({ ok: false, error: profDelErr.message }, { status: 400 });
-    }
+
+    // 4) توثيق عملية الحذف في سجل التدقيق
+    await adminSb.from('audit_logs').insert({
+      shop_id: shopId,
+      table_name: 'profiles',
+      record_id: targetUserId,
+      action: 'USER_DELETE',
+      changed_by: userId,
+      actor_name: actorName,
+      actor_role: actorRole,
+      new_data: {
+        deleted_user_id: targetUserId,
+        deleted_user_name: target.full_name,
+        deleted_user_email: target.email || null,
+        deleted_user_role: preservedRole,
+        details: `حذف المستخدم: ${target.full_name} (${target.email || targetUserId}) مع الاحتفاظ بجميع سجلاته التاريخية`,
+      },
+    });
+
+    return NextResponse.json({
+      ok: true,
+      message: `تم حذف المستخدم "${target.full_name}" نهائياً مع الاحتفاظ بسجلاته التاريخية`,
+    });
+  } catch (err: any) {
+    return NextResponse.json(
+      {
+        ok: false,
+        error:
+          err?.message ||
+          'حدث خطأ غير متوقع أثناء حذف المستخدم. يمكنك استخدام زر "إيقاف" لتعطيل الحساب مؤقتاً.',
+      },
+      { status: 500 }
+    );
   }
-
-  await supabase.from('audit_logs').insert({
-    shop_id: shopId,
-    table_name: 'profiles',
-    record_id: targetUserId,
-    action: 'USER_DELETE',
-    changed_by: userId,
-    actor_name: actorName,
-    actor_role: actorRole,
-    new_data: {
-      details: `حذف المستخدم: ${target.full_name} (${target.email || targetUserId})`,
-    },
-  });
-
-  return NextResponse.json({ ok: true, message: `تم حذف المستخدم "${target.full_name}" بنجاح` });
 }
