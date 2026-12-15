@@ -335,7 +335,7 @@ export default function PrintableMonthlyReportPage() {
             <h3 className="font-black text-ink-strong">الأرصدة المرحّلة تلقائياً للشهر الجديد</h3>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
               <div className="p-3 rounded-control bg-surface-alt">
-                <span className="text-ink-muted block">قيمة المخزون ({formatNumber(carryForward.stockTotalUnits)} قطعة)</span>
+                <span className="text-ink-muted block">قيمة المخزون ({formatNumber(carryForward.stockTotalUnits)} وحدة)</span>
                 <span className="font-mono font-black text-sm text-ink-strong">
                   {formatCurrency(carryForward.stockKnownCostValue)}
                 </span>

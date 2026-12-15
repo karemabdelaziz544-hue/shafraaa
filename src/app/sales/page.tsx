@@ -42,7 +42,10 @@ function getInvoiceStatusBadge(status: SaleInvoice['status']) {
 }
 
 export default function SalesHistoryPage() {
-  const { salesInvoices, salesReturns, ownerName, shopName, createSaleReturn, can, isInitialLoading } = useShop();
+  const { products, salesInvoices, salesReturns, ownerName, shopName, createSaleReturn, can, isInitialLoading } = useShop();
+
+  const getProductUnit = (productId: string) =>
+    products.find((p) => p.id === productId)?.unit?.trim() || 'قطعة';
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedInvoiceId, setSelectedInvoiceId] = useState<string | null>(null);
@@ -510,7 +513,7 @@ export default function SalesHistoryPage() {
                     <div key={ret.id} className="p-3 text-xs space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-bold text-ink-strong">
-                          {ret.items.map((ri) => `${ri.productName} (${ri.quantity} قطعة - ${ri.condition === 'sellable' ? 'سليم' : 'تالف'})`).join('، ')}
+                          {ret.items.map((ri) => `${ri.productName} (${ri.quantity} ${getProductUnit(ri.productId)} - ${ri.condition === 'sellable' ? 'سليم' : 'تالف'})`).join('، ')}
                         </span>
                         <span className="font-mono font-black text-danger-text">
                           استرداد: {formatCurrency(ret.refundAmount)}
@@ -585,7 +588,7 @@ export default function SalesHistoryPage() {
                 </p>
               )}
               <p className="text-[11px] text-ink-muted mt-1">
-                الحد الأقصى المتاح للإرجاع الآن: {returnItem.remainingQty} قطعة
+                الحد الأقصى المتاح للإرجاع الآن: {returnItem.remainingQty} {getProductUnit(returnItem.productId)}
               </p>
             </div>
 

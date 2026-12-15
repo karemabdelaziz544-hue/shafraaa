@@ -35,6 +35,7 @@ export default function DamagedInventoryPage() {
     productId: string;
     customName: string;
     quantity: number;
+    quantityInput: string;
     unitCost: number;
     reason: string;
     date: string;
@@ -44,6 +45,7 @@ export default function DamagedInventoryPage() {
     productId: '',
     customName: '',
     quantity: 1,
+    quantityInput: '1',
     unitCost: 0,
     reason: 'كسر أثناء النسخ أو التجربة',
     date: getShopTodayDateKey(shopTimezone),
@@ -80,6 +82,7 @@ export default function DamagedInventoryPage() {
       productId: products[0]?.id || '',
       customName: '',
       quantity: 1,
+      quantityInput: '1',
       unitCost: products[0] ? products[0].costPrice + products[0].extraCost : 0,
       reason: 'كسر أثناء النسخ أو التجربة',
       date: getShopTodayDateKey(shopTimezone),
@@ -99,8 +102,12 @@ export default function DamagedInventoryPage() {
       alert('يرجى كتابة وصف أو اسم الصنف الهالك');
       return;
     }
-    if (formData.quantity <= 0) {
+    if (!Number.isFinite(formData.quantity) || formData.quantity <= 0) {
       alert('الكمية يجب أن تكون أكبر من صفر');
+      return;
+    }
+    if (!formData.date) {
+      alert('يرجى تحديد تاريخ حدوث الهالك');
       return;
     }
 
@@ -194,7 +201,7 @@ export default function DamagedInventoryPage() {
               <AlertOctagon strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-danger-text" />
             </div>
             <div className="text-2xl sm:text-3xl font-black text-danger-text font-mono">
-              {thisMonthPieces} <span className="text-sm font-normal text-ink">قطعة</span>
+              {thisMonthPieces} <span className="text-sm font-normal text-ink">وحدة</span>
             </div>
             <p className="text-xs text-ink-muted mt-1">
               تم خفضها من رصيد المخزن الفعلي
@@ -334,7 +341,7 @@ export default function DamagedInventoryPage() {
         title="تسجيل صنف هالك / تالف (خصم من المخزن واحتساب خسارة)"
         maxWidth="md"
       >
-        <form onSubmit={handleSaveDamaged} className="p-4 sm:p-6 space-y-4">
+        <form onSubmit={handleSaveDamaged} noValidate className="p-4 sm:p-6 space-y-4">
           <div className="p-3 bg-warning-bg border border-warning-border rounded-xl text-xs text-warning leading-relaxed">
             تنبيه مالي: تسجيل الهالك يخصم الكمية فوراً من رصيد المخزون، ويحسب القيمة الإجمالية كخسارة ناتجة عن التوالف في التقارير المالية.
           </div>
@@ -433,13 +440,27 @@ export default function DamagedInventoryPage() {
               </label>
               <input
                 type="number"
-                min="1"
-                step="1"
+                inputMode="decimal"
+                min="0.001"
+                step="0.001"
                 required
-                value={formData.quantity}
-                onChange={(e) =>
-                  setFormData({ ...formData, quantity: parseInt(e.target.value) || 1 })
-                }
+                value={formData.quantityInput}
+                onChange={(e) => {
+                  const raw = e.target.value;
+                  const parsed = parseFloat(raw);
+                  setFormData({
+                    ...formData,
+                    quantityInput: raw,
+                    quantity: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+                  });
+                }}
+                onBlur={() => {
+                  if (!Number.isFinite(formData.quantity) || formData.quantity <= 0) {
+                    setFormData((prev) => ({ ...prev, quantity: 1, quantityInput: '1' }));
+                  } else {
+                    setFormData((prev) => ({ ...prev, quantityInput: String(prev.quantity) }));
+                  }
+                }}
                 className="w-full h-11 px-3 text-sm border border-line bg-surface text-ink-strong rounded-xl text-center font-bold focus:outline-none focus:border-flame"
               />
             </div>

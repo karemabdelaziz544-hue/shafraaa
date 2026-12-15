@@ -914,7 +914,7 @@ export default function MonthlyClosePage() {
               <div className="p-2.5 rounded-control bg-surface-alt border border-line flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-ink font-semibold">
                   <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-primary" />
-                  المخزون ({formatNumber(carryForward.stockTotalUnits)} قطعة)
+                  المخزون ({formatNumber(carryForward.stockTotalUnits)} وحدة)
                 </span>
                 <span className="font-mono font-bold text-ink-strong">
                   {formatCurrency(carryForward.stockKnownCostValue)}

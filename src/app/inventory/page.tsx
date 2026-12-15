@@ -151,7 +151,7 @@ export default function InventoryPage() {
               <Layers strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-ink-muted" />
             </div>
             <div className="text-2xl sm:text-3xl font-black text-ink-strong">
-              {totalItemsCount} قطعة
+              {totalItemsCount} وحدة
             </div>
             <p className="text-xs text-ink-muted mt-1">
               موزعة على {products.length} صنف مسجل

@@ -134,11 +134,21 @@ export default function ReportsPage() {
   const totalCustomerDebt = customers.reduce((sum, c) => sum + c.currentBalance, 0);
   const totalSupplierOwed = suppliers.reduce((sum, s) => sum + s.owedBalance, 0);
 
-  const productSalesMap: Record<string, { id: string; name: string; quantity: number; revenue: number }> = {};
+  const productSalesMap: Record<
+    string,
+    { id: string; name: string; quantity: number; revenue: number; unit: string }
+  > = {};
   filteredSales.forEach((inv) => {
     inv.items.forEach((item) => {
       if (!productSalesMap[item.productId]) {
-        productSalesMap[item.productId] = { id: item.productId, name: item.productName, quantity: 0, revenue: 0 };
+        const prod = products.find((pr) => pr.id === item.productId);
+        productSalesMap[item.productId] = {
+          id: item.productId,
+          name: item.productName,
+          quantity: 0,
+          revenue: 0,
+          unit: prod?.unit?.trim() || 'قطعة',
+        };
       }
       productSalesMap[item.productId].quantity += item.quantity;
       productSalesMap[item.productId].revenue += item.lineTotal;
@@ -413,7 +423,7 @@ export default function ReportsPage() {
                         >
                           {p.name}
                         </Link>
-                        <p className="text-[10px] text-ink-muted">الكمية المباعة: {p.quantity} قطعة</p>
+                        <p className="text-[10px] text-ink-muted">الكمية المباعة: {p.quantity} {p.unit}</p>
                       </div>
                     </div>
                     <span className="font-black text-xs font-mono text-danger-text dark:text-flame">

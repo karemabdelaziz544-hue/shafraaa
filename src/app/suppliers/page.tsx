@@ -37,6 +37,7 @@ interface PurchaseLineFormItem {
   productId: string;
   productName: string;
   quantity: number;
+  quantityInput?: string;
   unitCost: number;
   salePrice: number;
 }
@@ -784,7 +785,7 @@ export default function SuppliersPage() {
           title={`تسجيل فاتورة توريد من: ${selectedSupplier.name}`}
           maxWidth="xl"
         >
-          <form onSubmit={handleCreatePurchase} className="p-4 sm:p-6 space-y-5">
+          <form onSubmit={handleCreatePurchase} noValidate className="p-4 sm:p-6 space-y-5">
             <div className="p-3 bg-info-bg border border-info-border rounded-xl text-xs text-ink-strong leading-relaxed flex items-center gap-2">
               <Sparkles strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-truffle dark:text-flame shrink-0" />
               <span>
@@ -878,12 +879,26 @@ export default function SuppliersPage() {
                         <label className="text-[11px] font-bold text-ink block mb-1">الكمية</label>
                         <input
                           type="number"
-                          min="1"
+                          inputMode="decimal"
+                          step="0.001"
+                          min="0.001"
                           required
-                          value={item.quantity}
-                          onChange={(e) =>
-                            updatePurchaseItem(idx, { quantity: parseInt(e.target.value) || 1 })
-                          }
+                          value={item.quantityInput ?? item.quantity}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            const parsed = parseFloat(raw);
+                            updatePurchaseItem(idx, {
+                              quantityInput: raw,
+                              quantity: Number.isFinite(parsed) && parsed > 0 ? parsed : 0,
+                            });
+                          }}
+                          onBlur={() => {
+                            if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
+                              updatePurchaseItem(idx, { quantity: 1, quantityInput: '1' });
+                            } else {
+                              updatePurchaseItem(idx, { quantityInput: String(item.quantity) });
+                            }
+                          }}
                           className="w-full h-10 px-2 text-xs border border-line bg-surface text-ink-strong rounded-xl text-center font-bold focus:outline-none focus:border-flame"
                         />
                       </div>

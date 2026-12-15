@@ -62,6 +62,7 @@ export default function NewSalePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
   const [overallDiscount, setOverallDiscount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wallet' | 'instapay' | 'credit'>('cash');
   const [paidAmountInput, setPaidAmountInput] = useState<string>('');
@@ -142,6 +143,15 @@ export default function NewSalePage() {
     );
   });
 
+  const clearQuantityDraft = (productId: string) => {
+    setQuantityDrafts((prev) => {
+      if (!(productId in prev)) return prev;
+      const next = { ...prev };
+      delete next[productId];
+      return next;
+    });
+  };
+
   const addToCart = (product: Product) => {
     if (product.currentStock <= 0) {
       const msg = `لا يمكن إضافة "${product.name}" للسلة لأن رصيده الحالي صفر.`;
@@ -150,7 +160,8 @@ export default function NewSalePage() {
       return;
     }
     const existing = cart.find((item) => item.product.id === product.id);
-    const nextQty = (existing?.quantity || 0) + 1;
+    const defaultAddQty = existing ? 1 : Math.min(1, product.currentStock);
+    const nextQty = Number(((existing?.quantity || 0) + defaultAddQty).toFixed(3));
     if (nextQty > product.currentStock) {
       const msg = `لا يمكن تجاوز الرصيد المتاح (${product.currentStock}) للصنف "${product.name}".`;
       setInvoiceWarning(msg);
@@ -158,12 +169,13 @@ export default function NewSalePage() {
       return;
     }
     setInvoiceWarning(null);
+    clearQuantityDraft(product.id);
     setCart((prev) => {
       const curr = prev.find((item) => item.product.id === product.id);
       if (curr) {
         return prev.map((item) =>
           item.product.id === product.id
-            ? { ...item, product, quantity: item.quantity + 1 }
+            ? { ...item, product, quantity: Number((item.quantity + 1).toFixed(3)) }
             : item
         );
       }
@@ -171,7 +183,7 @@ export default function NewSalePage() {
         ...prev,
         {
           product,
-          quantity: 1,
+          quantity: defaultAddQty,
           unitPrice: product.salePrice,
           discount: 0,
         },
@@ -180,18 +192,18 @@ export default function NewSalePage() {
     successToast(`أضيف "${product.name}" إلى السلة`);
   };
 
-  const updateQuantity = (productId: string, delta: number) => {
+  const updateQuantity = (productId: string, delta: number): boolean => {
     if (delta > 0) {
       const liveProd = products.find((p) => p.id === productId);
       const cartItem = cart.find((c) => c.product.id === productId);
       const maxStock = liveProd ? liveProd.currentStock : cartItem?.product.currentStock || 0;
-      const nextQty = (cartItem?.quantity || 0) + delta;
+      const nextQty = Number(((cartItem?.quantity || 0) + delta).toFixed(3));
       if (maxStock <= 0 || nextQty > maxStock) {
         const name = liveProd?.name || cartItem?.product.name || 'الصنف';
         const msg = `لا يمكن تجاوز الرصيد المتاح (${maxStock}) للصنف "${name}".`;
         setInvoiceWarning(msg);
         errorToast(msg);
-        return;
+        return false;
       }
     }
     setInvoiceWarning(null);
@@ -199,13 +211,41 @@ export default function NewSalePage() {
       prev
         .map((item) => {
           if (item.product.id === productId) {
-            const newQty = item.quantity + delta;
+            const newQty = Number((item.quantity + delta).toFixed(3));
             return newQty > 0 ? { ...item, quantity: newQty } : null;
           }
           return item;
         })
         .filter(Boolean) as CartItem[]
     );
+    return true;
+  };
+
+  const handleQuantityInputChange = (productId: string, rawValue: string) => {
+    const cartItem = cart.find((c) => c.product.id === productId);
+    if (!cartItem) return;
+
+    if (rawValue.trim() === '') {
+      const liveProd = products.find((p) => p.id === productId);
+      const maxStock = liveProd ? liveProd.currentStock : cartItem.product.currentStock || 0;
+      const resetQty = maxStock > 0 && maxStock < 1 ? maxStock : 1;
+      setQuantityDrafts((prev) => ({ ...prev, [productId]: '' }));
+      updateQuantity(productId, resetQty - cartItem.quantity);
+      return;
+    }
+
+    const parsed = parseFloat(rawValue);
+    if (!Number.isFinite(parsed) || parsed < 0.001) {
+      setQuantityDrafts((prev) => ({ ...prev, [productId]: rawValue }));
+      return;
+    }
+
+    const applied = updateQuantity(productId, parsed - cartItem.quantity);
+    if (applied) {
+      setQuantityDrafts((prev) => ({ ...prev, [productId]: rawValue }));
+    } else {
+      clearQuantityDraft(productId);
+    }
   };
 
   const canEditPriceOrDiscount = can('pos.apply_discount');
@@ -230,6 +270,7 @@ export default function NewSalePage() {
   };
 
   const removeFromCart = (productId: string) => {
+    clearQuantityDraft(productId);
     setCart((prev) => prev.filter((item) => item.product.id !== productId));
   };
 
@@ -310,6 +351,7 @@ export default function NewSalePage() {
 
     setCompletedInvoice(invoice);
     setCart([]);
+    setQuantityDrafts({});
     setOverallDiscount(0);
     setIsPaidAmountManual(false);
     setPaidAmountInput('');
@@ -477,7 +519,10 @@ export default function NewSalePage() {
                 <span>سلة الفاتورة ({cart.length} أصناف)</span>
                 {cart.length > 0 && (
                   <button
-                    onClick={() => setCart([])}
+                    onClick={() => {
+                      setCart([]);
+                      setQuantityDrafts({});
+                    }}
                     className="text-xs text-danger-text hover:underline font-bold"
                   >
                     تفريغ السلة
@@ -572,22 +617,40 @@ export default function NewSalePage() {
                                 <span>{item.unitPrice.toFixed(2)}</span>
                               </span>
                             )}
-                            <span className="text-[11px] text-ink-muted">ج.م/قطعة</span>
+                            <span className="text-[11px] text-ink-muted">
+                              ج.م/{item.product.unit?.trim() || 'قطعة'}
+                            </span>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-1 bg-surface-alt border border-line p-1 rounded-xl">
                           <button
                             type="button"
-                            onClick={() => updateQuantity(item.product.id, -1)}
+                            onClick={() => {
+                              clearQuantityDraft(item.product.id);
+                              updateQuantity(item.product.id, -1);
+                            }}
                             className="w-6 h-6 rounded-lg bg-surface flex items-center justify-center text-ink-strong hover:bg-oatmeal/60 font-bold active:scale-95 transition-transform"
                           >
                             -
                           </button>
-                          <span className="w-7 text-center font-bold text-xs text-ink-strong">{item.quantity}</span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            step="0.001"
+                            min="0.001"
+                            aria-label={`كمية ${item.product.name}`}
+                            value={quantityDrafts[item.product.id] ?? item.quantity}
+                            onChange={(e) => handleQuantityInputChange(item.product.id, e.target.value)}
+                            onBlur={() => clearQuantityDraft(item.product.id)}
+                            className="w-16 h-6 text-center font-bold text-xs text-ink-strong bg-surface border border-line rounded-lg px-1 focus:outline-none focus:border-flame"
+                          />
                           <button
                             type="button"
-                            onClick={() => updateQuantity(item.product.id, 1)}
+                            onClick={() => {
+                              clearQuantityDraft(item.product.id);
+                              updateQuantity(item.product.id, 1);
+                            }}
                             className="w-6 h-6 rounded-lg bg-surface flex items-center justify-center text-ink-strong hover:bg-oatmeal/60 font-bold active:scale-95 transition-transform"
                           >
                             +

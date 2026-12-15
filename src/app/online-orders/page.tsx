@@ -339,7 +339,7 @@ export default function OnlineOrdersPage() {
                         )}
                       </td>
                       <td className="p-3 sm:p-4 text-xs text-ink">
-                        {ord.itemsCount} أصناف ({ord.totalPieces} قطعة)
+                        {ord.itemsCount} أصناف ({ord.totalPieces} وحدة)
                       </td>
                       <td className="p-3 sm:p-4">
                         <span className="font-mono font-black text-ink-kpi">
@@ -424,7 +424,7 @@ export default function OnlineOrdersPage() {
             {/* الأصناف المطلوبة */}
             <div>
               <h4 className="text-xs font-bold text-ink mb-2">
-                الأصناف المطلوبة ({selectedOrder.itemsCount} أصناف • {selectedOrder.totalPieces} قطعة):
+                الأصناف المطلوبة ({selectedOrder.itemsCount} أصناف • {selectedOrder.totalPieces} وحدة):
               </h4>
               <div className="border border-line rounded-xl overflow-hidden divide-y divide-divider">
                 {selectedOrder.items.map((it) => (
