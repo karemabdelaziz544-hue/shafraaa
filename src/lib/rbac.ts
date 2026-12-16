@@ -244,7 +244,7 @@ export const ROUTE_PERMISSION_MAP: Array<{ prefix: string; exact?: boolean; perm
   { prefix: '/closing', permission: 'closing.view' },
 ];
 
-export const PUBLIC_ROUTES = ['/login', '/no-permission', '/auth/callback'];
+export const PUBLIC_ROUTES = ['/login', '/forgot-password', '/reset-password', '/no-permission', '/auth/callback'];
 
 export function getRequiredPermissionForRoute(pathname: string): PermissionKey | null {
   if (PUBLIC_ROUTES.some((r) => pathname === r || pathname.startsWith(`${r}/`))) {

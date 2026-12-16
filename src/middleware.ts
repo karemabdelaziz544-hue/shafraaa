@@ -10,6 +10,8 @@ import {
 
 const SKIP_PATHS = [
   '/login',
+  '/forgot-password',
+  '/reset-password',
   '/track',
   '/auth/callback',
   '/api/auth/',

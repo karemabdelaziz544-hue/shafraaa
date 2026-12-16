@@ -1,6 +1,7 @@
 'use client';
 
 import React, { Suspense, useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { LogIn, Lock, Mail, ShieldCheck, KeyRound, AlertTriangle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -22,7 +23,13 @@ function LoginFormContent({ initialShopName }: { initialShopName: string }) {
   const [message, setMessage] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    if (searchParams.get('deactivated') === '1') {
+    const errorMessage = searchParams.get('error_message');
+    if (errorMessage) {
+      setMessage({
+        type: 'error',
+        text: errorMessage,
+      });
+    } else if (searchParams.get('deactivated') === '1') {
       setMessage({
         type: 'error',
         text: 'تم إيقاف هذا الحساب من قِبل مدير النظام ولا يمكنه الدخول.',
@@ -164,17 +171,12 @@ function LoginFormContent({ initialShopName }: { initialShopName: string }) {
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="text-xs font-bold text-ink">كلمة المرور</label>
-                  <button
-                    type="button"
-                    disabled={isLoading}
-                    onClick={() => {
-                      setMode('reset');
-                      setMessage(null);
-                    }}
-                    className="text-[11px] font-bold text-danger-text dark:text-flame hover:underline disabled:opacity-50"
+                  <Link
+                    href="/forgot-password"
+                    className="text-[11px] font-bold text-danger-text dark:text-flame hover:underline"
                   >
-                    نسيت كلمة المرور؟
-                  </button>
+                    هل نسيت كلمة المرور؟
+                  </Link>
                 </div>
                 <div className="relative">
                   <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-ink-muted absolute right-3.5 top-3.5" />

@@ -2006,7 +2006,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   // توجيه غير المسجلين إلى صفحة الدخول، والمسجلين إلى الصفحة الافتراضية المسموحة لدورهم
   useEffect(() => {
     if (!supabase || isAuthChecking) return;
-    if (!isAuthenticated && pathname !== '/login' && pathname !== '/auth/callback') {
+    const isPublicAuthPath =
+      pathname === '/login' ||
+      pathname === '/forgot-password' ||
+      pathname === '/reset-password' ||
+      pathname === '/auth/callback';
+    if (!isAuthenticated && !isPublicAuthPath) {
       router.replace('/login');
     } else if (isAuthenticated && pathname === '/login') {
       router.replace(getDefaultHomeRoute(permissions));

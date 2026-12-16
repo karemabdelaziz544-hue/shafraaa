@@ -94,9 +94,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
   }, [isAuthChecking, isAuthenticated, isSupabaseConfigured, routeAllowed, router]);
 
+  const isAuthStandaloneRoute =
+    pathname === '/login' || pathname === '/forgot-password' || pathname === '/reset-password';
+
   // تحميل استباقي خفيف للمسارات المصرح للمستخدم بفتحها فقط
   useEffect(() => {
-    if (!isAuthenticated || pathname === '/login') return;
+    if (!isAuthenticated || isAuthStandaloneRoute) return;
     const runPrefetch = () => {
       PREFETCH_ROUTES.forEach((route) => {
         if (route !== pathname && canAccessRoute(route, permissions)) {
@@ -115,9 +118,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
     const timer = setTimeout(runPrefetch, 450);
     return () => clearTimeout(timer);
-  }, [isAuthenticated, pathname, permissions, router]);
+  }, [isAuthenticated, isAuthStandaloneRoute, pathname, permissions, router]);
 
-  if (pathname === '/login') {
+  if (isAuthStandaloneRoute) {
     return (
       <>
         <TopProgressBar />

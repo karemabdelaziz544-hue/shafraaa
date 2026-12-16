@@ -33,7 +33,7 @@ export async function POST(request: Request) {
 
     const origin = new URL(request.url).origin;
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${origin}/auth/callback?next=/login`,
+      redirectTo: `${origin}/auth/callback?next=/reset-password`,
     });
 
     if (error) {
