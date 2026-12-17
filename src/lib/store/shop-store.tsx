@@ -34,6 +34,12 @@ import { isSessionTimedOut } from '@/lib/auth-security';
 import type { StockMovement, StockMovementType, StockReferenceType } from '@/lib/stock-ledger';
 import type { Employee, EmployeeTransaction, EmployeeTransactionType } from '@/lib/payroll';
 import {
+  canDeactivateOwner,
+  canDeleteOwner,
+  getDefaultActiveOwner,
+  type ShopOwner,
+} from '@/lib/owners';
+import {
   DEFAULT_SHOP_TIMEZONE,
   getShopCurrentMonthKey,
   getShopTodayDateKey,
@@ -63,6 +69,7 @@ import {
 
 export type { StockMovement, StockMovementType, StockReferenceType } from '@/lib/stock-ledger';
 export type { Employee, EmployeeTransaction, EmployeeTransactionType } from '@/lib/payroll';
+export type { ShopOwner } from '@/lib/owners';
 export type {
   ExpenseCategory,
   ExpenseCostType,
@@ -256,6 +263,7 @@ export interface Expense {
 
 export interface OwnerWithdrawal {
   id: string;
+  ownerId: string;
   ownerName: string;
   amount: number;
   paymentMethod: 'cash' | 'wallet' | 'instapay';
@@ -420,6 +428,7 @@ interface ShopContextType {
   salesReturns: SaleReturn[];
   purchaseInvoices: PurchaseInvoice[];
   expenses: Expense[];
+  shopOwners: ShopOwner[];
   ownerWithdrawals: OwnerWithdrawal[];
   physicalCounts: PhysicalCount[];
   drawerSessions: DrawerSession[];
@@ -586,10 +595,15 @@ interface ShopContextType {
   }) => Promise<ActionResult>;
   isDateLocked: (dateStr: string) => { locked: boolean; scope?: 'daily' | 'monthly'; reason?: string };
 
-  addOwnerWithdrawal: (data: Omit<OwnerWithdrawal, 'id' | 'createdAt' | 'ownerName'>) => Promise<ActionResult>;
+  addShopOwner: (data: { name: string }) => Promise<ActionResult & { owner?: ShopOwner }>;
+  updateShopOwner: (id: string, updates: { name?: string; isActive?: boolean }) => Promise<ActionResult>;
+  deleteShopOwner: (id: string) => Promise<ActionResult>;
+  addOwnerWithdrawal: (
+    data: Omit<OwnerWithdrawal, 'id' | 'createdAt' | 'ownerName' | 'ownerId'> & { ownerId?: string }
+  ) => Promise<ActionResult>;
   updateOwnerWithdrawal: (
     id: string,
-    updates: Partial<Pick<OwnerWithdrawal, 'amount' | 'paymentMethod' | 'date' | 'reason'>>
+    updates: Partial<Pick<OwnerWithdrawal, 'ownerId' | 'amount' | 'paymentMethod' | 'date' | 'reason'>>
   ) => Promise<ActionResult>;
   deleteOwnerWithdrawal: (id: string) => Promise<ActionResult>;
 
@@ -1116,6 +1130,16 @@ const _todayKey = getShopTodayDateKey();
 const _yesterdayKey = shiftShopDateKey(_todayKey, -1);
 const _twoDaysAgoKey = shiftShopDateKey(_todayKey, -2);
 
+const defaultShopOwners: ShopOwner[] = [
+  {
+    id: 'owner-1',
+    name: 'كريم',
+    isActive: true,
+    createdAt: new Date(_now - 365 * _dayMs).toISOString(),
+    deletedAt: null,
+  },
+];
+
 const defaultExpenseCategories: ExpenseCategory[] = DEFAULT_EXPENSE_CATEGORIES.map((c, idx) => ({
   ...c,
   id: `exp-cat-${idx + 1}`,
@@ -1512,6 +1536,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [salesReturns, setSalesReturns] = useState<SaleReturn[]>([]);
   const [purchaseInvoices, setPurchaseInvoices] = useState<PurchaseInvoice[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [shopOwners, setShopOwners] = useState<ShopOwner[]>(defaultShopOwners);
   const [ownerWithdrawals, setOwnerWithdrawals] = useState<OwnerWithdrawal[]>([]);
   const [physicalCounts, setPhysicalCounts] = useState<PhysicalCount[]>([]);
   const [drawerSessions, setDrawerSessions] = useState<DrawerSession[]>([]);
@@ -1556,6 +1581,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setSalesReturns([]);
     setPurchaseInvoices([]);
     setExpenses([]);
+    setShopOwners(defaultShopOwners);
     setOwnerWithdrawals([]);
     setPhysicalCounts([]);
     setDrawerSessions([]);
@@ -1621,6 +1647,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setSalesReturns(p.salesReturns);
       setPurchaseInvoices(p.purchaseInvoices);
       setExpenses(p.expenses);
+      setShopOwners(p.shopOwners?.length ? p.shopOwners : defaultShopOwners);
       setOwnerWithdrawals(p.ownerWithdrawals);
       setPhysicalCounts(p.physicalCounts);
       setDrawerSessions(p.drawerSessions);
@@ -1873,6 +1900,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           setSalesReturns(parsed.salesReturns || []);
           setPurchaseInvoices(parsed.purchaseInvoices || []);
           setExpenses(parsed.expenses || defaultExpenses);
+          setShopOwners(parsed.shopOwners?.length ? parsed.shopOwners : defaultShopOwners);
           setOwnerWithdrawals(parsed.ownerWithdrawals || []);
           setPhysicalCounts(parsed.physicalCounts || []);
           setDrawerSessions(parsed.drawerSessions || [defaultDrawer]);
@@ -1896,6 +1924,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           setDamagedItems(defaultDamagedItems);
           setSalesInvoices(defaultSalesInvoices);
           setExpenses(defaultExpenses);
+          setShopOwners(defaultShopOwners);
           setOnlineOrders(defaultOnlineOrders);
           setDrawerSessions([defaultDrawer]);
           setStockMovements(defaultStockMovements);
@@ -2032,6 +2061,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         salesReturns,
         purchaseInvoices,
         expenses,
+        shopOwners,
         ownerWithdrawals,
         physicalCounts,
         drawerSessions,
@@ -2064,6 +2094,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     salesReturns,
     purchaseInvoices,
     expenses,
+    shopOwners,
     ownerWithdrawals,
     physicalCounts,
     drawerSessions,
@@ -4419,14 +4450,222 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     return round2(Math.max(0, preview.expectedCash));
   };
 
+  const canManageOwners = () =>
+    userRole === 'admin' || can('settings.manage') || can('withdrawals.create');
+
+  const addShopOwner = async (data: {
+    name: string;
+  }): Promise<ActionResult & { owner?: ShopOwner }> => {
+    if (!canManageOwners()) {
+      const msg = 'غير مصرح لك بإدارة ملاك المحل حسب صلاحيات حسابك';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    const trimmedName = (data.name || '').trim();
+    if (!trimmedName) {
+      return { ok: false, error: 'يرجى إدخال اسم المالك.' };
+    }
+    const duplicate = shopOwners.find(
+      (o) => !o.deletedAt && o.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (duplicate) {
+      return { ok: false, error: `المالك "${trimmedName}" مسجل بالفعل.` };
+    }
+
+    const newOwner: ShopOwner = {
+      id: generateUuid(),
+      shopId: shopId || undefined,
+      name: trimmedName,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      deletedAt: null,
+    };
+
+    if (!supabase) {
+      setShopOwners((prev) => [...prev, newOwner]);
+      pushLocalAudit('INSERT', 'shop_owners', `إضافة مالك جديد: ${trimmedName}`);
+      successToast(`تمت إضافة المالك "${trimmedName}" بنجاح`);
+      return { ok: true, owner: newOwner };
+    }
+
+    const res = await runSupabaseWrite(
+      'إضافة مالك جديد',
+      async (sb, sId, uId) => {
+        assertSupabaseOk(
+          await sb.from('shop_owners').insert({
+            id: newOwner.id,
+            shop_id: sId,
+            name: trimmedName,
+            is_active: true,
+          }),
+          'إضافة مالك'
+        );
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'INSERT',
+          'shop_owners',
+          `إضافة مالك جديد للمحل: ${trimmedName}`,
+          newOwner.id
+        );
+      },
+      `تمت إضافة المالك "${trimmedName}" بنجاح`
+    );
+    return res.ok ? { ...res, owner: newOwner } : res;
+  };
+
+  const updateShopOwner = async (
+    id: string,
+    updates: { name?: string; isActive?: boolean }
+  ): Promise<ActionResult> => {
+    if (!canManageOwners()) {
+      const msg = 'غير مصرح لك بإدارة ملاك المحل حسب صلاحيات حسابك';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    const existing = shopOwners.find((o) => o.id === id && !o.deletedAt);
+    if (!existing) {
+      return { ok: false, error: 'المالك غير موجود.' };
+    }
+
+    const nextName = updates.name !== undefined ? updates.name.trim() : existing.name;
+    if (!nextName) {
+      return { ok: false, error: 'يرجى إدخال اسم المالك.' };
+    }
+    const duplicate = shopOwners.find(
+      (o) => !o.deletedAt && o.id !== id && o.name.trim().toLowerCase() === nextName.toLowerCase()
+    );
+    if (duplicate) {
+      return { ok: false, error: `يوجد مالك آخر مسجل باسم "${nextName}".` };
+    }
+
+    const nextActive = updates.isActive !== undefined ? updates.isActive : existing.isActive;
+    if (!nextActive && existing.isActive) {
+      const check = canDeactivateOwner(shopOwners, id);
+      if (!check.allowed) {
+        return { ok: false, error: check.error };
+      }
+    }
+
+    if (!supabase) {
+      setShopOwners((prev) =>
+        prev.map((o) => (o.id === id ? { ...o, name: nextName, isActive: nextActive } : o))
+      );
+      if (nextName !== existing.name) {
+        setOwnerWithdrawals((prev) =>
+          prev.map((w) => (w.ownerId === id ? { ...w, ownerName: nextName } : w))
+        );
+      }
+      pushLocalAudit(
+        'UPDATE',
+        'shop_owners',
+        `تعديل بيانات المالك (${existing.name} ← ${nextName}، الحالة: ${nextActive ? 'نشط' : 'موقوف'})`
+      );
+      successToast('تم تحديث بيانات المالك بنجاح');
+      return { ok: true };
+    }
+
+    return runSupabaseWrite(
+      'تعديل بيانات المالك',
+      async (sb, sId, uId) => {
+        assertSupabaseOk(
+          await sb
+            .from('shop_owners')
+            .update({ name: nextName, is_active: nextActive })
+            .eq('id', id)
+            .eq('shop_id', sId),
+          'تعديل بيانات المالك'
+        );
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'UPDATE',
+          'shop_owners',
+          `تعديل بيانات المالك (${existing.name} ← ${nextName}، الحالة: ${nextActive ? 'نشط' : 'موقوف'})`,
+          id
+        );
+      },
+      'تم تحديث بيانات المالك بنجاح'
+    );
+  };
+
+  const deleteShopOwner = async (id: string): Promise<ActionResult> => {
+    if (!canManageOwners()) {
+      const msg = 'غير مصرح لك بإدارة ملاك المحل حسب صلاحيات حسابك';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    const existing = shopOwners.find((o) => o.id === id && !o.deletedAt);
+    if (!existing) {
+      return { ok: false, error: 'المالك غير موجود.' };
+    }
+    const check = canDeleteOwner(shopOwners, ownerWithdrawals, id);
+    if (!check.allowed) {
+      return { ok: false, error: check.error };
+    }
+
+    if (!supabase) {
+      setShopOwners((prev) => prev.filter((o) => o.id !== id));
+      pushLocalAudit('DELETE', 'shop_owners', `حذف المالك (${existing.name})`);
+      successToast(`تم حذف المالك "${existing.name}" بنجاح`);
+      return { ok: true };
+    }
+
+    return runSupabaseWrite(
+      'حذف مالك',
+      async (sb, sId, uId) => {
+        const { count, error: countErr } = await sb
+          .from('owner_withdrawals')
+          .select('id', { count: 'exact', head: true })
+          .eq('shop_id', sId)
+          .eq('owner_id', id);
+        if (countErr) {
+          throw new Error(`تعذر التحقق من مسحوبات المالك: ${countErr.message}`);
+        }
+        if ((count || 0) > 0) {
+          throw new Error(
+            'لا يمكن حذف هذا المالك لوجود مسحوبات مسجلة باسمه. يمكنك إيقاف تفعيله بدلاً من الحذف.'
+          );
+        }
+        assertSupabaseOk(
+          await sb.from('shop_owners').delete().eq('id', id).eq('shop_id', sId),
+          'حذف المالك'
+        );
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'DELETE',
+          'shop_owners',
+          `حذف المالك (${existing.name}) بدون أي مسحوبات مرتبطة`,
+          id
+        );
+      },
+      `تم حذف المالك "${existing.name}" بنجاح`
+    );
+  };
+
   const addOwnerWithdrawal = async (
-    data: Omit<OwnerWithdrawal, 'id' | 'createdAt' | 'ownerName'>
+    data: Omit<OwnerWithdrawal, 'id' | 'createdAt' | 'ownerName' | 'ownerId'> & { ownerId?: string }
   ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('withdrawals.create');
     if (denied) return denied;
     const wDate = data.date || getTodayDateKey(shopTimezone);
     const locked = denyIfDateLocked(wDate);
     if (locked) return locked;
+
+    const resolvedOwner = data.ownerId
+      ? shopOwners.find((o) => o.id === data.ownerId && !o.deletedAt)
+      : getDefaultActiveOwner(shopOwners);
+    if (!resolvedOwner) {
+      return { ok: false, error: 'يرجى اختيار مالك صالح لتسجيل المسحوبات.' };
+    }
+    if (data.ownerId && !resolvedOwner.isActive) {
+      return { ok: false, error: `المالك "${resolvedOwner.name}" موقوف حالياً ولا يمكن تسجيل سحب جديد باسمه.` };
+    }
+    const selectedOwnerName = resolvedOwner.name;
 
     const amt = round2(Number(data.amount || 0));
     if (!Number.isFinite(amt) || amt <= 0) {
@@ -4448,10 +4687,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const wthId = generateUuid();
     const newWithdrawal: OwnerWithdrawal = {
       ...data,
+      ownerId: resolvedOwner.id,
       amount: amt,
       date: wDate,
       id: wthId,
-      ownerName,
+      ownerName: selectedOwnerName,
       createdAt: new Date().toISOString(),
       drawerSessionId: activeDrawer?.id || null,
     };
@@ -4487,7 +4727,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           )
         );
       }
-      pushLocalAudit('WITHDRAWAL', 'owner_withdrawals', `مسحوبات مالك ${amt} ج.م`);
+      pushLocalAudit(
+        'WITHDRAWAL',
+        'owner_withdrawals',
+        `مسحوبات شخصية للمالك (${selectedOwnerName}) بمبلغ ${amt} ج.م (${data.reason})`
+      );
       return { ok: true };
     }
 
@@ -4497,6 +4741,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         await sb.from('owner_withdrawals').insert({
           id: wthId,
           shop_id: sId,
+          owner_id: resolvedOwner.id,
           amount: amt,
           payment_method: data.paymentMethod,
           withdrawal_date: wDate,
@@ -4523,7 +4768,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         uId,
         'WITHDRAWAL',
         'owner_withdrawals',
-        `مسحوبات شخصية للمالك (${ownerName}) بمبلغ ${amt} ج.م (${data.reason})`,
+        `مسحوبات شخصية للمالك (${selectedOwnerName}) بمبلغ ${amt} ج.م (${data.reason})`,
         wthId
       );
     });
@@ -4531,7 +4776,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const updateOwnerWithdrawal = async (
     id: string,
-    updates: Partial<Pick<OwnerWithdrawal, 'amount' | 'paymentMethod' | 'date' | 'reason'>>
+    updates: Partial<Pick<OwnerWithdrawal, 'ownerId' | 'amount' | 'paymentMethod' | 'date' | 'reason'>>
   ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('withdrawals.create');
     if (denied) return denied;
@@ -4545,6 +4790,18 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       const lockNew = denyIfDateLocked(nextDate);
       if (lockNew) return lockNew;
     }
+
+    const nextOwnerId = updates.ownerId || existing.ownerId;
+    const resolvedOwner = shopOwners.find((o) => o.id === nextOwnerId && !o.deletedAt);
+    if (!resolvedOwner) {
+      return { ok: false, error: 'المالك المختار غير موجود.' };
+    }
+    if (updates.ownerId && updates.ownerId !== existing.ownerId && !resolvedOwner.isActive) {
+      return { ok: false, error: `المالك "${resolvedOwner.name}" موقوف حالياً ولا يمكن نقل القيد إليه.` };
+    }
+    const prevOwnerName =
+      shopOwners.find((o) => o.id === existing.ownerId)?.name || existing.ownerName;
+    const nextOwnerName = resolvedOwner.name;
 
     const nextAmount = updates.amount !== undefined ? round2(Number(updates.amount)) : existing.amount;
     const nextMethod = updates.paymentMethod || existing.paymentMethod;
@@ -4565,12 +4822,22 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const oldCash = existing.paymentMethod === 'cash' ? existing.amount : 0;
     const newCash = nextMethod === 'cash' ? nextAmount : 0;
     const cashDelta = round2(newCash - oldCash);
+    const ownerChangeNote =
+      nextOwnerId !== existing.ownerId ? ` — تغيير المالك من ${prevOwnerName} إلى ${nextOwnerName}` : '';
 
     if (!supabase) {
       setOwnerWithdrawals((prev) =>
         prev.map((w) =>
           w.id === id
-            ? { ...w, amount: nextAmount, paymentMethod: nextMethod, date: nextDate, reason: nextReason }
+            ? {
+                ...w,
+                ownerId: nextOwnerId,
+                ownerName: nextOwnerName,
+                amount: nextAmount,
+                paymentMethod: nextMethod,
+                date: nextDate,
+                reason: nextReason,
+              }
             : w
         )
       );
@@ -4596,7 +4863,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       pushLocalAudit(
         'UPDATE',
         'owner_withdrawals',
-        `تعديل مسحوبات مالك من ${existing.amount} إلى ${nextAmount} ج.م (${nextReason})`
+        `تعديل مسحوبات المالك (${nextOwnerName}) من ${existing.amount} إلى ${nextAmount} ج.م (${nextReason})${ownerChangeNote}`
       );
       successToast('تم تعديل قيد المسحوبات بنجاح');
       return { ok: true };
@@ -4609,6 +4876,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           await sb
             .from('owner_withdrawals')
             .update({
+              owner_id: nextOwnerId,
               amount: nextAmount,
               payment_method: nextMethod,
               withdrawal_date: nextDate,
@@ -4645,7 +4913,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           uId,
           'UPDATE',
           'owner_withdrawals',
-          `تعديل مسحوبات المالك من ${existing.amount} ج.م إلى ${nextAmount} ج.م (${nextReason})`,
+          `تعديل مسحوبات المالك (${nextOwnerName}) من ${existing.amount} ج.م إلى ${nextAmount} ج.م (${nextReason})${ownerChangeNote}`,
           id
         );
       },
@@ -4662,6 +4930,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const locked = denyIfDateLocked(existing.date);
     if (locked) return locked;
 
+    const targetOwnerName =
+      shopOwners.find((o) => o.id === existing.ownerId)?.name || existing.ownerName;
     const oldCash = existing.paymentMethod === 'cash' ? existing.amount : 0;
 
     if (!supabase) {
@@ -4688,7 +4958,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       pushLocalAudit(
         'DELETE',
         'owner_withdrawals',
-        `حذف مسحوبات مالك بقيمة ${existing.amount} ج.م (${existing.reason})`
+        `حذف مسحوبات المالك (${targetOwnerName}) بقيمة ${existing.amount} ج.م (${existing.reason})`
       );
       successToast('تم حذف قيد المسحوبات وإعادة المبلغ للدرج');
       return { ok: true };
@@ -4732,7 +5002,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           uId,
           'DELETE',
           'owner_withdrawals',
-          `حذف مسحوبات المالك بقيمة ${existing.amount} ج.م (${existing.reason}) وإعادة أثرها للدرج`,
+          `حذف مسحوبات المالك (${targetOwnerName}) بقيمة ${existing.amount} ج.م (${existing.reason}) وإعادة أثرها للدرج`,
           id
         );
       },
@@ -7038,6 +7308,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       expenses,
       expenseCategories,
       recurringExpenseTemplates,
+      shopOwners,
       ownerWithdrawals,
       physicalCounts,
       drawerSessions,
@@ -7066,6 +7337,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       if (parsed.salesReturns) setSalesReturns(parsed.salesReturns);
       if (parsed.purchaseInvoices) setPurchaseInvoices(parsed.purchaseInvoices);
       if (parsed.expenses) setExpenses(parsed.expenses);
+      if (parsed.shopOwners) setShopOwners(parsed.shopOwners);
       if (parsed.ownerWithdrawals) setOwnerWithdrawals(parsed.ownerWithdrawals);
       if (parsed.physicalCounts) setPhysicalCounts(parsed.physicalCounts);
       if (parsed.drawerSessions) setDrawerSessions(parsed.drawerSessions);
@@ -7092,6 +7364,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setSalesReturns([]);
     setPurchaseInvoices([]);
     setExpenses([]);
+    setShopOwners(defaultShopOwners);
     setOwnerWithdrawals([]);
     setPhysicalCounts([]);
     setDrawerSessions([defaultDrawer]);
@@ -7140,6 +7413,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         salesReturns,
         purchaseInvoices: purchaseInvoices.filter((p) => !p.deletedAt),
         expenses: expenses.filter((e) => !e.deletedAt),
+        shopOwners: shopOwners.filter((o) => !o.deletedAt),
         ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
         physicalCounts,
         drawerSessions,
@@ -7190,6 +7464,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         reopenClosedMonth,
         approveMonthlySalaryRun,
         isDateLocked,
+        addShopOwner,
+        updateShopOwner,
+        deleteShopOwner,
         addOwnerWithdrawal,
         updateOwnerWithdrawal,
         deleteOwnerWithdrawal,

@@ -3,6 +3,11 @@
 import React, { useMemo, useState } from 'react';
 import { WalletCards, Plus, User, Edit, Trash2, AlertTriangle, Lock } from 'lucide-react';
 import { useShop, OwnerWithdrawal } from '@/lib/store/shop-store';
+import {
+  getActiveOwners,
+  getDefaultActiveOwner,
+  summarizeWithdrawalsByOwner,
+} from '@/lib/owners';
 import { computeDailyClosePreview } from '@/lib/closing';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -15,8 +20,8 @@ import { validateNumberField } from '@/lib/validation';
 
 export default function WithdrawalsPage() {
   const {
-    ownerName,
     shopTimezone,
+    shopOwners,
     ownerWithdrawals,
     drawerSessions,
     salesInvoices,
@@ -37,20 +42,46 @@ export default function WithdrawalsPage() {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingWithdrawal, setEditingWithdrawal] = useState<OwnerWithdrawal | null>(null);
+  const [selectedOwnerFilter, setSelectedOwnerFilter] = useState<string>('all');
   const [formError, setFormError] = useState<string | null>(null);
   const [formData, setFormData] = useState<{
+    ownerId: string;
     amountInput: string;
     paymentMethod: 'cash' | 'wallet' | 'instapay';
     date: string;
     reason: string;
   }>({
+    ownerId: '',
     amountInput: '',
     paymentMethod: 'cash',
     date: getShopTodayDateKey(shopTimezone),
     reason: 'مصاريف شخصية',
   });
 
-  const totalWithdrawals = ownerWithdrawals.reduce((sum, w) => sum + w.amount, 0);
+  const activeOwners = useMemo(() => getActiveOwners(shopOwners), [shopOwners]);
+  const defaultActiveOwner = useMemo(() => getDefaultActiveOwner(shopOwners), [shopOwners]);
+  const ownerNameById = useMemo(
+    () => new Map(shopOwners.map((o) => [o.id, o.name])),
+    [shopOwners]
+  );
+
+  const withdrawalsSummary = useMemo(
+    () => summarizeWithdrawalsByOwner(shopOwners, ownerWithdrawals, { includeZero: true }),
+    [shopOwners, ownerWithdrawals]
+  );
+
+  const filteredWithdrawals = useMemo(() => {
+    if (selectedOwnerFilter === 'all') return ownerWithdrawals;
+    return ownerWithdrawals.filter((w) => w.ownerId === selectedOwnerFilter);
+  }, [ownerWithdrawals, selectedOwnerFilter]);
+
+  const modalOwnerOptions = useMemo(() => {
+    if (!editingWithdrawal) return activeOwners;
+    const hasCurrent = activeOwners.some((o) => o.id === editingWithdrawal.ownerId);
+    if (hasCurrent) return activeOwners;
+    const currentOwner = shopOwners.find((o) => o.id === editingWithdrawal.ownerId);
+    return currentOwner ? [currentOwner, ...activeOwners] : activeOwners;
+  }, [activeOwners, editingWithdrawal, shopOwners]);
 
   // النقدية المتاحة فعلياً بالدرج في التاريخ المختار (مع استبعاد القيد الجاري تعديله)
   const availableDrawerCash = useMemo(() => {
@@ -91,6 +122,7 @@ export default function WithdrawalsPage() {
     setEditingWithdrawal(null);
     setFormError(null);
     setFormData({
+      ownerId: defaultActiveOwner?.id || '',
       amountInput: '',
       paymentMethod: 'cash',
       date: getShopTodayDateKey(shopTimezone),
@@ -103,6 +135,7 @@ export default function WithdrawalsPage() {
     setEditingWithdrawal(w);
     setFormError(null);
     setFormData({
+      ownerId: w.ownerId || defaultActiveOwner?.id || '',
       amountInput: String(w.amount),
       paymentMethod: w.paymentMethod,
       date: w.date,
@@ -114,6 +147,11 @@ export default function WithdrawalsPage() {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+
+    if (!formData.ownerId) {
+      setFormError('يرجى اختيار المالك');
+      return;
+    }
 
     const amtCheck = validateNumberField(formData.amountInput, 'المبلغ المطلوب سحبه', {
       required: true,
@@ -138,12 +176,14 @@ export default function WithdrawalsPage() {
 
     const res = editingWithdrawal
       ? await updateOwnerWithdrawal(editingWithdrawal.id, {
+          ownerId: formData.ownerId,
           amount: amtCheck.value,
           paymentMethod: formData.paymentMethod,
           date: formData.date,
           reason: formData.reason.trim(),
         })
       : await addOwnerWithdrawal({
+          ownerId: formData.ownerId,
           amount: amtCheck.value,
           paymentMethod: formData.paymentMethod,
           date: formData.date,
@@ -179,7 +219,7 @@ export default function WithdrawalsPage() {
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-ink-strong flex items-center gap-2">
             <WalletCards strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-truffle dark:text-flame" />
-            <span>مسحوبات المالك الشخصية ({ownerName})</span>
+            <span>مسحوبات الملاك الشخصية</span>
           </h1>
           <p className="text-xs text-ink-muted">
             قاعدة محاسبية صارمة: مسحوبات المالك تُخصم من النقدية بحد أقصى الرصيد المتاح بالدرج، ولا تُعتبر مصروفاً في قائمة الدخل.
@@ -194,21 +234,67 @@ export default function WithdrawalsPage() {
         )}
       </div>
 
-      <div className="bg-warning-bg border border-warning-border p-4 rounded-2xl flex items-center justify-between">
-        <div>
-          <span className="text-xs font-bold text-warning">إجمالي مسحوبات {ownerName} المسجلة</span>
-          <p className="text-xl font-black text-ink-strong">{formatCurrency(totalWithdrawals)}</p>
+      {/* إجمالي المسحوبات العام وتفصيل كل مالك */}
+      <div className="space-y-3">
+        <div className="bg-warning-bg border border-warning-border p-4 rounded-2xl flex items-center justify-between">
+          <div>
+            <span className="text-xs font-bold text-warning">إجمالي مسحوبات الملاك المسجلة</span>
+            <p className="text-xl font-black text-ink-strong">
+              {formatCurrency(withdrawalsSummary.overallTotal)}
+            </p>
+          </div>
+          <User strokeWidth={ICON_TOKENS.strokeWidth} className="w-8 h-8 text-warning" />
         </div>
-        <User strokeWidth={ICON_TOKENS.strokeWidth} className="w-8 h-8 text-warning" />
+
+        {withdrawalsSummary.byOwner.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {withdrawalsSummary.byOwner.map((row) => (
+              <div
+                key={row.ownerId}
+                className="p-3.5 rounded-xl bg-surface border border-line flex items-center justify-between gap-2"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-ink-strong truncate">{row.ownerName}</p>
+                  <p className="text-[11px] text-ink-muted">{row.count} سحب</p>
+                </div>
+                <span className="font-mono font-black text-sm text-danger-text shrink-0">
+                  {formatCurrency(row.total)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-surface p-3 rounded-xl border border-line">
+          <label htmlFor="owner-filter" className="text-xs font-bold text-ink">
+            تصفية حسب المالك:
+          </label>
+          <select
+            id="owner-filter"
+            aria-label="تصفية حسب المالك"
+            value={selectedOwnerFilter}
+            onChange={(e) => setSelectedOwnerFilter(e.target.value)}
+            className="h-9 px-3 text-xs border border-line bg-surface-alt text-ink-strong rounded-lg font-bold focus:outline-none focus:border-flame"
+          >
+            <option value="all">جميع الملاك</option>
+            {shopOwners.map((owner) => (
+              <option key={owner.id} value={owner.id}>
+                {owner.name}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <Card>
         <CardContent className="p-0 overflow-x-auto">
           {isInitialLoading ? (
             <TableSkeletonRows columns={6} rows={4} />
-          ) : ownerWithdrawals.length === 0 ? (
+          ) : filteredWithdrawals.length === 0 ? (
             <div className="p-10 text-center text-ink-muted text-xs">
-              لا توجد مسحوبات شخصية مسجلة.
+              {ownerWithdrawals.length === 0
+                ? 'لا توجد مسحوبات شخصية مسجلة.'
+                : 'لا توجد مسحوبات مسجلة لهذا المالك.'}
             </div>
           ) : (
             <table className="w-full text-right text-xs sm:text-sm">
@@ -223,12 +309,13 @@ export default function WithdrawalsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-divider">
-                {ownerWithdrawals.map((w) => {
+                {filteredWithdrawals.map((w) => {
                   const lockInfo = isDateLocked(w.date);
+                  const displayOwnerName = ownerNameById.get(w.ownerId) || w.ownerName;
                   return (
                     <tr key={w.id} className="hover:bg-surface-alt/60 transition-colors">
                       <td className="p-3 sm:p-4 font-mono text-ink-muted">{formatArabicDate(w.date)}</td>
-                      <td className="p-3 sm:p-4 font-bold text-ink-strong">{w.ownerName}</td>
+                      <td className="p-3 sm:p-4 font-bold text-ink-strong">{displayOwnerName}</td>
                       <td className="p-3 sm:p-4 font-mono font-black text-danger-text">
                         {formatCurrency(w.amount)}
                       </td>
@@ -282,12 +369,36 @@ export default function WithdrawalsPage() {
           onClose={() => setIsModalOpen(false)}
           title={
             editingWithdrawal
-              ? `تعديل مسحوبات المالك (${ownerName})`
-              : `تسجيل مسحوبات شخصية للمالك (${ownerName})`
+              ? 'تعديل مسحوبات المالك'
+              : 'تسجيل مسحوبات شخصية للمالك'
           }
           maxWidth="md"
         >
           <form onSubmit={handleSave} noValidate className="space-y-4">
+            <div>
+              <label htmlFor="withdrawal-owner-select" className="text-xs font-bold text-ink block mb-1">
+                المالك *
+              </label>
+              <select
+                id="withdrawal-owner-select"
+                aria-label="المالك"
+                required
+                value={formData.ownerId}
+                onChange={(e) => {
+                  setFormError(null);
+                  setFormData({ ...formData, ownerId: e.target.value });
+                }}
+                className="w-full h-11 px-3 text-sm border border-line bg-surface text-ink-strong rounded-xl font-bold focus:outline-none focus:border-flame"
+              >
+                <option value="">اختر المالك...</option>
+                {modalOwnerOptions.map((owner) => (
+                  <option key={owner.id} value={owner.id}>
+                    {owner.name}
+                    {!owner.isActive ? ' (موقوف)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="p-3 bg-info-bg border border-info-border rounded-xl text-xs text-ink-strong space-y-1">
               <p>
                 تذكير: هذا المبلغ يُخصم من نقدية الدرج أو المحفظة لكنه محفوظ بشكل مستقل ولا يقلل من صافي أرباح مبيعاتك.

@@ -13,6 +13,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
+import { summarizeWithdrawalsByOwner } from '@/lib/owners';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Skeleton, FormReportSkeleton } from '@/components/ui/skeleton';
@@ -45,6 +46,7 @@ export default function ReportsPage() {
     expenses,
     expenseCategories,
     monthlySalaryRuns,
+    shopOwners,
     ownerWithdrawals,
     damagedItems,
     can,
@@ -126,6 +128,10 @@ export default function ReportsPage() {
     totalExpenses,
   };
   const totalWithdrawals = filteredWithdrawals.reduce((sum, w) => sum + w.amount, 0);
+  const withdrawalsBreakdown = useMemo(
+    () => summarizeWithdrawalsByOwner(shopOwners || [], filteredWithdrawals),
+    [shopOwners, filteredWithdrawals]
+  );
 
   const totalStockCostValue = products.reduce(
     (sum, p) => sum + p.currentStock * (p.costPrice + p.extraCost),
@@ -194,7 +200,11 @@ export default function ReportsPage() {
             { 'البيان': 'صافي الربح الفعلي', 'المبلغ (ج.م)': netProfitResult.netProfit },
           ]
         : []),
-      { 'البيان': 'مسحوبات المالك - لا تخصم من الأرباح', 'المبلغ (ج.م)': totalWithdrawals },
+      { 'البيان': 'مسحوبات الملاك - لا تخصم من الأرباح', 'المبلغ (ج.م)': totalWithdrawals },
+      ...withdrawalsBreakdown.byOwner.map((row) => ({
+        'البيان': `مسحوبات المالك: ${row.ownerName} (${row.count} عملية)`,
+        'المبلغ (ج.م)': row.total,
+      })),
     ];
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(incomeStatementData), 'قائمة الدخل والأرباح');
 
@@ -461,12 +471,40 @@ export default function ReportsPage() {
               <span className="font-black font-mono text-ink-strong">{formatCurrency(totalSupplierOwed)}</span>
             </div>
 
-            <div className="p-3 rounded-xl bg-warning-bg flex items-center justify-between border border-warning-border">
-              <div>
-                <span className="text-ink-strong font-medium block">مسحوبات المالك ({ownerName}):</span>
-                <span className="text-[10px] text-warning">لا تعتبر مصروفاً ولا تخصم من الأرباح</span>
+            <div className="p-3 rounded-xl bg-warning-bg border border-warning-border space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-ink-strong font-medium block">مسحوبات الملاك:</span>
+                  <span className="text-[10px] text-warning">لا تعتبر مصروفاً ولا تخصم من الأرباح</span>
+                </div>
+                <span className="font-black font-mono text-warning">{formatCurrency(totalWithdrawals)}</span>
               </div>
-              <span className="font-black font-mono text-warning">{formatCurrency(totalWithdrawals)}</span>
+
+              {withdrawalsBreakdown.byOwner.length === 0 ? (
+                <p className="text-[11px] text-ink-muted pt-2 border-t border-warning-border/60">
+                  لا توجد مسحوبات مسجلة خلال هذه الفترة.
+                </p>
+              ) : (
+                <div className="pt-2 border-t border-warning-border/60 space-y-1.5">
+                  <div className="grid grid-cols-12 text-[10px] font-bold text-ink-muted px-1">
+                    <span className="col-span-6">المالك</span>
+                    <span className="col-span-2 text-center">العدد</span>
+                    <span className="col-span-4 text-left">الإجمالي</span>
+                  </div>
+                  {withdrawalsBreakdown.byOwner.map((row) => (
+                    <div
+                      key={row.ownerId}
+                      className="grid grid-cols-12 items-center text-[11px] bg-surface/70 rounded-lg px-2 py-1.5 border border-warning-border/40"
+                    >
+                      <span className="col-span-6 font-bold text-ink-strong truncate">{row.ownerName}</span>
+                      <span className="col-span-2 text-center font-mono text-ink-muted">{row.count}</span>
+                      <span className="col-span-4 text-left font-mono font-bold text-warning">
+                        {formatCurrency(row.total)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>

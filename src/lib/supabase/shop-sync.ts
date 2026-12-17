@@ -17,6 +17,7 @@ import type {
 } from '@/lib/store/shop-store';
 import { normalizeMovementType, type StockMovement } from '@/lib/stock-ledger';
 import type { Employee, EmployeeTransaction } from '@/lib/payroll';
+import type { ShopOwner } from '@/lib/owners';
 import {
   DEFAULT_EXPENSE_CATEGORIES,
   type ExpenseCategory,
@@ -104,6 +105,7 @@ export interface LoadedShopPayload {
   salesReturns: SaleReturn[];
   purchaseInvoices: PurchaseInvoice[];
   expenses: Expense[];
+  shopOwners: ShopOwner[];
   ownerWithdrawals: OwnerWithdrawal[];
   physicalCounts: PhysicalCount[];
   drawerSessions: DrawerSession[];
@@ -257,6 +259,8 @@ export async function loadShopDataFromSupabase(
   const canReadExpenses =
     permissions['expenses.view'] || permissions['reports.view'] || permissions['dashboard.view'];
   const canReadWithdrawals = permissions['withdrawals.view'] || permissions['reports.view'];
+  const canReadShopOwners =
+    canReadWithdrawals || Boolean(permissions['settings.view']) || Boolean(permissions['settings.manage']);
   const canReadDrawer =
     permissions['drawer.view'] ||
     permissions['pos.view'] ||
@@ -315,6 +319,7 @@ export async function loadShopDataFromSupabase(
     monthlyClosesRes,
     closingAdjRes,
     salaryRunsRes,
+    shopOwnersRes,
   ] = await Promise.all([
     canReadProducts
       ? supabase
@@ -512,6 +517,14 @@ export async function loadShopDataFromSupabase(
           .order('month_key', { ascending: false })
           .limit(60)
       : Promise.resolve(okEmpty),
+    canReadShopOwners
+      ? supabase
+          .from('shop_owners')
+          .select('*')
+          .eq('shop_id', shopId)
+          .is('deleted_at', null)
+          .order('created_at', { ascending: true })
+      : Promise.resolve(okEmpty),
   ]);
 
   const isMissingTableErr = (err: any) =>
@@ -528,6 +541,7 @@ export async function loadShopDataFromSupabase(
   const ignoreMissingMonthlyCloses = isMissingTableErr(monthlyClosesRes.error);
   const ignoreMissingClosingAdj = isMissingTableErr(closingAdjRes.error);
   const ignoreMissingSalaryRuns = isMissingTableErr(salaryRunsRes.error);
+  const ignoreMissingShopOwners = isMissingTableErr(shopOwnersRes.error);
 
   const tableErrors = [
     { name: 'products', err: productsRes.error },
@@ -554,6 +568,7 @@ export async function loadShopDataFromSupabase(
     { name: 'monthly_closes', err: ignoreMissingMonthlyCloses ? null : monthlyClosesRes.error },
     { name: 'closing_adjustments', err: ignoreMissingClosingAdj ? null : closingAdjRes.error },
     { name: 'monthly_salary_runs', err: ignoreMissingSalaryRuns ? null : salaryRunsRes.error },
+    { name: 'shop_owners', err: ignoreMissingShopOwners ? null : shopOwnersRes.error },
   ].filter((t) => t.err);
 
   if (tableErrors.length > 0) {
@@ -748,18 +763,55 @@ export async function loadShopDataFromSupabase(
     salaryRunMonth: e.salary_run_month || null,
   }));
 
-  const ownerWithdrawals: OwnerWithdrawal[] = (withdrawalsRes.data || []).map((w: any) => ({
-    id: w.id,
-    ownerName: w.created_by_name || ownerName,
-    amount: Number(w.amount || 0),
-    paymentMethod: w.payment_method,
-    date: w.withdrawal_date,
-    reason: w.reason || '',
-    drawerSessionId: w.drawer_session_id,
-    createdBy: w.created_by || null,
-    createdAt: w.created_at,
-    deletedAt: w.deleted_at,
+  const mappedOwners: ShopOwner[] = (shopOwnersRes.data || []).map((o: any) => ({
+    id: o.id,
+    shopId: o.shop_id,
+    name: o.name,
+    isActive: o.is_active !== false,
+    createdAt: o.created_at,
+    deletedAt: o.deleted_at || null,
   }));
+
+  const shopOwners: ShopOwner[] =
+    mappedOwners.length > 0
+      ? mappedOwners
+      : ignoreMissingShopOwners
+      ? [
+          {
+            id: `fallback-owner-${shopId}`,
+            shopId,
+            name: ownerName,
+            isActive: true,
+            createdAt: new Date(0).toISOString(),
+            deletedAt: null,
+          },
+        ]
+      : [];
+
+  const ownerNameById = new Map(shopOwners.map((o) => [o.id, o.name]));
+  const fallbackOwnerId = shopOwners[0]?.id || '';
+
+  const ownerWithdrawals: OwnerWithdrawal[] = (withdrawalsRes.data || []).map((w: any) => {
+    const resolvedOwnerId = w.owner_id || fallbackOwnerId;
+    const resolvedOwnerName =
+      (w.owner_id && ownerNameById.get(w.owner_id)) ||
+      (fallbackOwnerId && ownerNameById.get(fallbackOwnerId)) ||
+      w.created_by_name ||
+      ownerName;
+    return {
+      id: w.id,
+      ownerId: resolvedOwnerId,
+      ownerName: resolvedOwnerName,
+      amount: Number(w.amount || 0),
+      paymentMethod: w.payment_method,
+      date: w.withdrawal_date,
+      reason: w.reason || '',
+      drawerSessionId: w.drawer_session_id,
+      createdBy: w.created_by || null,
+      createdAt: w.created_at,
+      deletedAt: w.deleted_at,
+    };
+  });
 
   const physicalCounts: PhysicalCount[] = (countsRes.data || []).map((c: any) => ({
     id: c.id,
@@ -1081,6 +1133,7 @@ export async function loadShopDataFromSupabase(
       salesReturns,
       purchaseInvoices,
       expenses,
+      shopOwners,
       ownerWithdrawals,
       physicalCounts,
       drawerSessions,

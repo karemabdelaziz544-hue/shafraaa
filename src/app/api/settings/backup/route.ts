@@ -35,6 +35,7 @@ const SHOP_BACKUP_TABLES = [
   'physical_inventory_counts',
   'physical_inventory_items',
   'expenses',
+  'shop_owners',
   'owner_withdrawals',
   'employees',
   'employee_transactions',

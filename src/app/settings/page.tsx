@@ -14,8 +14,13 @@ import {
   Sun,
   Moon,
   Clock,
+  Users,
+  Plus,
+  Edit,
+  Trash2,
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
+import { canDeactivateOwner, canDeleteOwner } from '@/lib/owners';
 import { useTheme } from '@/components/layout/theme-provider';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
@@ -41,6 +46,11 @@ export default function SettingsPage() {
     sessionTimeoutMinutes,
     updateSessionTimeout,
     updateShopName,
+    shopOwners,
+    ownerWithdrawals,
+    addShopOwner,
+    updateShopOwner,
+    deleteShopOwner,
   } = useShop();
   const { theme, setTheme } = useTheme();
 
@@ -52,6 +62,15 @@ export default function SettingsPage() {
   const [timeoutInput, setTimeoutInput] = useState<number>(sessionTimeoutMinutes || 60);
   const [isSavingTimeout, setIsSavingTimeout] = useState(false);
   const [timeoutMsg, setTimeoutMsg] = useState<string | null>(null);
+
+  const [newOwnerNameInput, setNewOwnerNameInput] = useState('');
+  const [isSavingOwner, setIsSavingOwner] = useState(false);
+  const [editingOwnerId, setEditingOwnerId] = useState<string | null>(null);
+  const [editingOwnerNameInput, setEditingOwnerNameInput] = useState('');
+  const [ownerFeedback, setOwnerFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const canManageOwners =
+    userRole === 'admin' || can('settings.manage') || can('withdrawals.create');
 
   useEffect(() => {
     setShopNameInput(shopName);
@@ -75,6 +94,68 @@ export default function SettingsPage() {
     const res = await updateSessionTimeout(timeoutInput);
     setTimeoutMsg(res.ok ? 'تم تحديث مهلة إغلاق الجلسة بنجاح!' : res.error || 'تعذر تحديث المهلة');
     setIsSavingTimeout(false);
+  };
+
+  const handleAddOwner = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newOwnerNameInput.trim()) {
+      setOwnerFeedback({ ok: false, text: 'يرجى إدخال اسم المالك الجديد.' });
+      return;
+    }
+    setIsSavingOwner(true);
+    setOwnerFeedback(null);
+    const res = await addShopOwner({ name: newOwnerNameInput });
+    setOwnerFeedback({
+      ok: res.ok,
+      text: res.ok ? `تمت إضافة المالك "${newOwnerNameInput.trim()}" بنجاح.` : res.error || 'تعذر إضافة المالك',
+    });
+    if (res.ok) setNewOwnerNameInput('');
+    setIsSavingOwner(false);
+  };
+
+  const handleSaveOwnerEdit = async (ownerId: string) => {
+    if (!editingOwnerNameInput.trim()) {
+      setOwnerFeedback({ ok: false, text: 'يرجى إدخال اسم المالك.' });
+      return;
+    }
+    setIsSavingOwner(true);
+    setOwnerFeedback(null);
+    const res = await updateShopOwner(ownerId, { name: editingOwnerNameInput });
+    setOwnerFeedback({
+      ok: res.ok,
+      text: res.ok ? 'تم تحديث اسم المالك بنجاح.' : res.error || 'تعذر تحديث بيانات المالك',
+    });
+    if (res.ok) {
+      setEditingOwnerId(null);
+      setEditingOwnerNameInput('');
+    }
+    setIsSavingOwner(false);
+  };
+
+  const handleToggleOwnerActive = async (ownerId: string, currentActive: boolean) => {
+    setOwnerFeedback(null);
+    const res = await updateShopOwner(ownerId, { isActive: !currentActive });
+    setOwnerFeedback({
+      ok: res.ok,
+      text: res.ok
+        ? !currentActive
+          ? 'تم تفعيل المالك بنجاح.'
+          : 'تم إيقاف تفعيل المالك بنجاح.'
+        : res.error || 'تعذر تغيير حالة المالك',
+    });
+  };
+
+  const handleDeleteOwner = async (ownerId: string, name: string) => {
+    const confirmed =
+      typeof window === 'undefined' ||
+      window.confirm(`هل أنت متأكد من حذف المالك "${name}"؟`);
+    if (!confirmed) return;
+    setOwnerFeedback(null);
+    const res = await deleteShopOwner(ownerId);
+    setOwnerFeedback({
+      ok: res.ok,
+      text: res.ok ? `تم حذف المالك "${name}" بنجاح.` : res.error || 'تعذر حذف المالك',
+    });
   };
 
   const [isDownloadingBackup, setIsDownloadingBackup] = useState(false);
@@ -201,6 +282,172 @@ export default function SettingsPage() {
                 {shopId || 'وضع محلي (بدون معرف سحابي)'}
               </p>
             </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {/* إدارة ملاك المحل */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Users strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-truffle dark:text-flame" />
+            <span>الملاك</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          <p className="text-xs text-ink-muted leading-relaxed">
+            أضف وأدر ملاك المحل لتسجيل مسحوبات كل مالك بشكل مستقل مع الإبقاء دائماً على مالك نشط واحد على الأقل.
+          </p>
+
+          {ownerFeedback && (
+            <div
+              role="status"
+              className={`p-3 rounded-xl text-xs font-bold border flex items-center gap-2 ${
+                ownerFeedback.ok
+                  ? 'bg-success-bg border-success-border text-success'
+                  : 'bg-danger-bg border-danger-border text-danger-text'
+              }`}
+            >
+              {ownerFeedback.ok ? (
+                <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+              ) : (
+                <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+              )}
+              <span>{ownerFeedback.text}</span>
+            </div>
+          )}
+
+          {canManageOwners && (
+            <form onSubmit={handleAddOwner} noValidate className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={newOwnerNameInput}
+                onChange={(e) => setNewOwnerNameInput(e.target.value)}
+                placeholder="اسم المالك الجديد..."
+                aria-label="اسم المالك الجديد"
+                className="flex-1 h-10 px-3.5 rounded-xl border border-line bg-surface text-ink-strong placeholder:text-ink-muted text-xs sm:text-sm font-bold focus:outline-none focus:border-flame"
+              />
+              <Button type="submit" variant="primary" size="md" isLoading={isSavingOwner} className="gap-1.5">
+                <Plus strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                <span>إضافة مالك</span>
+              </Button>
+            </form>
+          )}
+
+          <div className="divide-y divide-divider border border-line rounded-xl overflow-hidden">
+            {shopOwners.length === 0 ? (
+              <div className="p-6 text-center text-xs text-ink-muted">لا يوجد ملاك مسجلون حالياً.</div>
+            ) : (
+              shopOwners.map((owner) => {
+                const withdrawalCount = ownerWithdrawals.filter(
+                  (w) => !w.deletedAt && w.ownerId === owner.id
+                ).length;
+                const deactivateCheck = canDeactivateOwner(shopOwners, owner.id);
+                const deleteCheck = canDeleteOwner(shopOwners, ownerWithdrawals, owner.id);
+                const isEditing = editingOwnerId === owner.id;
+
+                return (
+                  <div
+                    key={owner.id}
+                    className="p-3 sm:p-3.5 bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                      {isEditing ? (
+                        <div className="flex items-center gap-2 flex-1">
+                          <input
+                            type="text"
+                            value={editingOwnerNameInput}
+                            onChange={(e) => setEditingOwnerNameInput(e.target.value)}
+                            aria-label={`تعديل اسم ${owner.name}`}
+                            className="flex-1 h-9 px-3 rounded-lg border border-flame bg-surface text-ink-strong text-xs font-bold focus:outline-none"
+                          />
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            isLoading={isSavingOwner}
+                            onClick={() => void handleSaveOwnerEdit(owner.id)}
+                          >
+                            حفظ
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setEditingOwnerId(null);
+                              setEditingOwnerNameInput('');
+                            }}
+                          >
+                            إلغاء
+                          </Button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="font-bold text-sm text-ink-strong truncate">{owner.name}</span>
+                          <Badge variant={owner.isActive ? 'success' : 'default'}>
+                            {owner.isActive ? 'نشط' : 'موقوف'}
+                          </Badge>
+                          <span className="text-[11px] text-ink-muted font-mono">
+                            ({withdrawalCount} سحب)
+                          </span>
+                        </>
+                      )}
+                    </div>
+
+                    {canManageOwners && !isEditing && (
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setEditingOwnerId(owner.id);
+                            setEditingOwnerNameInput(owner.name);
+                            setOwnerFeedback(null);
+                          }}
+                          className="text-xs gap-1"
+                        >
+                          <Edit strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                          <span>تعديل</span>
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={owner.isActive && !deactivateCheck.allowed}
+                          title={
+                            owner.isActive && !deactivateCheck.allowed
+                              ? deactivateCheck.error
+                              : owner.isActive
+                              ? 'إيقاف تفعيل المالك'
+                              : 'تفعيل المالك'
+                          }
+                          onClick={() => void handleToggleOwnerActive(owner.id, owner.isActive)}
+                          className="text-xs"
+                        >
+                          {owner.isActive ? 'إيقاف' : 'تفعيل'}
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={!deleteCheck.allowed}
+                          title={!deleteCheck.allowed ? deleteCheck.error : 'حذف المالك'}
+                          onClick={() => void handleDeleteOwner(owner.id, owner.name)}
+                          className="text-xs text-danger-text disabled:opacity-40"
+                        >
+                          <Trash2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                          <span>حذف</span>
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
         </CardContent>
       </Card>
