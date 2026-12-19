@@ -24,6 +24,7 @@ import { PosSkeleton } from '@/components/ui/skeleton';
 import { useToast } from '@/components/motion/toast-provider';
 import { LIST_ITEM_TRANSITION } from '@/lib/motion';
 import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
+import { getShopTodayDateKey } from '@/lib/timezone';
 import { findDuplicatePhone, validatePhone } from '@/lib/validation';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
@@ -49,6 +50,8 @@ export default function NewSalePage() {
     products,
     customers,
     shopName,
+    shopTimezone,
+    isDateLocked,
     createSaleInvoice,
     activeDrawer,
     drawerSessions,
@@ -84,6 +87,8 @@ export default function NewSalePage() {
     return <PosSkeleton />;
   }
 
+  const todayLock = isDateLocked(getShopTodayDateKey(shopTimezone));
+  const isPeriodLocked = Boolean(todayLock.locked);
   const isDrawerClosed = !activeDrawer || activeDrawer.status !== 'open';
   const lastClosedSession = drawerSessions.find((s) => s.status === 'closed') || drawerSessions[0];
 
@@ -297,8 +302,18 @@ export default function NewSalePage() {
 
   const handleCompleteSale = async () => {
     if (saleLockRef.current) return;
+    if (todayLock.locked) {
+      const msg =
+        todayLock.reason ||
+        'الفترة الحالية مقفلة ضمن الإقفال اليومي أو الشهري ولا يمكن تسجيل فاتورة بيع.';
+      setInvoiceWarning(msg);
+      errorToast(msg);
+      return;
+    }
     if (isDrawerClosed) {
-      setInvoiceWarning('الدرج مقفل حالياً! لا يمكن إصدار فاتورة بيع جديدة قبل إعادة فتح الدرج بواسطة المالك.');
+      const msg = 'الدرج مقفل حالياً! لا يمكن إصدار فاتورة بيع جديدة قبل إعادة فتح الدرج بواسطة المالك.';
+      setInvoiceWarning(msg);
+      errorToast(msg);
       return;
     }
 
@@ -336,9 +351,11 @@ export default function NewSalePage() {
     });
 
     if (!ok || !invoice) {
+      const errMsg = error || warning || 'تعذر حفظ الفاتورة في قاعدة البيانات.';
       setSaleSaveState('idle');
       saleLockRef.current = false;
-      setInvoiceWarning(error || warning || 'تعذر حفظ الفاتورة في قاعدة البيانات.');
+      setInvoiceWarning(errMsg);
+      errorToast(errMsg);
       return;
     }
 
@@ -388,6 +405,24 @@ export default function NewSalePage() {
         </div>
       </div>
 
+      {/* تنبيه إقفال الفترة (إقفال شهري أو يومي) */}
+      {isPeriodLocked && (
+        <div
+          role="alert"
+          className="p-4 sm:p-5 bg-danger-bg border-2 border-danger-border rounded-2xl text-danger-text flex items-start gap-3 shadow-card"
+        >
+          <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <h3 className="text-sm sm:text-base font-black">
+              الفترة الحالية مقفلة — لا يمكن إصدار فواتير بيع جديدة
+            </h3>
+            <p className="text-xs leading-relaxed">
+              {todayLock.reason || 'هذا التاريخ مقفل ضمن الإقفال اليومي أو الشهري.'}
+            </p>
+          </div>
+        </div>
+      )}
+
       {/* تنبيه غلق الدرج وحظر البيع */}
       {isDrawerClosed && (
         <div className="p-4 sm:p-5 bg-danger-bg border-2 border-danger-border rounded-2xl text-ink-strong flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-card">
@@ -430,7 +465,10 @@ export default function NewSalePage() {
       )}
 
       {invoiceWarning && (
-        <div className="p-3 bg-warning-bg border border-warning-border rounded-xl text-xs text-warning font-bold flex items-center gap-2">
+        <div
+          role="alert"
+          className="p-3 bg-warning-bg border border-warning-border rounded-xl text-xs text-warning font-bold flex items-center gap-2"
+        >
           <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 text-warning" />
           <span>{invoiceWarning}</span>
         </div>
@@ -795,15 +833,25 @@ export default function NewSalePage() {
                 )}
               </div>
 
+              {invoiceWarning && (
+                <div
+                  role="alert"
+                  className="p-2.5 bg-danger-bg border border-danger-border rounded-xl text-xs text-danger-text font-bold flex items-start gap-2"
+                >
+                  <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{invoiceWarning}</span>
+                </div>
+              )}
+
               <Button
                 size="xl"
-                variant={isDrawerClosed ? 'outline' : 'primary'}
+                variant={isDrawerClosed || isPeriodLocked ? 'outline' : 'primary'}
                 disabled={cart.length === 0 || isDrawerClosed}
                 saveState={saleSaveState}
                 savedText="تم حفظ الفاتورة"
                 onClick={handleCompleteSale}
                 className={`w-full h-14 text-base font-bold transition-all ${
-                  isDrawerClosed
+                  isDrawerClosed || isPeriodLocked
                     ? 'border-danger-border bg-danger-bg text-danger-text cursor-not-allowed shadow-none'
                     : 'shadow-accent'
                 }`}
@@ -812,6 +860,11 @@ export default function NewSalePage() {
                   <>
                     <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 ml-2 text-danger-text" />
                     <span>الدرج مقفل - يرجى إعادة فتح الوردية للبيع</span>
+                  </>
+                ) : isPeriodLocked ? (
+                  <>
+                    <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 ml-2 text-danger-text" />
+                    <span>الفترة مقفلة - اضغط لعرض سبب الإقفال</span>
                   </>
                 ) : (
                   <>

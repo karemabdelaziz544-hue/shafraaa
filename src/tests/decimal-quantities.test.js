@@ -285,6 +285,8 @@ test('1) الكاشير يقبل الكمية العشرية 0.75، إجمالي
     products: [meatProduct, fallbackProduct],
     customers: [],
     shopName: 'جزارة الأمانة',
+    shopTimezone: 'Africa/Cairo',
+    isDateLocked: () => ({ locked: false }),
     activeDrawer: { id: 'drw-1', status: 'open' },
     drawerSessions: [],
     reopenDrawerSession: async () => {},

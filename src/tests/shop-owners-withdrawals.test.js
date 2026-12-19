@@ -464,9 +464,10 @@ test('5) شاشة المسحوبات: قائمة المالك الإلزامية
     { id: 'own-1', name: 'كريم', isActive: true, createdAt: '2026-12-01T00:00:00Z' },
     { id: 'own-2', name: 'طارق', isActive: true, createdAt: '2026-12-02T00:00:00Z' },
   ];
+  const todayKey = loadTsModule('lib/timezone.ts').getShopTodayDateKey('Africa/Cairo');
   const withdrawals = [
-    { id: 'w-1', ownerId: 'own-1', ownerName: 'كريم', amount: 300, paymentMethod: 'cash', date: '2026-12-18', reason: 'مصروف منزلي', createdAt: '' },
-    { id: 'w-2', ownerId: 'own-2', ownerName: 'طارق', amount: 200, paymentMethod: 'wallet', date: '2026-12-18', reason: 'سحب طارق', createdAt: '' },
+    { id: 'w-1', ownerId: 'own-1', ownerName: 'كريم', amount: 300, paymentMethod: 'cash', date: todayKey, reason: 'مصروف منزلي', createdAt: '' },
+    { id: 'w-2', ownerId: 'own-2', ownerName: 'طارق', amount: 200, paymentMethod: 'wallet', date: todayKey, reason: 'سحب طارق', createdAt: '' },
   ];
   const addedCalls = [];
   const updatedCalls = [];
@@ -477,7 +478,7 @@ test('5) شاشة المسحوبات: قائمة المالك الإلزامية
     shopOwners: owners,
     ownerWithdrawals: withdrawals,
     drawerSessions: [
-      { id: 'd1', openedAt: '2026-12-18T08:00:00Z', status: 'open', openingCash: 2000, cashSales: 0, cashReturns: 0, cashDebtPayments: 0, cashSupplierPayments: 0, cashExpenses: 0, cashWithdrawals: 300, cashEmployeePayments: 0 },
+      { id: 'd1', openedAt: `${todayKey}T08:00:00Z`, status: 'open', openingCash: 2000, cashSales: 0, cashReturns: 0, cashDebtPayments: 0, cashSupplierPayments: 0, cashExpenses: 0, cashWithdrawals: 300, cashEmployeePayments: 0 },
     ],
     salesInvoices: [],
     salesReturns: [],

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
 import { computeProductStockSummary } from '@/lib/stock-ledger';
+import { detectStocktakeBalanceDrift } from '@/lib/calculations';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -41,9 +42,11 @@ export default function InventoryPage() {
   const canViewCost = can('finance.view_cost_profit');
 
   const [isCountModalOpen, setIsCountModalOpen] = useState(false);
-  const [countItems, setCountItems] = useState<Record<string, number>>({});
+  const [countItems, setCountItems] = useState<Record<string, string>>({});
   const [countNotes, setCountNotes] = useState('');
+  const [countFormError, setCountFormError] = useState<string | null>(null);
   const [expandedCountId, setExpandedCountId] = useState<string | null>(null);
+  const [approveErrorsByCountId, setApproveErrorsByCountId] = useState<Record<string, string>>({});
 
   const stockSummaryByProduct = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeProductStockSummary>>();
@@ -62,27 +65,47 @@ export default function InventoryPage() {
   const totalItemsCount = products.reduce((sum, p) => sum + p.currentStock, 0);
 
   const handleOpenNewCount = () => {
-    const initialCounts: Record<string, number> = {};
-    products.forEach((p) => {
-      initialCounts[p.id] = p.currentStock;
-    });
-    setCountItems(initialCounts);
+    setCountItems({});
     setCountNotes('');
+    setCountFormError(null);
     setIsCountModalOpen(true);
   };
 
   const handleSaveDraft = async () => {
-    const items = Object.entries(countItems).map(([productId, countedStock]) => ({
-      productId,
-      countedStock,
-    }));
+    setCountFormError(null);
+    const items: Array<{ productId: string; countedStock: number }> = [];
+    for (const [productId, raw] of Object.entries(countItems)) {
+      const trimmed = String(raw ?? '').trim();
+      if (trimmed === '') continue;
+      const parsed = parseFloat(trimmed);
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        const prodName = products.find((p) => p.id === productId)?.name || 'صنف';
+        setCountFormError(`أدخل عدداً فعلياً صالحاً (0 أو أكثر) للصنف "${prodName}".`);
+        return;
+      }
+      items.push({ productId, countedStock: Number(parsed.toFixed(2)) });
+    }
+    if (items.length === 0) {
+      setCountFormError('يرجى إدخال العدد الفعلي لصنف واحد على الأقل قبل حفظ مسودة الجرد.');
+      return;
+    }
     const res = await savePhysicalCountDraft(items, countNotes);
     if (!res.ok) {
-      alert(res.error || 'تعذر حفظ مسودة الجرد');
+      setCountFormError(res.error || 'تعذر حفظ مسودة الجرد');
       return;
     }
     setIsCountModalOpen(false);
   };
+
+  const liveStockByProductId = useMemo(
+    () => new Map(products.map((p) => [p.id, Number(p.currentStock || 0)])),
+    [products]
+  );
+
+  const enteredCountItemsNum = useMemo(
+    () => Object.values(countItems).filter((v) => String(v ?? '').trim() !== '').length,
+    [countItems]
+  );
 
   return (
     <div className="space-y-6">
@@ -289,17 +312,30 @@ export default function InventoryPage() {
             <div className="divide-y divide-divider">
               {physicalCounts.map((count) => {
                 const isExpanded = expandedCountId === count.id;
+                const driftCheck =
+                  count.status === 'draft'
+                    ? detectStocktakeBalanceDrift(count.items, liveStockByProductId)
+                    : { hasDrift: false, driftedItems: [] };
+                const driftedMap = new Map(
+                  driftCheck.driftedItems.map((d) => [d.productId, d])
+                );
+                const approveErr = approveErrorsByCountId[count.id];
                 return (
                 <div key={count.id} className="p-4 sm:p-5 space-y-3">
                   <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 flex-wrap">
                         <h4 className="font-bold text-ink-strong text-sm">
                           جلسة جرد رقم #{count.countNumber}
                         </h4>
                         <Badge variant={count.status === 'approved' ? 'success' : 'warning'}>
                           {count.status === 'approved' ? 'معتمد رسميًا' : 'مسودة قيد المراجعة'}
                         </Badge>
+                        {driftCheck.hasDrift && (
+                          <Badge variant="danger">
+                            تغيّر رصيد {driftCheck.driftedItems.length} صنف منذ فتح الجرد
+                          </Badge>
+                        )}
                       </div>
                       <p className="text-xs text-ink-muted mt-1">
                         التاريخ: {count.countDate} | عدد الأصناف المجرودة: {count.items.length} صنف
@@ -350,13 +386,26 @@ export default function InventoryPage() {
                         <Button
                           variant="success"
                           size="sm"
-                          onClick={() => {
+                          onClick={async () => {
                             if (
-                              confirm(
+                              !confirm(
                                 'هل أنت متأكد من اعتماد نتائج هذا الجرد وتحديث أرصدة المخزن الحقيقية الآن؟'
                               )
                             ) {
-                              approvePhysicalCount(count.id);
+                              return;
+                            }
+                            setApproveErrorsByCountId((prev) => {
+                              const next = { ...prev };
+                              delete next[count.id];
+                              return next;
+                            });
+                            const res = await approvePhysicalCount(count.id);
+                            if (!res.ok) {
+                              setApproveErrorsByCountId((prev) => ({
+                                ...prev,
+                                [count.id]: res.error || 'تعذر اعتماد الجرد.',
+                              }));
+                              setExpandedCountId(count.id);
                             }
                           }}
                           className="font-bold gap-1"
@@ -368,6 +417,16 @@ export default function InventoryPage() {
                     </div>
                   </div>
 
+                  {approveErr && (
+                    <div
+                      role="alert"
+                      className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
+                    >
+                      <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{approveErr}</span>
+                    </div>
+                  )}
+
                   {isExpanded && count.items.length > 0 && (
                     <div className="overflow-x-auto rounded-control border border-line bg-surface-alt/40">
                       <table className="w-full text-right text-xs">
@@ -377,7 +436,7 @@ export default function InventoryPage() {
                             <th className="p-2.5 text-center">إجمالي الوارد</th>
                             <th className="p-2.5 text-center">المباع</th>
                             <th className="p-2.5 text-center">التالف</th>
-                            <th className="p-2.5 text-center">الرصيد الحالي / النظام</th>
+                            <th className="p-2.5 text-center">رصيد النظام عند الفتح</th>
                             <th className="p-2.5 text-center">العدد الفعلي</th>
                             <th className="p-2.5 text-center">الفارق</th>
                           </tr>
@@ -385,12 +444,18 @@ export default function InventoryPage() {
                         <tbody className="divide-y divide-divider">
                           {count.items.map((it) => {
                             const sum = stockSummaryByProduct.get(it.productId);
+                            const drifted = driftedMap.get(it.productId);
                             return (
-                              <tr key={it.id}>
+                              <tr key={it.id} className={drifted ? 'bg-danger-bg/60' : ''}>
                                 <td className="p-2.5 font-bold text-ink-strong">
                                   <Link href={`/products/${it.productId}`} className="hover:text-primary">
                                     {it.productName}
                                   </Link>
+                                  {drifted && (
+                                    <p className="text-[11px] font-bold text-danger-text mt-0.5">
+                                      تغيّر الرصيد: عند الفتح {formatNumber(drifted.baselineStock)} ← الآن {formatNumber(drifted.liveStock)}
+                                    </p>
+                                  )}
                                 </td>
                                 <td className="p-2.5 text-center font-mono text-success font-bold">
                                   +{formatNumber(sum?.totalIn || 0)}
@@ -449,9 +514,19 @@ export default function InventoryPage() {
             <div className="p-3 bg-warning-bg border border-warning-border rounded-xl text-xs text-warning flex items-start gap-2">
               <Info strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 text-warning mt-0.5" />
               <span>
-                أهلًا يا كريم: أدخل العدد الفعلي الموجود على الأرفف لكل صنف. يظهر بجانب كل صنف إجمالي الوارد والمباع والرصيد الحالي، ولن يتم تعديل أرصدة المخزن إلا بعد الضغط على &quot;اعتماد وتحديث المخزن&quot; رسميًا!
+                تبدأ خانات العدد الفعلي فارغة لتجنب التسويات الخاطئة عند تغير الرصيد أثناء الجرد. أدخل العدد الفعلي للأصناف التي عددتها فقط، وسيتم رفض الاعتماد إذا تغيّر رصيد أي صنف بعد فتح الجلسة.
               </span>
             </div>
+
+            <div className="flex items-center justify-between text-xs text-ink-muted">
+              <span>تم إدخال العدد الفعلي لـ <strong className="text-ink-strong">{enteredCountItemsNum}</strong> من <strong className="text-ink-strong">{products.length}</strong> صنف</span>
+            </div>
+
+            {countFormError && (
+              <div role="alert" className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
+                {countFormError}
+              </div>
+            )}
 
             <div className="max-h-96 overflow-y-auto border border-line rounded-control">
               <table className="w-full text-right text-xs">
@@ -461,17 +536,20 @@ export default function InventoryPage() {
                     <th className="p-2.5 text-center">إجمالي الوارد</th>
                     <th className="p-2.5 text-center">المباع</th>
                     <th className="p-2.5 text-center">التالف</th>
-                    <th className="p-2.5 text-center">الرصيد الحالي</th>
-                    <th className="p-2.5 text-center w-28">العدد الفعلي</th>
+                    <th className="p-2.5 text-center">الرصيد الحالي (للمرجعية)</th>
+                    <th className="p-2.5 text-center w-36">العدد الفعلي</th>
                     <th className="p-2.5 text-center">الفارق</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-divider">
                   {products.map((p) => {
-                    const counted = countItems[p.id] ?? p.currentStock;
-                    const variance = Number((counted - p.currentStock).toFixed(2));
+                    const rawVal = countItems[p.id] ?? '';
+                    const hasValue = rawVal.trim() !== '';
+                    const parsedCount = hasValue ? parseFloat(rawVal) : NaN;
+                    const isValidValue = hasValue && Number.isFinite(parsedCount) && parsedCount >= 0;
+                    const variance = isValidValue ? Number((parsedCount - p.currentStock).toFixed(2)) : null;
                     const cost = p.costPrice + p.extraCost;
-                    const varCost = variance * cost;
+                    const varCost = variance !== null ? variance * cost : 0;
                     const summary = stockSummaryByProduct.get(p.id);
 
                     return (
@@ -493,32 +571,50 @@ export default function InventoryPage() {
                         <td className="p-2.5 text-center font-mono font-bold text-ink-strong">
                           {formatNumber(p.currentStock)}
                         </td>
-                        <td className="p-2.5">
+                        <td className="p-2.5 space-y-1">
                           <input
                             type="number"
+                            inputMode="decimal"
+                            step="0.001"
                             min="0"
-                            value={counted}
+                            placeholder="أدخل العدد"
+                            value={rawVal}
                             onChange={(e) => {
-                              const val = parseFloat(e.target.value) || 0;
-                              setCountItems((prev) => ({ ...prev, [p.id]: val }));
+                              const nextVal = e.target.value;
+                              setCountItems((prev) => ({ ...prev, [p.id]: nextVal }));
                             }}
-                            className="w-full h-9 px-2 text-center text-xs font-bold border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                            className="w-full h-9 px-2 text-center text-xs font-bold border border-line bg-surface text-ink-strong placeholder:text-ink-muted rounded-lg focus:outline-none focus:border-flame"
                           />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCountItems((prev) => ({ ...prev, [p.id]: String(p.currentStock) }))
+                            }
+                            className="w-full text-[10px] text-primary hover:underline font-semibold"
+                          >
+                            استخدام الرصيد (مقترح)
+                          </button>
                         </td>
                         <td className="p-2.5 text-center">
-                          <span
-                            className={`font-black font-mono ${
-                              variance < 0
-                                ? 'text-danger-text'
-                                : variance > 0
-                                ? 'text-success'
-                                : 'text-ink-muted'
-                            }`}
-                          >
-                            {variance > 0 ? `+${formatNumber(variance)}` : formatNumber(variance)}
-                          </span>
-                          {canViewCost && (
-                            <p className="text-[10px] text-ink-muted font-mono">{formatCurrency(varCost)}</p>
+                          {variance === null ? (
+                            <span className="text-ink-muted font-mono">—</span>
+                          ) : (
+                            <>
+                              <span
+                                className={`font-black font-mono ${
+                                  variance < 0
+                                    ? 'text-danger-text'
+                                    : variance > 0
+                                    ? 'text-success'
+                                    : 'text-ink-muted'
+                                }`}
+                              >
+                                {variance > 0 ? `+${formatNumber(variance)}` : formatNumber(variance)}
+                              </span>
+                              {canViewCost && (
+                                <p className="text-[10px] text-ink-muted font-mono">{formatCurrency(varCost)}</p>
+                              )}
+                            </>
                           )}
                         </td>
                       </tr>

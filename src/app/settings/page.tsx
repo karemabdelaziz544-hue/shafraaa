@@ -45,6 +45,8 @@ export default function SettingsPage() {
     can,
     sessionTimeoutMinutes,
     updateSessionTimeout,
+    closingVarianceThreshold,
+    updateClosingVarianceThreshold,
     updateShopName,
     shopOwners,
     ownerWithdrawals,
@@ -62,6 +64,36 @@ export default function SettingsPage() {
   const [timeoutInput, setTimeoutInput] = useState<number>(sessionTimeoutMinutes || 60);
   const [isSavingTimeout, setIsSavingTimeout] = useState(false);
   const [timeoutMsg, setTimeoutMsg] = useState<string | null>(null);
+  const [varianceThresholdInput, setVarianceThresholdInput] = useState<string>(
+    String(closingVarianceThreshold ?? 100)
+  );
+  const [isSavingThreshold, setIsSavingThreshold] = useState(false);
+  const [thresholdMsg, setThresholdMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const canManageClosingThreshold =
+    userRole === 'admin' || can('settings.manage') || can('closing.manage');
+
+  useEffect(() => {
+    setVarianceThresholdInput(String(closingVarianceThreshold ?? 100));
+  }, [closingVarianceThreshold]);
+
+  const handleSaveClosingThreshold = async () => {
+    const parsed = parseFloat(varianceThresholdInput);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setThresholdMsg({ ok: false, text: 'أدخل رقماً صحيحاً (0 أو أكثر) لحد الفارق.' });
+      return;
+    }
+    setIsSavingThreshold(true);
+    setThresholdMsg(null);
+    const res = await updateClosingVarianceThreshold(parsed);
+    setThresholdMsg({
+      ok: res.ok,
+      text: res.ok
+        ? `تم حفظ حد فارق الإقفال اليومي (${parsed.toFixed(2)} ج.م) بنجاح.`
+        : res.error || 'تعذر حفظ حد الفارق',
+    });
+    setIsSavingThreshold(false);
+  };
 
   const [newOwnerNameInput, setNewOwnerNameInput] = useState('');
   const [isSavingOwner, setIsSavingOwner] = useState(false);
@@ -596,6 +628,52 @@ export default function SettingsPage() {
       </Card>
 
       {/* أمان الجلسة ومهلة عدم النشاط */}
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-warning" />
+            <span>إعدادات الإقفال اليومي وحد الفارق</span>
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <p className="text-xs text-ink-muted leading-relaxed">
+            عند تجاوز الفارق بين النقدية المعدودة والمتوقعة (سواء كان عجزاً أو زيادة) هذا الحد، يفرض النظام تأكيداً صريحاً وكتابة سبب الفارق قبل اعتماد الإقفال اليومي.
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-bold text-ink">
+                حد الفارق الإلزامي للتأكيد والسبب (ج.م):
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                disabled={!canManageClosingThreshold}
+                value={varianceThresholdInput}
+                onChange={(e) => setVarianceThresholdInput(e.target.value)}
+                className="w-32 h-10 px-3 text-sm font-mono font-bold border border-line rounded-xl bg-surface text-ink-strong focus:outline-none focus:border-flame disabled:opacity-60"
+              />
+            </div>
+            {canManageClosingThreshold && (
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                isLoading={isSavingThreshold}
+                onClick={handleSaveClosingThreshold}
+              >
+                حفظ حد الفارق
+              </Button>
+            )}
+          </div>
+          {thresholdMsg && (
+            <p className={`text-xs font-bold ${thresholdMsg.ok ? 'text-success' : 'text-danger-text'}`}>
+              {thresholdMsg.text}
+            </p>
+          )}
+        </CardContent>
+      </Card>
+
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2">

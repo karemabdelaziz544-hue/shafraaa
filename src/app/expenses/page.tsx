@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { formatCurrency, formatArabicDate } from '@/lib/formatters';
+import { checkNegativeExpectedCashImpact } from '@/lib/calculations';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { getShopCurrentMonthKey, getShopTodayDateKey } from '@/lib/timezone';
 
@@ -38,6 +39,7 @@ export default function ExpensesPage() {
     deleteRecurringExpenseTemplate,
     postDueRecurringExpenses,
     isDateLocked,
+    liveExpectedCash,
     can,
     isInitialLoading,
     shopTimezone,
@@ -49,6 +51,7 @@ export default function ExpensesPage() {
   const [activeTab, setActiveTab] = useState<'expenses' | 'categories' | 'recurring'>('expenses');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
+  const [expenseFormError, setExpenseFormError] = useState<string | null>(null);
   const [filterType, setFilterType] = useState<'all' | 'fixed' | 'variable'>('all');
   const [selectedMonth, setSelectedMonth] = useState(() => getShopCurrentMonthKey(shopTimezone));
 
@@ -137,6 +140,7 @@ export default function ExpensesPage() {
 
   const openAddExpense = () => {
     setEditingExpense(null);
+    setExpenseFormError(null);
     const firstVar = activeCategories.find((c) => c.costType === 'variable') || activeCategories[0];
     setFormData({
       type: firstVar?.costType || 'variable',
@@ -151,6 +155,7 @@ export default function ExpensesPage() {
 
   const openEditExpense = (exp: Expense) => {
     setEditingExpense(exp);
+    setExpenseFormError(null);
     setFormData({
       type: exp.type,
       category: exp.category,
@@ -173,7 +178,26 @@ export default function ExpensesPage() {
 
   const handleSaveExpense = async (e: React.FormEvent) => {
     e.preventDefault();
+    setExpenseFormError(null);
     if (!formData.category.trim() || formData.amount <= 0) return;
+
+    const incrementalCashOutflow =
+      formData.paymentMethod === 'cash'
+        ? editingExpense && editingExpense.paymentMethod === 'cash'
+          ? Math.max(0, Number((formData.amount - editingExpense.amount).toFixed(2)))
+          : formData.amount
+        : 0;
+    if (incrementalCashOutflow > 0) {
+      const impact = checkNegativeExpectedCashImpact({
+        currentExpectedCash: liveExpectedCash,
+        cashOutflow: incrementalCashOutflow,
+      });
+      if (impact.willBeNegative && impact.warningMessage) {
+        const confirmed =
+          typeof window === 'undefined' || window.confirm(impact.warningMessage);
+        if (!confirmed) return;
+      }
+    }
 
     const res = editingExpense
       ? await updateExpense(editingExpense.id, {
@@ -193,7 +217,10 @@ export default function ExpensesPage() {
           notes: formData.notes,
         });
 
-    if (!res.ok) return;
+    if (!res.ok) {
+      setExpenseFormError(res.error || 'تعذر حفظ المصروف في قاعدة البيانات.');
+      return;
+    }
     setIsAddModalOpen(false);
     setEditingExpense(null);
   };
@@ -696,6 +723,28 @@ export default function ExpensesPage() {
         maxWidth="md"
       >
         <form onSubmit={handleSaveExpense} className="space-y-4">
+          {expenseFormError && (
+            <div role="alert" className="p-3 rounded-control bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
+              {expenseFormError}
+            </div>
+          )}
+          {formData.paymentMethod === 'cash' && formData.amount > 0 && (() => {
+            const expOutflow =
+              editingExpense && editingExpense.paymentMethod === 'cash'
+                ? Math.max(0, Number((formData.amount - editingExpense.amount).toFixed(2)))
+                : formData.amount;
+            if (expOutflow <= 0) return null;
+            const expImpact = checkNegativeExpectedCashImpact({
+              currentExpectedCash: liveExpectedCash,
+              cashOutflow: expOutflow,
+            });
+            if (!expImpact.willBeNegative || !expImpact.warningMessage) return null;
+            return (
+              <div role="alert" className="p-3 rounded-control bg-warning-bg border border-warning-border text-warning text-xs font-bold">
+                {expImpact.warningMessage}
+              </div>
+            );
+          })()}
           <div>
             <label className="text-xs font-bold text-ink block mb-1">تصنيف المصروف *</label>
             <select

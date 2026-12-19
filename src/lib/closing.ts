@@ -79,7 +79,85 @@ export interface DailyCloseRecord {
   reopenedByName?: string | null;
   reopenReason?: string | null;
   reopenHistory: DailyCloseReopenEntry[];
+  varianceReason?: string | null;
+  varianceConfirmed?: boolean;
+  varianceConfirmedBy?: string | null;
+  varianceConfirmedAt?: string | null;
   snapshotJson?: Record<string, any>;
+}
+
+export const DEFAULT_CLOSING_VARIANCE_THRESHOLD = 100;
+
+export interface ClosingVarianceGateResult {
+  allowed: boolean;
+  requiresConfirmation: boolean;
+  direction: 'overage' | 'shortage' | 'exact';
+  absVariance: number;
+  threshold: number;
+  error: string | null;
+}
+
+export function evaluateClosingVarianceGate(params: {
+  cashDifference: number;
+  threshold?: number;
+  varianceReason?: string | null;
+  varianceConfirmed?: boolean;
+}): ClosingVarianceGateResult {
+  const diff = round2(Number(params.cashDifference || 0));
+  const absVariance = round2(Math.abs(diff));
+  const rawThreshold = Number(params.threshold);
+  const threshold = round2(
+    Number.isFinite(rawThreshold) && rawThreshold >= 0
+      ? rawThreshold
+      : DEFAULT_CLOSING_VARIANCE_THRESHOLD
+  );
+  const direction: 'overage' | 'shortage' | 'exact' =
+    diff > 0 ? 'overage' : diff < 0 ? 'shortage' : 'exact';
+  const requiresConfirmation = absVariance > threshold;
+
+  if (!requiresConfirmation) {
+    return {
+      allowed: true,
+      requiresConfirmation: false,
+      direction,
+      absVariance,
+      threshold,
+      error: null,
+    };
+  }
+
+  const label = direction === 'overage' ? 'زيادة' : 'عجز';
+  const reason = (params.varianceReason || '').trim();
+  if (reason.length < 3) {
+    return {
+      allowed: false,
+      requiresConfirmation: true,
+      direction,
+      absVariance,
+      threshold,
+      error: `يوجد فارق ${label} بقيمة ${absVariance.toFixed(2)} ج.م يتجاوز الحد المسموح (${threshold.toFixed(2)} ج.م). يجب كتابة سبب واضح للفارق (3 أحرف على الأقل) قبل الإقفال.`,
+    };
+  }
+
+  if (!params.varianceConfirmed) {
+    return {
+      allowed: false,
+      requiresConfirmation: true,
+      direction,
+      absVariance,
+      threshold,
+      error: `يوجد فارق ${label} بقيمة ${absVariance.toFixed(2)} ج.م يتجاوز الحد المسموح (${threshold.toFixed(2)} ج.م). يجب تأكيد مراجعة النقدية المعدودة واعتماد الفارق قبل الإقفال.`,
+    };
+  }
+
+  return {
+    allowed: true,
+    requiresConfirmation: true,
+    direction,
+    absVariance,
+    threshold,
+    error: null,
+  };
 }
 
 export interface ClosingAdjustment {
@@ -532,13 +610,15 @@ export function computeDailyClosePreview(params: {
   const tz = params.timeZone || DEFAULT_SHOP_TIMEZONE;
   const day = toShopDateKey(params.closeDate, tz);
 
-  // مصدر نقدية واحد موحد مع الدرج: رصيد الافتتاح + سداد ديون العملاء نقداً من جلسة/جلسات نفس اليوم (بتوقيت المحل)
-  const dayDrawers = (params.drawerSessions || []).filter((d) => toShopDateKey(d.openedAt, tz) === day);
+  // مصدر نقدية واحد موحد مع الدرج: رصيد الافتتاح من أحدث جلسة لنفس اليوم + سداد ديون العملاء نقداً من جلسات نفس اليوم (بتوقيت المحل)
+  const dayDrawers = (params.drawerSessions || [])
+    .filter((d) => toShopDateKey(d.openedAt, tz) === day)
+    .sort((a, b) => new Date(b.openedAt).getTime() - new Date(a.openedAt).getTime());
   const openingCash = round2(
     params.openingCash !== undefined
       ? Number(params.openingCash || 0)
       : dayDrawers.length > 0
-      ? Number(dayDrawers[dayDrawers.length - 1].openingCash || 0)
+      ? Number(dayDrawers[0].openingCash || 0)
       : 0
   );
   const cashDebtPayments = round2(
@@ -1057,6 +1137,7 @@ export function applySalaryRunApprovalToLocalState<TExp extends SalaryRunExpense
 export interface MonthlyClosePreview {
   monthKey: string;
   openDays: string[];
+  reopenedDays: string[];
   closedDaysCount: number;
   totalTrackedDays: number;
   canClose: boolean;
@@ -1510,14 +1591,26 @@ export function computeMonthlyClosePreview(params: {
   const monthKey = params.monthKey;
   const todayKey = params.todayKey || getTodayDateKey(tz);
 
-  // 1. الأيام المفتوحة في الشهر
+  // 1. الأيام المفتوحة أو المُعاد فتحها في الشهر
   const trackedDays = getDaysInMonthUpToCutoff(monthKey, todayKey);
   const closedDaySet = new Set(
     params.dailyCloses
       .filter((d) => d.closeDate.startsWith(monthKey) && d.status === 'closed')
       .map((d) => d.closeDate)
   );
-  const openDays = trackedDays.filter((d) => !closedDaySet.has(d));
+  const reopenedDays = Array.from(
+    new Set(
+      params.dailyCloses
+        .filter((d) => d.closeDate.startsWith(monthKey) && d.status === 'reopened')
+        .map((d) => d.closeDate)
+    )
+  ).sort();
+  const openDays = Array.from(
+    new Set([
+      ...trackedDays.filter((d) => !closedDaySet.has(d)),
+      ...reopenedDays,
+    ])
+  ).sort();
 
   // 2. حساب قائمة الدخل من الدالة الموحدة (نفس الأرقام تماماً في /reports و /closing/monthly)
   const pnl = computePeriodPnL({
@@ -1539,11 +1632,18 @@ export function computeMonthlyClosePreview(params: {
   const warnings: MonthlyCloseWarning[] = [];
 
   if (openDays.length > 0) {
+    const reopenedNote =
+      reopenedDays.length > 0
+        ? ` (منها ${reopenedDays.length} يوم مُعاد فتحه لم يُعد إقفاله بعد: ${reopenedDays.join('، ')})`
+        : '';
     warnings.push({
       code: 'open_days',
       severity: 'blocking',
-      title: `يوجد ${openDays.length} يوم مفتوح لم يُقفل بعد في هذا الشهر`,
-      detail: 'يجب إقفال جميع الأيام المفتوحة في الإقفال اليومي قبل اعتماد الإقفال الشهري.',
+      title:
+        reopenedDays.length > 0
+          ? `يوجد ${openDays.length} يوم مفتوح أو مُعاد فتحه لم يُقفل بعد في هذا الشهر`
+          : `يوجد ${openDays.length} يوم مفتوح لم يُقفل بعد في هذا الشهر`,
+      detail: `يجب إقفال جميع الأيام المفتوحة وإعادة إقفال أي يوم أُعيد فتحه في الإقفال اليومي قبل اعتماد الإقفال الشهري.${reopenedNote}`,
       items: openDays,
     });
   }
@@ -1599,6 +1699,7 @@ export function computeMonthlyClosePreview(params: {
   return {
     monthKey,
     openDays,
+    reopenedDays,
     closedDaysCount: closedDaySet.size,
     totalTrackedDays: trackedDays.length,
     canClose: openDays.length === 0,

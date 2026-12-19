@@ -91,6 +91,7 @@ export interface LoadedShopPayload {
   shopId: string;
   shopName: string;
   shopTimezone: string;
+  closingVarianceThreshold: number;
   ownerName: string;
   currentUserName: string;
   userRole: RoleKey;
@@ -167,6 +168,12 @@ export async function loadShopDataFromSupabase(
   const shopName = (shopRow as { name?: string } | null)?.name || 'محل شفرة';
   const shopTimezone =
     ((shopRow as { timezone?: string } | null)?.timezone || '').trim() || DEFAULT_SHOP_TIMEZONE;
+  const rawClosingThreshold = Number(
+    (shopRow as { closing_variance_threshold?: number | string | null } | null)
+      ?.closing_variance_threshold
+  );
+  const closingVarianceThreshold =
+    Number.isFinite(rawClosingThreshold) && rawClosingThreshold >= 0 ? rawClosingThreshold : 100;
   const currentUserName = profile.full_name || 'المستخدم';
   const sessionTimeoutMinutes = Number(
     (shopRow as { session_timeout_minutes?: number } | null)?.session_timeout_minutes || 120
@@ -1017,6 +1024,10 @@ export async function loadShopDataFromSupabase(
     reopenedByName: d.reopened_by_name || null,
     reopenReason: d.reopen_reason || null,
     reopenHistory: Array.isArray(d.reopen_history) ? d.reopen_history : [],
+    varianceReason: d.variance_reason || d.snapshot_json?.varianceReason || null,
+    varianceConfirmed: Boolean(d.variance_confirmed ?? d.snapshot_json?.varianceConfirmed ?? false),
+    varianceConfirmedBy: d.variance_confirmed_by || null,
+    varianceConfirmedAt: d.variance_confirmed_at || null,
     snapshotJson: d.snapshot_json || {},
   }));
 
@@ -1119,6 +1130,7 @@ export async function loadShopDataFromSupabase(
       shopId,
       shopName,
       shopTimezone,
+      closingVarianceThreshold,
       ownerName,
       currentUserName,
       userRole,

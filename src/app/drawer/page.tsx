@@ -168,15 +168,40 @@ export default function DrawerPage() {
                 <span>تقفيل اليومية وإغلاق الدرج</span>
               </Button>
             ) : (
-              <Button
-                variant="primary"
-                size="lg"
-                onClick={() => setIsOpenNewModalOpen(true)}
-                className="gap-2 font-bold shadow-accent"
-              >
-              <Unlock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-              <span>فتح وردية درج جديدة</span>
-            </Button>
+              <div className="flex items-center gap-2 flex-wrap">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  onClick={() => {
+                    const lastClosed = drawerSessions.find((s) => s.status === 'closed');
+                    const suggested = lastClosed
+                      ? lastClosed.actualCash !== null && lastClosed.actualCash !== undefined
+                        ? lastClosed.actualCash
+                        : lastClosed.expectedCash
+                      : 0;
+                    setOpeningCashInput(String(Math.max(0, Number(suggested || 0))));
+                    setDrawerError(null);
+                    setIsOpenNewModalOpen(true);
+                  }}
+                  className="gap-2 font-bold shadow-accent"
+                >
+                  <Unlock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                  <span>فتح وردية درج جديدة</span>
+                </Button>
+                {can('drawer.reopen') && drawerSessions.some((s) => s.status === 'closed') && (
+                  <Button
+                    variant="outline"
+                    size="md"
+                    onClick={() => {
+                      const lastClosed = drawerSessions.find((s) => s.status === 'closed');
+                      if (lastClosed) void reopenDrawerSession(lastClosed.id);
+                    }}
+                    className="gap-1.5 font-bold"
+                  >
+                    <span>إعادة فتح آخر وردية</span>
+                  </Button>
+                )}
+              </div>
             ))}
         </div>
       </div>
@@ -201,11 +226,27 @@ export default function DrawerPage() {
 
               <div className="text-left">
                 <span className="text-xs text-oatmeal block">النقدية المتوقعة بالدرج حاليًا</span>
-                <span className="text-3xl sm:text-4xl font-black text-flame font-mono">
+                <span
+                  className={`text-3xl sm:text-4xl font-black font-mono ${
+                    liveExpectedCash < 0 ? 'text-danger-border' : 'text-flame'
+                  }`}
+                >
                   {formatCurrency(liveExpectedCash)}
                 </span>
               </div>
             </div>
+
+            {liveExpectedCash < 0 && (
+              <div
+                role="alert"
+                className="mt-4 p-3 rounded-2xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
+              >
+                <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  تحذير: النقدية المتوقعة بالدرج سالبة ({formatCurrency(liveExpectedCash)}). يرجى مراجعة المصروفات النقدية أو سدادات الموردين أو التأكد من صحة رصيد الافتتاح للوردية.
+                </span>
+              </div>
+            )}
 
             {/* تفاصيل معادلة الدرج الصارمة (تفصيل كامل لكل بند وارد ومنصرف للتحقق المباشر من المجموع) */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-5 text-xs">

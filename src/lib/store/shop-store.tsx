@@ -11,6 +11,9 @@ import {
   validateSaleReturnRequest,
   determineInvoiceReturnStatus,
   calculateReturnFinancialAdjustments,
+  computeNextLocalSalesInvoiceNumber,
+  detectStocktakeBalanceDrift,
+  type StocktakeDriftItem,
 } from '@/lib/calculations';
 import { generateUniqueBarcode } from '@/lib/barcode-generator';
 import { createClient } from '@/lib/supabase/client';
@@ -48,10 +51,12 @@ import {
 } from '@/lib/timezone';
 import {
   DEFAULT_EXPENSE_CATEGORIES,
+  DEFAULT_CLOSING_VARIANCE_THRESHOLD,
   applySalaryRunApprovalToLocalState,
   checkDateLockStatus,
   computeDailyClosePreview,
   computeMonthlyClosePreview,
+  evaluateClosingVarianceGate,
   getTodayDateKey,
   resolveDailyDrawerRollover,
   round2,
@@ -384,6 +389,8 @@ interface ShopContextType {
   userId: string | null;
   shopName: string;
   shopTimezone: string;
+  closingVarianceThreshold: number;
+  updateClosingVarianceThreshold: (threshold: number) => Promise<ActionResult>;
   ownerName: string;
   currentUserName: string;
   userEmail: string | null;
@@ -433,6 +440,7 @@ interface ShopContextType {
   physicalCounts: PhysicalCount[];
   drawerSessions: DrawerSession[];
   activeDrawer: DrawerSession | null;
+  liveExpectedCash: number;
   auditLogs: AuditLog[];
   onlineOrders: OnlineOrder[];
   newOnlineOrdersCount: number;
@@ -577,6 +585,8 @@ interface ShopContextType {
     closeDate: string;
     countedCash: number;
     note?: string;
+    varianceReason?: string;
+    varianceConfirmed?: boolean;
   }) => Promise<ActionResult>;
   reopenClosedDay: (data: { closeDate: string; reason: string }) => Promise<ActionResult>;
   addClosingAdjustment: (data: {
@@ -623,11 +633,13 @@ interface ShopContextType {
     items: Array<{ productId: string; countedStock: number }>,
     notes?: string
   ) => Promise<ActionResult & { countId?: string }>;
-  approvePhysicalCount: (countId: string) => Promise<ActionResult>;
+  approvePhysicalCount: (
+    countId: string
+  ) => Promise<ActionResult & { driftedItems?: StocktakeDriftItem[] }>;
 
   openNewDrawerSession: (openingCash: number) => Promise<ActionResult>;
   closeDrawerSession: (actualCash: number, closingNotes?: string) => Promise<ActionResult>;
-  reopenDrawerSession: (sessionId?: string) => Promise<ActionResult>;
+  reopenDrawerSession: (sessionId?: string, openingCashOverride?: number) => Promise<ActionResult>;
 
   importDataFromExcel: (
     type: string,
@@ -1511,6 +1523,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const lastActivityRef = useRef<number>(Date.now());
   const [shopName, setShopName] = useState('محل شفرة');
   const [shopTimezone, setShopTimezone] = useState<string>(DEFAULT_SHOP_TIMEZONE);
+  const [closingVarianceThreshold, setClosingVarianceThreshold] = useState<number>(
+    DEFAULT_CLOSING_VARIANCE_THRESHOLD
+  );
+  const localInvoiceSeqByYearRef = useRef<Record<number, number>>({});
   const [ownerName, setOwnerName] = useState('كريم');
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(Boolean(supabase));
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(!supabase);
@@ -1631,6 +1647,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setShopId(p.shopId);
       setShopName(p.shopName);
       setShopTimezone(p.shopTimezone || DEFAULT_SHOP_TIMEZONE);
+      setClosingVarianceThreshold(
+        Number.isFinite(p.closingVarianceThreshold) && p.closingVarianceThreshold >= 0
+          ? p.closingVarianceThreshold
+          : DEFAULT_CLOSING_VARIANCE_THRESHOLD
+      );
       setOwnerName(p.ownerName);
       setCurrentUserName(p.currentUserName);
       setUserRole(p.userRole);
@@ -1846,6 +1867,60 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [supabase, userRole, userId]
+  );
+
+  const updateClosingVarianceThreshold = useCallback(
+    async (threshold: number): Promise<ActionResult> => {
+      const allowed = userRole === 'admin' || can('settings.manage') || can('closing.manage');
+      if (!allowed) {
+        const msg = 'ليس لديك صلاحية تعديل حد فارق الإقفال اليومي.';
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+      const parsed = round2(Number(threshold));
+      if (!Number.isFinite(parsed) || parsed < 0) {
+        const msg = 'يجب إدخال قيمة صالحة لحد الفارق (0 أو أكثر).';
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+      if (!supabase) {
+        setClosingVarianceThreshold(parsed);
+        pushLocalAudit(
+          'UPDATE',
+          'shops',
+          `تحديث حد فارق الإقفال اليومي إلى ${parsed.toFixed(2)} ج.م`
+        );
+        successToast(`تم تحديث حد فارق الإقفال إلى ${parsed.toFixed(2)} ج.م`);
+        return { ok: true };
+      }
+      if (!shopId || !userId) {
+        return { ok: false, error: 'الحساب غير مرتبط بمتجر نشط.' };
+      }
+      const prevThreshold = closingVarianceThreshold;
+      setClosingVarianceThreshold(parsed);
+      const { error } = await supabase
+        .from('shops')
+        .update({ closing_variance_threshold: parsed })
+        .eq('id', shopId);
+      if (error) {
+        setClosingVarianceThreshold(prevThreshold);
+        const msg = `تعذر حفظ حد فارق الإقفال: ${error.message}`;
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+      await insertAuditRow(
+        supabase,
+        shopId,
+        userId,
+        'UPDATE',
+        'shops',
+        `تحديث حد فارق الإقفال اليومي من ${prevThreshold.toFixed(2)} إلى ${parsed.toFixed(2)} ج.م`,
+        shopId
+      );
+      successToast(`تم تحديث حد فارق الإقفال إلى ${parsed.toFixed(2)} ج.م`);
+      return { ok: true };
+    },
+    [supabase, shopId, userId, userRole, can, closingVarianceThreshold, errorToast, successToast]
   );
 
   // التحقق من مهلة الجلسة وحالة تفعيل الحساب بشكل دوري عند تفعيل Supabase
@@ -2226,6 +2301,40 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       (s) => s.status === 'open' && toShopDateKey(s.openedAt, shopTimezone) === todayCalendarKey
     ) || null;
 
+  const liveExpectedCash = useMemo(() => {
+    if (!activeDrawer) return 0;
+    const activeDrawerDate = toShopDateKey(activeDrawer.openedAt, shopTimezone);
+    const preview = computeDailyClosePreview({
+      closeDate: activeDrawerDate,
+      timeZone: shopTimezone,
+      openingCash: activeDrawer.openingCash,
+      drawerSessions,
+      ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
+      salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
+      salesReturns,
+      onlineOrders,
+      shippingSettlements,
+      expenses: expenses.filter((e) => !e.deletedAt),
+      supplierPayments,
+      employeeTransactions,
+      closingAdjustments,
+    });
+    return preview.expectedCash;
+  }, [
+    activeDrawer,
+    shopTimezone,
+    drawerSessions,
+    ownerWithdrawals,
+    salesInvoices,
+    salesReturns,
+    onlineOrders,
+    shippingSettlements,
+    expenses,
+    supplierPayments,
+    employeeTransactions,
+    closingAdjustments,
+  ]);
+
   const rolloverAttemptedDateRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isLoaded || isAuthChecking || !isAuthenticated) return;
@@ -2517,7 +2626,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     const openingQty = Number((data.openingStock || 0).toFixed(2));
     if (openingQty > 0) {
-      const locked = denyIfDateLocked(getTodayDateKey());
+      const locked = denyIfDateLocked(getTodayDateKey(shopTimezone));
       if (locked) return locked;
     }
 
@@ -2589,7 +2698,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         ? denyIfUnauthorized('inventory.manage')
         : null;
     if (denied) return denied;
-    const lockedToday = denyIfDateLocked(getTodayDateKey());
+    const lockedToday = denyIfDateLocked(getTodayDateKey(shopTimezone));
     if (lockedToday) return lockedToday;
 
     const delta = Number(data.quantityDelta.toFixed(2));
@@ -2818,7 +2927,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('customers.collect_payment');
     if (denied) return denied;
-    const locked = denyIfDateLocked(getTodayDateKey());
+    const locked = denyIfDateLocked(getTodayDateKey(shopTimezone));
     if (locked) return locked;
     const targetCust = customers.find((c) => c.id === customerId);
     const updatedBal = targetCust
@@ -3136,7 +3245,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }): Promise<{ ok: boolean; invoice: SaleInvoice | null; warning?: string; error?: string }> => {
     const denied = denyIfUnauthorized('pos.create');
     if (denied) return { ok: false, invoice: null, error: denied.error };
-    const locked = denyIfDateLocked(getTodayDateKey());
+    const locked = denyIfDateLocked(getTodayDateKey(shopTimezone));
     if (locked) return { ok: false, invoice: null, error: locked.error };
 
     const hasAnyDiscount =
@@ -3295,7 +3404,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       };
     }
 
-    const invoiceNumber = `INV-${new Date().getFullYear()}-${String(salesInvoices.length + 1).padStart(5, '0')}`;
+    const invoiceYear = Number(getTodayDateKey(shopTimezone).slice(0, 4));
+    const localAlloc = computeNextLocalSalesInvoiceNumber(
+      salesInvoices.map((s) => s.invoiceNumber),
+      invoiceYear,
+      localInvoiceSeqByYearRef.current[invoiceYear] || 0
+    );
+    localInvoiceSeqByYearRef.current[invoiceYear] = localAlloc.seq;
+    let invoiceNumber = localAlloc.invoiceNumber;
     const invId = generateUuid();
 
     const newInvoice: SaleInvoice = {
@@ -3422,7 +3538,22 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     const activeDrawerId = activeDrawer.id;
+    let serverAllocatedInvoiceNumber = invoiceNumber;
     const writeRes = await runSupabaseWrite('حفظ فاتورة البيع', async (sb, sId, uId) => {
+      // توليد رقم فاتورة ذري وفريد من قاعدة البيانات تحت قفل صف لمنع التكرار عند التزامن
+      const seqRes = assertSupabaseOk(
+        await sb.rpc('next_sales_invoice_number', {
+          p_shop_id: sId,
+          p_year: invoiceYear,
+        }),
+        'توليد رقم الفاتورة التسلسلي'
+      );
+      if (seqRes.data && String(seqRes.data).trim()) {
+        serverAllocatedInvoiceNumber = String(seqRes.data).trim();
+        invoiceNumber = serverAllocatedInvoiceNumber;
+        newInvoice.invoiceNumber = serverAllocatedInvoiceNumber;
+      }
+
       // في حال تعدد الأصناف بالسلة نتحقق أولاً من الأرصدة الحية في القاعدة لتفادي الخصم الجزئي
       if (sortedStockDeductions.length > 1) {
         const liveRes = assertSupabaseOk(
@@ -3636,7 +3767,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('sales.process_return');
     if (denied) return denied;
-    const locked = denyIfDateLocked(getTodayDateKey());
+    const locked = denyIfDateLocked(getTodayDateKey(shopTimezone));
     if (locked) return locked;
 
     const invoice = salesInvoices.find((inv) => inv.id === data.invoiceId);
@@ -3824,7 +3955,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('suppliers.manage');
     if (denied) return denied;
-    const locked = denyIfDateLocked(getTodayDateKey());
+    const locked = denyIfDateLocked(getTodayDateKey(shopTimezone));
     if (locked) return locked;
     let total = 0;
     const processedItems: PurchaseInvoiceItem[] = [];
@@ -5017,8 +5148,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   ): Promise<ActionResult & { countId?: string }> => {
     const denied = denyIfUnauthorized('inventory.manage');
     if (denied) return denied;
-    const lockedToday = denyIfDateLocked(getTodayDateKey());
+    const lockedToday = denyIfDateLocked(getTodayDateKey(shopTimezone));
     if (lockedToday) return lockedToday;
+    if (items.length === 0) {
+      const msg = 'يرجى إدخال العدد الفعلي لصنف واحد على الأقل قبل حفظ مسودة الجرد.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
     let totalVarCost = 0;
     const processedItems: PhysicalCountItem[] = [];
 
@@ -5107,14 +5243,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     return { ...res, countId: res.ok ? countId : undefined };
   };
 
-  const approvePhysicalCount = async (countId: string): Promise<ActionResult> => {
+  const approvePhysicalCount = async (
+    countId: string
+  ): Promise<ActionResult & { driftedItems?: StocktakeDriftItem[] }> => {
     const denied = denyIfUnauthorized('inventory.manage');
     if (denied) return denied;
     const count = physicalCounts.find((c) => c.id === countId);
     if (!count) return { ok: false, error: 'الجرد غير موجود' };
     const lockedCountDate = denyIfDateLocked(count.countDate);
     if (lockedCountDate) return lockedCountDate;
-    const lockedToday = denyIfDateLocked(getTodayDateKey());
+    const lockedToday = denyIfDateLocked(getTodayDateKey(shopTimezone));
     if (lockedToday) return lockedToday;
     for (const cItem of count.items) {
       if (!Number.isFinite(cItem.countedStock) || cItem.countedStock < 0) {
@@ -5126,7 +5264,29 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
     const approvedAt = new Date().toISOString();
 
+    const formatDriftError = (drifted: StocktakeDriftItem[]): string => {
+      const details = drifted
+        .slice(0, 5)
+        .map(
+          (d) =>
+            `"${d.productName}" (عند فتح الجرد: ${d.baselineStock} ← الآن: ${d.liveStock})`
+        )
+        .join('، ');
+      const suffix = drifted.length > 5 ? ` وغيرها (${drifted.length} أصناف)` : '';
+      return `تم رفض اعتماد الجرد لأن رصيد بعض الأصناف تغيّر بعد فتح الجلسة: ${details}${suffix}. يرجى إعادة عد هذه الأصناف أو فتح جلسة جرد جديدة.`;
+    };
+
     if (!supabase) {
+      const liveMap = new Map<string, number>(
+        products.map((p) => [p.id, Number(p.currentStock || 0)])
+      );
+      const drift = detectStocktakeBalanceDrift(count.items, liveMap);
+      if (drift.hasDrift) {
+        const msg = formatDriftError(drift.driftedItems);
+        errorToast(msg);
+        return { ok: false, error: msg, driftedItems: drift.driftedItems };
+      }
+
       const localCountMovements: Array<{
         productId: string;
         movementType: StockMovementType;
@@ -5171,8 +5331,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       return { ok: true };
     }
 
-    return runSupabaseWrite('اعتماد الجرد', async (sb, sId, uId) => {
-      // جلب الأرصدة الحية من القاعدة قبل الاعتماد لحساب الفارق الحقيقي ومنع الكتابة الصامتة
+    let detectedDriftedItems: StocktakeDriftItem[] = [];
+    const writeRes = await runSupabaseWrite('اعتماد الجرد', async (sb, sId, uId) => {
+      // جلب الأرصدة الحية من القاعدة قبل الاعتماد ومقارنتها برصيد وقت فتح الجلسة
       const liveProdRes = assertSupabaseOk(
         await sb
           .from('products')
@@ -5185,12 +5346,21 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         'قراءة الأرصدة الحية قبل اعتماد الجرد'
       );
       const liveStockMap = new Map<string, { stock: number; unitCost: number }>();
+      const liveStockNumbers = new Map<string, number>();
       (liveProdRes.data || []).forEach((row: any) => {
+        const stockNum = Number(row.current_stock || 0);
         liveStockMap.set(row.id, {
-          stock: Number(row.current_stock || 0),
+          stock: stockNum,
           unitCost: Number((Number(row.cost_price || 0) + Number(row.extra_cost || 0)).toFixed(2)),
         });
+        liveStockNumbers.set(row.id, stockNum);
       });
+
+      const drift = detectStocktakeBalanceDrift(count.items, liveStockNumbers);
+      if (drift.hasDrift) {
+        detectedDriftedItems = drift.driftedItems;
+        throw new Error(formatDriftError(drift.driftedItems));
+      }
 
       let recomputedTotalVarianceCost = 0;
       for (const cItem of count.items) {
@@ -5256,40 +5426,48 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         countId
       );
     });
+    if (!writeRes.ok && detectedDriftedItems.length > 0) {
+      return { ...writeRes, driftedItems: detectedDriftedItems };
+    }
+    return writeRes;
   };
 
-  // 10. الدرج اليومي (وردية واحدة لكل يوم ميلادي)
+  // 10. الدرج اليومي (يسمح بفتح وردية جديدة برصيد افتتاح صريح بعد إغلاق الوردية السابقة)
   const openNewDrawerSession = async (openingCash: number): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('drawer.open_close');
     if (denied) return denied;
+    const safeOpeningCash = Number(Number(openingCash).toFixed(2));
+    if (!Number.isFinite(safeOpeningCash) || safeOpeningCash < 0) {
+      return { ok: false, error: 'يجب إدخال رصيد افتتاحي صالح (0 أو أكثر).' };
+    }
     const todayKey = getTodayDateKey(shopTimezone);
-    const existingToday = drawerSessions.find(
-      (s) => toShopDateKey(s.openedAt, shopTimezone) === todayKey
-    );
-    if (existingToday) {
-      if (existingToday.status === 'open') {
-        return { ok: false, error: `يوجد بالفعل وردية درج مفتوحة ليوم ${todayKey}.` };
-      }
+    const existingOpen = drawerSessions.find((s) => s.status === 'open');
+    if (existingOpen) {
+      const openDay = toShopDateKey(existingOpen.openedAt, shopTimezone);
       return {
         ok: false,
-        error: `تم فتح وردية ليوم ${todayKey} مسبقاً وإغلاقها (جلسة #${existingToday.sessionNumber}). استخدم «إعادة فتح الدرج» لاستكمال العمل في نفس اليوم.`,
+        error: `يوجد بالفعل وردية درج مفتوحة (جلسة #${existingOpen.sessionNumber} بتاريخ ${openDay}). أغلق الوردية المفتوحة أولاً قبل فتح وردية جديدة.`,
       };
     }
+    const lockedToday = denyIfDateLocked(todayKey);
+    if (lockedToday) return lockedToday;
     const drawerId = generateUuid();
     const openedAt = new Date().toISOString();
+    const nextSessionNumber =
+      drawerSessions.reduce((max, s) => Math.max(max, Number(s.sessionNumber || 0)), 0) + 1;
     const newSession: DrawerSession = {
       id: drawerId,
-      sessionNumber: drawerSessions.length + 1,
+      sessionNumber: nextSessionNumber,
       openedAt,
       status: 'open',
-      openingCash: Number(openingCash.toFixed(2)),
+      openingCash: safeOpeningCash,
       cashSales: 0,
       cashReturns: 0,
       cashDebtPayments: 0,
       cashSupplierPayments: 0,
       cashExpenses: 0,
       cashWithdrawals: 0,
-      expectedCash: Number(openingCash.toFixed(2)),
+      expectedCash: safeOpeningCash,
       actualCash: null,
       difference: null,
       walletTotal: 0,
@@ -5436,7 +5614,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     return res;
   };
 
-  const reopenDrawerSession = async (sessionId?: string): Promise<ActionResult> => {
+  const reopenDrawerSession = async (
+    sessionId?: string,
+    openingCashOverride?: number
+  ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('drawer.reopen');
     if (denied) return denied;
     const timestamp = new Date().toISOString();
@@ -5444,10 +5625,32 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       hour: '2-digit',
       minute: '2-digit',
     });
-    const targetId = sessionId || drawerSessions.find((d) => d.status === 'closed')?.id;
-    if (!targetId) {
+    const targetSession = sessionId
+      ? drawerSessions.find((d) => d.id === sessionId)
+      : drawerSessions.find((d) => d.status === 'closed');
+    const targetId = targetSession?.id;
+    if (!targetId || !targetSession) {
       return { ok: false, error: 'لا توجد جلسة درج مغلقة لإعادة فتحها' };
     }
+    const hasOpeningOverride =
+      typeof openingCashOverride === 'number' &&
+      Number.isFinite(openingCashOverride) &&
+      openingCashOverride >= 0;
+    const nextOpeningCash = hasOpeningOverride
+      ? round2(openingCashOverride)
+      : targetSession.openingCash;
+    const nextExpectedCash = hasOpeningOverride
+      ? calculateDrawerExpectedCash({
+          openingCash: nextOpeningCash,
+          cashSales: targetSession.cashSales,
+          cashDebtPayments: targetSession.cashDebtPayments,
+          cashExpenses: targetSession.cashExpenses,
+          cashSupplierPayments: targetSession.cashSupplierPayments,
+          cashReturns: targetSession.cashReturns,
+          cashWithdrawals: targetSession.cashWithdrawals,
+          cashEmployeePayments: targetSession.cashEmployeePayments || 0,
+        }).expectedCash
+      : targetSession.expectedCash;
 
     if (!supabase) {
       setDrawerSessions((prev) =>
@@ -5456,6 +5659,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             ? {
                 ...d,
                 status: 'open',
+                openingCash: nextOpeningCash,
+                expectedCash: nextExpectedCash,
                 reopenedAt: timestamp,
                 reopenedBy: currentUserName || ownerName,
                 closedAt: null,
@@ -5465,7 +5670,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             : d
         )
       );
-      pushLocalAudit('REOPEN', 'drawer_sessions', `إعادة فتح الدرج المغلق بواسطة ${currentUserName || ownerName}`);
+      pushLocalAudit(
+        'REOPEN',
+        'drawer_sessions',
+        `إعادة فتح الدرج المغلق بواسطة ${currentUserName || ownerName}${hasOpeningOverride ? ` (رصيد افتتاح ${nextOpeningCash} ج.م)` : ''}`
+      );
       successToast('تم إعادة فتح الدرج بنجاح');
       return { ok: true };
     }
@@ -5477,6 +5686,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           ? {
               ...d,
               status: 'open',
+              openingCash: nextOpeningCash,
+              expectedCash: nextExpectedCash,
               reopenedAt: timestamp,
               reopenedBy: currentUserName || ownerName,
               closedAt: null,
@@ -5493,6 +5704,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           .from('drawer_sessions')
           .update({
             status: 'open',
+            ...(hasOpeningOverride
+              ? { opening_cash: nextOpeningCash, expected_cash: nextExpectedCash }
+              : {}),
             reopened_at: timestamp,
             reopened_by: uId,
             reopened_by_name: currentUserName,
@@ -5510,7 +5724,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         uId,
         'REOPEN',
         'drawer_sessions',
-        `إعادة فتح الدرج المغلق بواسطة ${ownerName} في ${formattedTime} وتفعيل صلاحية إصدار الفواتير`,
+        `إعادة فتح الدرج المغلق بواسطة ${ownerName} في ${formattedTime}${hasOpeningOverride ? ` برصيد افتتاح ${nextOpeningCash} ج.م` : ''} وتفعيل صلاحية إصدار الفواتير`,
         targetId
       );
     });
@@ -6737,6 +6951,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     closeDate: string;
     countedCash: number;
     note?: string;
+    varianceReason?: string;
+    varianceConfirmed?: boolean;
   }): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('closing.manage');
     if (denied) return denied;
@@ -6772,8 +6988,24 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     const countedCash = round2(data.countedCash);
     const cashDifference = round2(countedCash - preview.expectedCash);
+    const varianceGate = evaluateClosingVarianceGate({
+      cashDifference,
+      threshold: closingVarianceThreshold,
+      varianceReason: data.varianceReason,
+      varianceConfirmed: data.varianceConfirmed,
+    });
+    if (!varianceGate.allowed) {
+      const msg = varianceGate.error || 'يجب تأكيد الفارق وكتابة السبب قبل الإقفال.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
     const closedAt = new Date().toISOString();
     const recordId = existing?.id || generateUuid();
+    const wasReopened = existing?.status === 'reopened';
+    const trimmedNote = (data.note || '').trim();
+    const trimmedVarianceReason = (data.varianceReason || '').trim() || null;
+    const isVarianceConfirmed = Boolean(varianceGate.requiresConfirmation && data.varianceConfirmed);
 
     const record: DailyCloseRecord = {
       id: recordId,
@@ -6796,7 +7028,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       expectedCash: preview.expectedCash,
       countedCash,
       cashDifference,
-      note: (data.note || '').trim(),
+      note: trimmedNote,
       closedAt,
       closedBy: userId || null,
       closedByName: currentUserName,
@@ -6804,91 +7036,134 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       reopenedByName: existing?.reopenedByName || null,
       reopenReason: existing?.reopenReason || null,
       reopenHistory: existing?.reopenHistory || [],
-      snapshotJson: { byShippingCompany: preview.byShippingCompany },
+      varianceReason: trimmedVarianceReason,
+      varianceConfirmed: isVarianceConfirmed,
+      varianceConfirmedBy: isVarianceConfirmed ? userId || null : null,
+      varianceConfirmedAt: isVarianceConfirmed ? closedAt : null,
+      snapshotJson: {
+        byShippingCompany: preview.byShippingCompany,
+        varianceReason: trimmedVarianceReason,
+        varianceConfirmed: isVarianceConfirmed,
+        varianceThresholdUsed: varianceGate.threshold,
+      },
     };
+
+    const auditAction = wasReopened ? 'RECLOSE_DAY' : 'CLOSE_DAY';
+    const auditDetails = wasReopened
+      ? `إعادة إقفال يوم ${record.closeDate} بواسطة ${currentUserName} في ${closedAt} — المعدود: ${existing?.countedCash ?? 0} ← ${record.countedCash} (الفارق: ${existing?.cashDifference ?? 0} ← ${record.cashDifference}) — الملاحظة: "${existing?.note || ''}" ← "${record.note || ''}"${trimmedVarianceReason ? ` — سبب الفارق: ${trimmedVarianceReason}` : ''}`
+      : `إقفال يوم ${record.closeDate} — المبيعات ${record.grossSales}، النقدية المعدودة ${record.countedCash}، الفارق ${record.cashDifference}${trimmedVarianceReason ? ` — سبب الفارق: ${trimmedVarianceReason}` : ''}`;
 
     if (!supabase) {
       setDailyCloses((prev) => [
         record,
         ...prev.filter((d) => d.closeDate !== data.closeDate),
       ]);
-      pushLocalAudit(
-        'CLOSE_DAY',
-        'daily_closes',
-        `إقفال يوم ${data.closeDate} — المتوقع ${preview.expectedCash} والمعدود ${countedCash} (الفارق: ${cashDifference})`
+      pushLocalAudit(auditAction, 'daily_closes', auditDetails);
+      successToast(
+        wasReopened
+          ? `تم تعديل وإعادة إقفال يوم ${data.closeDate} وتوثيق القيم القديمة والجديدة`
+          : `تم إقفال يوم ${data.closeDate} وحفظ اللقطة بنجاح`
       );
-      successToast(`تم إقفال يوم ${data.closeDate} وحفظ اللقطة بنجاح`);
       return { ok: true };
     }
 
     const prevCloses = dailyCloses;
     setDailyCloses((prev) => [record, ...prev.filter((d) => d.closeDate !== data.closeDate)]);
 
-    const res = await runSupabaseWrite(`إقفال يوم ${data.closeDate}`, async (sb, sId, uId) => {
-      const dbPayload = {
-        shop_id: sId,
-        close_date: record.closeDate,
-        status: 'closed',
-        order_count: record.orderCount,
-        gross_sales: record.grossSales,
-        returns_and_cancellations: record.returnsAndCancellations,
-        shipping_cash_collected: record.shippingCashCollected,
-        shipping_settlements_received: record.shippingSettlementsReceived,
-        shipping_settlements_cash: record.shippingSettlementsCash,
-        direct_cash_collected: record.directCashCollected,
-        transfers_total: record.transfersTotal,
-        expenses_paid: record.expensesPaid,
-        expenses_paid_cash: record.expensesPaidCash,
-        supplier_payments: record.supplierPayments,
-        supplier_payments_cash: record.supplierPaymentsCash,
-        employee_advances: record.employeeAdvances,
-        cash_returns: record.cashReturns,
-        expected_cash: record.expectedCash,
-        counted_cash: record.countedCash,
-        cash_difference: record.cashDifference,
-        note: record.note || null,
-        snapshot_json: record.snapshotJson || {},
-        closed_at: closedAt,
-        closed_by: uId,
-        closed_by_name: currentUserName,
-        updated_at: closedAt,
-      };
-      if (existing) {
+    const res = await runSupabaseWrite(
+      wasReopened ? `إعادة إقفال يوم ${data.closeDate}` : `إقفال يوم ${data.closeDate}`,
+      async (sb, sId, uId) => {
+        const dbPayload = {
+          shop_id: sId,
+          close_date: record.closeDate,
+          status: 'closed',
+          order_count: record.orderCount,
+          gross_sales: record.grossSales,
+          returns_and_cancellations: record.returnsAndCancellations,
+          shipping_cash_collected: record.shippingCashCollected,
+          shipping_settlements_received: record.shippingSettlementsReceived,
+          shipping_settlements_cash: record.shippingSettlementsCash,
+          direct_cash_collected: record.directCashCollected,
+          transfers_total: record.transfersTotal,
+          expenses_paid: record.expensesPaid,
+          expenses_paid_cash: record.expensesPaidCash,
+          supplier_payments: record.supplierPayments,
+          supplier_payments_cash: record.supplierPaymentsCash,
+          employee_advances: record.employeeAdvances,
+          cash_returns: record.cashReturns,
+          expected_cash: record.expectedCash,
+          counted_cash: record.countedCash,
+          cash_difference: record.cashDifference,
+          note: record.note || null,
+          variance_reason: record.varianceReason || null,
+          variance_confirmed: Boolean(record.varianceConfirmed),
+          variance_confirmed_by: isVarianceConfirmed ? uId : null,
+          variance_confirmed_at: isVarianceConfirmed ? closedAt : null,
+          snapshot_json: record.snapshotJson || {},
+          closed_at: closedAt,
+          closed_by: uId,
+          closed_by_name: currentUserName,
+          updated_at: closedAt,
+        };
+        if (existing) {
+          assertSupabaseOk(
+            await sb.from('daily_closes').update(dbPayload).eq('id', existing.id).eq('shop_id', sId),
+            'تحديث إقفال اليوم'
+          );
+        } else {
+          assertSupabaseOk(
+            await sb.from('daily_closes').insert({ id: recordId, ...dbPayload }),
+            'حفظ إقفال اليوم'
+          );
+        }
         assertSupabaseOk(
-          await sb.from('daily_closes').update(dbPayload).eq('id', existing.id).eq('shop_id', sId),
-          'تحديث إقفال اليوم'
-        );
-      } else {
-        assertSupabaseOk(
-          await sb.from('daily_closes').insert({ id: recordId, ...dbPayload }),
-          'حفظ إقفال اليوم'
+          await sb.from('audit_logs').insert({
+            shop_id: sId,
+            table_name: 'daily_closes',
+            record_id: recordId,
+            action: auditAction,
+            old_data: existing
+              ? {
+                  status: existing.status,
+                  counted_cash: existing.countedCash,
+                  cash_difference: existing.cashDifference,
+                  note: existing.note,
+                  variance_reason: existing.varianceReason || null,
+                }
+              : null,
+            new_data: {
+              status: 'closed',
+              close_date: record.closeDate,
+              counted_cash: record.countedCash,
+              cash_difference: record.cashDifference,
+              note: record.note,
+              variance_reason: record.varianceReason || null,
+              variance_confirmed: Boolean(record.varianceConfirmed),
+              closed_at: closedAt,
+              closed_by: uId,
+              closed_by_name: currentUserName,
+              details: auditDetails,
+            },
+            changed_by: uId,
+            actor_name: currentUserName,
+            actor_role: userRole,
+          }),
+          'توثيق سجل تدقيق الإقفال اليومي'
         );
       }
-      await insertAuditRow(
-        sb,
-        sId,
-        uId,
-        'CLOSE_DAY',
-        'daily_closes',
-        `إقفال يوم ${record.closeDate} — المبيعات ${record.grossSales}، النقدية المعدودة ${record.countedCash}، الفارق ${record.cashDifference}`,
-        recordId
-      );
-    });
+    );
     if (!res.ok) setDailyCloses(prevCloses);
     return res;
   };
 
-  // إعادة فتح يوم مغلق (للمالك Admin دائماً، أو لصلاحية closing.manage ليوم اليوم مع سبب مسجل)
+  // إعادة فتح يوم مغلق (لأي مستخدم يملك صلاحية closing.manage أو Admin، بشرط أن يكون الشهر مفتوحاً)
   const reopenClosedDay = async (data: {
     closeDate: string;
     reason: string;
   }): Promise<ActionResult> => {
-    const isReopeningToday = data.closeDate === getTodayDateKey();
-    const allowed = userRole === 'admin' || (isReopeningToday && can('closing.manage'));
+    const allowed = userRole === 'admin' || can('closing.manage');
     if (!allowed) {
-      const msg = isReopeningToday
-        ? 'ليس لديك صلاحية إعادة فتح يوم اليوم.'
-        : 'إعادة فتح يوم تاريخي مغلق متاحة للمالك (Admin) فقط.';
+      const msg = 'ليس لديك صلاحية إعادة فتح الإقفال اليومي (closing.manage).';
       errorToast(msg);
       return { ok: false, error: msg };
     }
@@ -7051,6 +7326,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       employeeTransactions,
       salaryRuns: monthlySalaryRuns,
     });
+
+    if (preview.reopenedDays.length > 0) {
+      const msg = `لا يمكن إقفال شهر ${data.monthKey}: يوجد ${preview.reopenedDays.length} يوم مُعاد فتحه لم يُعد إقفاله بعد (${preview.reopenedDays.join('، ')}).`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
 
     if (!preview.canClose || preview.openDays.length > 0) {
       const msg = `لا يمكن إقفال شهر ${data.monthKey}: يوجد ${preview.openDays.length} يوم مفتوح (${preview.openDays.slice(0, 5).join('، ')}${preview.openDays.length > 5 ? '...' : ''}).`;
@@ -7381,6 +7662,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         userId,
         shopName,
         shopTimezone,
+        closingVarianceThreshold,
+        updateClosingVarianceThreshold,
         ownerName,
         currentUserName,
         userEmail,
@@ -7418,6 +7701,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         physicalCounts,
         drawerSessions,
         activeDrawer,
+        liveExpectedCash,
         auditLogs,
         onlineOrders,
         newOnlineOrdersCount,

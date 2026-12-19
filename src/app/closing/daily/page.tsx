@@ -21,7 +21,12 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useShop, type DailyCloseRecord } from '@/lib/store/shop-store';
-import { computeDailyClosePreview, getTodayDateKey, round2 } from '@/lib/closing';
+import {
+  computeDailyClosePreview,
+  evaluateClosingVarianceGate,
+  getTodayDateKey,
+  round2,
+} from '@/lib/closing';
 import { formatArabicDate, formatArabicDateTime, formatCurrency, formatNumber } from '@/lib/formatters';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -44,6 +49,7 @@ export default function DailyClosePage() {
     dailyCloses,
     monthlyCloses,
     closingAdjustments,
+    closingVarianceThreshold,
     addShippingSettlement,
     closeDay,
     reopenClosedDay,
@@ -60,6 +66,9 @@ export default function DailyClosePage() {
   const [selectedDate, setSelectedDate] = useState<string>(() => getTodayDateKey(shopTimezone));
   const [countedCashInput, setCountedCashInput] = useState<string>('');
   const [closeNote, setCloseNote] = useState<string>('');
+  const [varianceReason, setVarianceReason] = useState<string>('');
+  const [varianceConfirmed, setVarianceConfirmed] = useState<boolean>(false);
+  const [closeFormError, setCloseFormError] = useState<string | null>(null);
   const [closeSaveState, setCloseSaveState] = useState<SaveButtonState>('idle');
   const closeLockRef = useRef(false);
 
@@ -71,7 +80,7 @@ export default function DailyClosePage() {
   const [settlementNote, setSettlementNote] = useState('');
   const [settlementSaveState, setSettlementSaveState] = useState<SaveButtonState>('idle');
 
-  // نافذة إعادة فتح اليوم (للمالك فقط + سبب إلزامي)
+  // نافذة إعادة فتح اليوم (لصلاحية closing.manage أو المالك + سبب إلزامي)
   const [isReopenOpen, setIsReopenOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState('');
   const [reopenError, setReopenError] = useState<string | null>(null);
@@ -94,15 +103,25 @@ export default function DailyClosePage() {
     }
   }, []);
 
-  // تفريغ حقل النقدية المعدودة عند تغيير اليوم حتى لا يبقى رقم قديم ويُجبر المستخدم على العد اليدوي
-  useEffect(() => {
-    setCountedCashInput('');
-  }, [selectedDate]);
-
   const existingClose: DailyCloseRecord | null = useMemo(
     () => dailyCloses.find((d) => d.closeDate === selectedDate) || null,
     [dailyCloses, selectedDate]
   );
+
+  // عند اختيار يوم معاد فتحه نعبئ القيم السابقة للتعديل؛ وعند اختيار يوم جديد نفرغ الحقل للعد اليدوي
+  useEffect(() => {
+    setCloseFormError(null);
+    setVarianceConfirmed(false);
+    if (existingClose && existingClose.status === 'reopened') {
+      setCountedCashInput(String(existingClose.countedCash));
+      setCloseNote(existingClose.note || '');
+      setVarianceReason(existingClose.varianceReason || '');
+    } else {
+      setCountedCashInput('');
+      setCloseNote('');
+      setVarianceReason('');
+    }
+  }, [selectedDate, existingClose?.id, existingClose?.status]);
 
   const isClosed = existingClose?.status === 'closed';
   const monthKey = selectedDate.slice(0, 7);
@@ -194,6 +213,22 @@ export default function DailyClosePage() {
 
   const isShortCash = cashDifference !== null && cashDifference < 0;
   const isOverCash = cashDifference !== null && cashDifference > 0;
+  const varianceGate =
+    !isClosed && cashDifference !== null
+      ? evaluateClosingVarianceGate({
+          cashDifference,
+          threshold: closingVarianceThreshold,
+          varianceReason,
+          varianceConfirmed,
+        })
+      : {
+          allowed: true,
+          requiresConfirmation: false,
+          direction: 'exact' as const,
+          absVariance: 0,
+          threshold: closingVarianceThreshold,
+          error: null,
+        };
 
   const dayAdjustments = useMemo(
     () =>
@@ -210,13 +245,18 @@ export default function DailyClosePage() {
   const handleCloseDay = async (e: React.FormEvent) => {
     e.preventDefault();
     if (closeLockRef.current || !canManage || isClosed || isMonthClosed) return;
+    setCloseFormError(null);
     if (countedCashInput.trim() === '') {
-      alert('يجب إدخال النقدية المعدودة فعلياً يدوياً قبل اعتماد الإقفال.');
+      setCloseFormError('يجب إدخال النقدية المعدودة فعلياً يدوياً قبل اعتماد الإقفال.');
       return;
     }
     const counted = parseFloat(countedCashInput);
     if (!Number.isFinite(counted) || counted < 0) {
-      alert('أدخل النقدية المعدودة فعلياً (رقم صحيح 0 أو أكثر).');
+      setCloseFormError('أدخل النقدية المعدودة فعلياً (رقم صحيح 0 أو أكثر).');
+      return;
+    }
+    if (!varianceGate.allowed) {
+      setCloseFormError(varianceGate.error || 'يجب تأكيد الفارق وكتابة السبب قبل الإقفال.');
       return;
     }
     closeLockRef.current = true;
@@ -225,10 +265,13 @@ export default function DailyClosePage() {
       closeDate: selectedDate,
       countedCash: counted,
       note: closeNote,
+      varianceReason,
+      varianceConfirmed,
     });
     if (!res.ok) {
       setCloseSaveState('idle');
       closeLockRef.current = false;
+      setCloseFormError(res.error || 'تعذر حفظ إقفال اليوم.');
       return;
     }
     setCloseSaveState('saved');
@@ -236,6 +279,8 @@ export default function DailyClosePage() {
       setCloseSaveState('idle');
       closeLockRef.current = false;
       setCloseNote('');
+      setVarianceReason('');
+      setVarianceConfirmed(false);
     }, 450);
   };
 
@@ -371,7 +416,7 @@ export default function DailyClosePage() {
           const todayKey = getTodayDateKey(shopTimezone);
           const isSelectedToday = selectedDate === todayKey;
           const isTodayClosed = dailyCloses.some((d) => d.closeDate === todayKey && d.status === 'closed');
-          const canReopenThisDay = (isOwner || (isSelectedToday && canManage)) && !isMonthClosed;
+          const canReopenThisDay = (isOwner || canManage) && !isMonthClosed;
           return (
             <div className="p-4 rounded-card bg-success-bg border border-success-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div className="flex items-start gap-2.5">
@@ -383,8 +428,8 @@ export default function DailyClosePage() {
                   <p className="text-ink">
                     أُقفل في {formatArabicDateTime(existingClose.closedAt)} بواسطة {existingClose.closedByName || 'الإدارة'}.{' '}
                     {isSelectedToday
-                      ? 'لاستكمال عمليات جديدة على تاريخ اليوم، اضغط «إعادة فتح اليوم» مع تسجيل السبب.'
-                      : 'التعديلات التاريخية محمية؛ يمكنك إعادة فتح اليوم من حساب المالك أو تسجيل قيد تصحيح في يوم مفتوح.'}
+                      ? 'لاستكمال عمليات جديدة أو تصحيح العدّ الفعلي، اضغط «إعادة فتح اليوم» مع تسجيل السبب.'
+                      : 'يمكن لمن يملك صلاحية إدارة الإقفال (closing.manage) إعادة فتح اليوم لتصحيح العدّ الفعلي والملاحظات مع تسجيل السبب والتدقيق، أو تسجيل قيد تصحيح بتاريخ اليوم.'}
                   </p>
                 </div>
               </div>
@@ -409,7 +454,7 @@ export default function DailyClosePage() {
                     }}
                   >
                     <Unlock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
-                    <span>{isSelectedToday ? 'إعادة فتح اليوم' : 'إعادة فتح (للمالك فقط)'}</span>
+                    <span>{isSelectedToday ? 'إعادة فتح اليوم' : 'إعادة فتح وتعديل'}</span>
                   </Button>
                 )}
               </div>
@@ -728,9 +773,64 @@ export default function DailyClosePage() {
                   </div>
                   {isShortCash && (
                     <p className="text-[11px] font-semibold">
-                      النقدية المعدودة أقل من المتوقع بمقدار {formatCurrency(Math.abs(cashDifference))}. يُرجى كتابة سبب العجز في الملاحظات قبل الإقفال.
+                      النقدية المعدودة أقل من المتوقع بمقدار {formatCurrency(Math.abs(cashDifference))}.
                     </p>
                   )}
+                  {isOverCash && (
+                    <p className="text-[11px] font-semibold">
+                      النقدية المعدودة أعلى من المتوقع بمقدار {formatCurrency(Math.abs(cashDifference))}.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {!isClosed && varianceGate.requiresConfirmation && (
+                <div className="p-3.5 rounded-control bg-danger-bg border-2 border-danger-border space-y-3 text-danger-text">
+                  <div className="flex items-start gap-2 text-xs font-black">
+                    <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>
+                      تأكيد إلزامي: يوجد {varianceGate.direction === 'overage' ? 'زيادة' : 'عجز'} بقيمة{' '}
+                      {formatCurrency(varianceGate.absVariance)} يتجاوز الحد المسموح (
+                      {formatCurrency(varianceGate.threshold)}).
+                    </span>
+                  </div>
+                  <div>
+                    <label className="text-xs font-bold block mb-1">
+                      سبب {varianceGate.direction === 'overage' ? 'الزيادة' : 'العجز'} (إلزامي) *
+                    </label>
+                    <textarea
+                      rows={2}
+                      required
+                      value={varianceReason}
+                      onChange={(e) => setVarianceReason(e.target.value)}
+                      placeholder="اشرح سبب هذا الفارق بالتفصيل ليُحفظ في سجل الإقفال..."
+                      className="w-full p-2.5 text-xs border border-danger-border bg-surface text-ink-strong placeholder:text-ink-muted rounded-control focus:outline-none focus:border-danger"
+                    />
+                  </div>
+                  <label className="flex items-start gap-2 text-xs font-bold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={varianceConfirmed}
+                      onChange={(e) => setVarianceConfirmed(e.target.checked)}
+                      className="w-4 h-4 mt-0.5 accent-danger cursor-pointer shrink-0"
+                    />
+                    <span>
+                      أؤكد مراجعة النقدية المعدودة يدوياً وأتحمل مسؤولية اعتماد هذا الفارق وتوثيق سببه.
+                    </span>
+                  </label>
+                </div>
+              )}
+
+              {isClosed && existingClose?.varianceReason && (
+                <div className="p-3 rounded-control bg-warning-bg border border-warning-border text-xs space-y-1">
+                  <span className="font-black text-warning block">سبب الفارق المعتمد:</span>
+                  <p className="text-ink">{existingClose.varianceReason}</p>
+                </div>
+              )}
+
+              {closeFormError && (
+                <div role="alert" className="p-3 rounded-control bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
+                  {closeFormError}
                 </div>
               )}
 
@@ -745,7 +845,7 @@ export default function DailyClosePage() {
                     rows={3}
                     value={closeNote}
                     onChange={(e) => setCloseNote(e.target.value)}
-                    placeholder="ملاحظات عن تسويات الشحن أو سبب الزيادة / العجز..."
+                    placeholder="ملاحظات عن تسويات الشحن أو أي تفاصيل إضافية..."
                     className="w-full p-3 text-xs border border-line bg-surface text-ink-strong placeholder:text-ink-muted rounded-control focus:outline-none focus:border-primary"
                   />
                 )}
@@ -754,14 +854,22 @@ export default function DailyClosePage() {
               {!isClosed && canManage && !isMonthClosed && (
                 <Button
                   type="submit"
-                  variant={isShortCash ? 'danger' : 'primary'}
+                  variant={varianceGate.requiresConfirmation || isShortCash ? 'danger' : 'primary'}
                   size="lg"
                   saveState={closeSaveState}
-                  disabled={!hasCountedInput}
+                  disabled={!hasCountedInput || !varianceGate.allowed}
                   className="w-full font-bold"
                 >
                   <Lock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
-                  <span>{isShortCash ? 'اعتماد إقفال اليوم مع تسجيل العجز' : 'إقفال اليوم وحفظ اللقطة'}</span>
+                  <span>
+                    {existingClose?.status === 'reopened'
+                      ? 'اعتماد التعديل وإعادة إقفال اليوم'
+                      : varianceGate.requiresConfirmation
+                      ? `اعتماد إقفال اليوم مع تسجيل ${varianceGate.direction === 'overage' ? 'الزيادة' : 'العجز'}`
+                      : isShortCash
+                      ? 'اعتماد إقفال اليوم مع تسجيل العجز'
+                      : 'إقفال اليوم وحفظ اللقطة'}
+                  </span>
                 </Button>
               )}
 
@@ -798,18 +906,25 @@ export default function DailyClosePage() {
                   <th className="p-3 text-center">الفارق</th>
                   <th className="p-3 text-center">الحالة</th>
                   <th className="p-3">وقت الإقفال</th>
+                  <th className="p-3 text-center">إجراءات</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-divider">
                 {dailyCloses.map((dc) => {
                   const short = dc.cashDifference < 0;
                   const over = dc.cashDifference > 0;
+                  const rowMonthKey = dc.closeDate.slice(0, 7);
+                  const isRowMonthClosed = monthlyCloses.some(
+                    (m) => m.monthKey === rowMonthKey && m.status === 'closed'
+                  );
+                  const canReopenRow =
+                    dc.status === 'closed' && !isRowMonthClosed && (isOwner || canManage);
+                  const canEditReopenedRow = dc.status === 'reopened' && (isOwner || canManage);
                   return (
                     <tr
                       key={dc.id}
                       onClick={() => {
                         setSelectedDate(dc.closeDate);
-                        setCountedCashInput('');
                       }}
                       className={`cursor-pointer transition-colors ${
                         dc.closeDate === selectedDate
@@ -857,6 +972,56 @@ export default function DailyClosePage() {
                       </td>
                       <td className="p-3 text-ink-muted whitespace-nowrap">
                         {formatArabicDateTime(dc.closedAt)}
+                      </td>
+                      <td className="p-3 text-center whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedDate(dc.closeDate);
+                              if (typeof window !== 'undefined') {
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                              }
+                            }}
+                          >
+                            عرض
+                          </Button>
+                          {canReopenRow && (
+                            <Button
+                              type="button"
+                              variant="danger"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedDate(dc.closeDate);
+                                setReopenError(null);
+                                setReopenReason('');
+                                setIsReopenOpen(true);
+                              }}
+                            >
+                              إعادة فتح وتعديل
+                            </Button>
+                          )}
+                          {canEditReopenedRow && (
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedDate(dc.closeDate);
+                                if (typeof window !== 'undefined') {
+                                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                                }
+                              }}
+                            >
+                              تعديل وإعادة إقفال
+                            </Button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
@@ -944,12 +1109,12 @@ export default function DailyClosePage() {
         </form>
       </Dialog>
 
-      {/* نافذة إعادة فتح اليوم المغلق (للمالك فقط) */}
+      {/* نافذة إعادة فتح اليوم المغلق (لصلاحية closing.manage أو المالك) */}
       <Dialog
         isOpen={isReopenOpen}
         onClose={() => setIsReopenOpen(false)}
-        title={`إعادة فتح يوم ${selectedDate} (صلاحية المالك فقط)`}
-        description="يُوثَّق السبب والتوقيت واسم المالك بشكل دائم في سجل التدقيق وتاريخ إعادة الفتح."
+        title={`إعادة فتح يوم ${selectedDate} للتعديل والمراجعة`}
+        description="يُوثَّق السبب والتوقيت واسم المستخدم بشكل دائم في سجل التدقيق وتاريخ إعادة الفتح، ولن يُسمح بالإقفال الشهري قبل إعادة إقفال اليوم."
         maxWidth="md"
       >
         <form onSubmit={handleReopenSubmit} className="space-y-4">

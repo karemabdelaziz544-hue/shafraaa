@@ -27,7 +27,7 @@ import { Input } from '@/components/ui/input';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { LIST_ITEM_TRANSITION } from '@/lib/motion';
 import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
-import { buildSupplierStatement } from '@/lib/calculations';
+import { buildSupplierStatement, checkNegativeExpectedCashImpact } from '@/lib/calculations';
 import { findDuplicatePhone, validatePhone } from '@/lib/validation';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { getShopTodayDateKey, toShopDateKey } from '@/lib/timezone';
@@ -49,6 +49,7 @@ export default function SuppliersPage() {
     products,
     purchaseInvoices,
     supplierPayments,
+    liveExpectedCash,
     addSupplier,
     addSupplierPayment,
     createPurchaseInvoice,
@@ -90,6 +91,8 @@ export default function SuppliersPage() {
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wallet' | 'instapay' | 'bank'>('cash');
   const [paymentDate, setPaymentDate] = useState(() => getShopTodayDateKey());
   const [paymentNotes, setPaymentNotes] = useState('');
+  const [paymentError, setPaymentError] = useState<string | null>(null);
+  const [purchaseError, setPurchaseError] = useState<string | null>(null);
 
   const [newSupplierData, setNewSupplierData] = useState({
     name: '',
@@ -224,8 +227,21 @@ export default function SuppliersPage() {
   const handleConfirmSupplierPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSupplier) return;
+    setPaymentError(null);
     const amt = parseFloat(paymentAmount);
     if (!amt || amt <= 0) return;
+
+    if (paymentMethod === 'cash') {
+      const impact = checkNegativeExpectedCashImpact({
+        currentExpectedCash: liveExpectedCash,
+        cashOutflow: amt,
+      });
+      if (impact.willBeNegative && impact.warningMessage) {
+        const confirmed =
+          typeof window === 'undefined' || window.confirm(impact.warningMessage);
+        if (!confirmed) return;
+      }
+    }
 
     const res = await addSupplierPayment({
       supplierId: selectedSupplier.id,
@@ -236,30 +252,32 @@ export default function SuppliersPage() {
     });
 
     if (!res.ok) {
-      alert(res.error || 'تعذر تسجيل الدفعة للمورد في قاعدة البيانات');
+      setPaymentError(res.error || 'تعذر تسجيل الدفعة للمورد في قاعدة البيانات');
       return;
     }
 
     setIsPaymentModalOpen(false);
     setPaymentAmount('');
     setPaymentNotes('');
+    setPaymentError(null);
     setPaymentDate(getShopTodayDateKey());
   };
 
   const handleCreatePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedSupplier || purchaseLockRef.current) return;
+    setPurchaseError(null);
 
     const validItems = purchaseData.items.filter(
       (i) => (i.productId || i.productName.trim()) && i.quantity > 0
     );
     if (validItems.length === 0) {
-      alert('يرجى إضافة صنف واحد على الأقل بالفاتورة مع تحديد الكمية والتكلفة.');
+      setPurchaseError('يرجى إضافة صنف واحد على الأقل بالفاتورة مع تحديد الكمية والتكلفة.');
       return;
     }
 
     if (purchaseData.paymentMethod !== 'credit' && purchaseData.paidAmountInput.trim() === '') {
-      alert('يرجى إدخال المبلغ المسدد فعلياً (أو اضغط «سداد كامل» / «آجل (0)»).');
+      setPurchaseError('يرجى إدخال المبلغ المسدد فعلياً (أو اضغط «سداد كامل» / «آجل (0)»).');
       return;
     }
 
@@ -268,8 +286,20 @@ export default function SuppliersPage() {
         ? 0
         : parseFloat(purchaseData.paidAmountInput);
     if (!Number.isFinite(parsedPaid) || parsedPaid < 0) {
-      alert('أدخل مبلغاً مسدداً صحيحاً (0 أو أكثر).');
+      setPurchaseError('أدخل مبلغاً مسدداً صحيحاً (0 أو أكثر).');
       return;
+    }
+
+    if (purchaseData.paymentMethod === 'cash' && parsedPaid > 0) {
+      const impact = checkNegativeExpectedCashImpact({
+        currentExpectedCash: liveExpectedCash,
+        cashOutflow: parsedPaid,
+      });
+      if (impact.willBeNegative && impact.warningMessage) {
+        const confirmed =
+          typeof window === 'undefined' || window.confirm(impact.warningMessage);
+        if (!confirmed) return;
+      }
     }
 
     purchaseLockRef.current = true;
@@ -294,6 +324,7 @@ export default function SuppliersPage() {
     if (!res.ok) {
       setPurchaseSaveState('idle');
       purchaseLockRef.current = false;
+      setPurchaseError(res.error || 'تعذر حفظ فاتورة الشراء في قاعدة البيانات.');
       return;
     }
 
@@ -314,6 +345,7 @@ export default function SuppliersPage() {
 
   const openPurchaseModal = (s: Supplier) => {
     setSelectedSupplier(s);
+    setPurchaseError(null);
     setPurchaseData({
       items: [{ isNew: false, productId: '', productName: '', quantity: 1, unitCost: 0, salePrice: 0 }],
       paymentMethod: 'cash',
@@ -326,6 +358,7 @@ export default function SuppliersPage() {
 
   const openPaymentModal = (s: Supplier) => {
     setSelectedSupplier(s);
+    setPaymentError(null);
     setPaymentAmount(s.owedBalance > 0 ? String(s.owedBalance) : '');
     setPaymentDate(getShopTodayDateKey());
     setPaymentNotes('');
@@ -1136,6 +1169,25 @@ export default function SuppliersPage() {
               </div>
             </div>
 
+            {purchaseData.paymentMethod === 'cash' && effectivePaidAmount > 0 && (() => {
+              const purCashImpact = checkNegativeExpectedCashImpact({
+                currentExpectedCash: liveExpectedCash,
+                cashOutflow: effectivePaidAmount,
+              });
+              if (!purCashImpact.willBeNegative || !purCashImpact.warningMessage) return null;
+              return (
+                <div role="alert" className="p-3 rounded-xl bg-warning-bg border border-warning-border text-warning text-xs font-bold">
+                  {purCashImpact.warningMessage}
+                </div>
+              );
+            })()}
+
+            {purchaseError && (
+              <div role="alert" className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
+                {purchaseError}
+              </div>
+            )}
+
             <Button type="submit" size="xl" variant="primary" saveState={purchaseSaveState} savedText="تم التوريد والحفظ" className="w-full font-bold shadow-accent">
               تأكيد وتوريد البضاعة للمخزن وحفظ الفاتورة
             </Button>
@@ -1212,6 +1264,25 @@ export default function SuppliersPage() {
                 className="w-full h-10 px-3 text-xs border border-line bg-surface text-ink-strong placeholder:text-ink-muted rounded-xl focus:outline-none focus:border-flame"
               />
             </div>
+
+            {paymentMethod === 'cash' && (parseFloat(paymentAmount) || 0) > 0 && (() => {
+              const payCashImpact = checkNegativeExpectedCashImpact({
+                currentExpectedCash: liveExpectedCash,
+                cashOutflow: parseFloat(paymentAmount) || 0,
+              });
+              if (!payCashImpact.willBeNegative || !payCashImpact.warningMessage) return null;
+              return (
+                <div role="alert" className="p-3 rounded-xl bg-warning-bg border border-warning-border text-warning text-xs font-bold">
+                  {payCashImpact.warningMessage}
+                </div>
+              );
+            })()}
+
+            {paymentError && (
+              <div role="alert" className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
+                {paymentError}
+              </div>
+            )}
 
             <Button type="submit" size="lg" variant="danger" className="w-full font-bold">
               تأكيد صرف وحفظ السداد في كشف الحساب

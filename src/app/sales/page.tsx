@@ -14,7 +14,12 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { useShop, SaleInvoice, SaleInvoiceItem } from '@/lib/store/shop-store';
-import { validateSaleReturnRequest, calculateReturnableLineState } from '@/lib/calculations';
+import {
+  validateSaleReturnRequest,
+  calculateReturnableLineState,
+  checkNegativeExpectedCashImpact,
+  computeNetInvoiceGrossProfit,
+} from '@/lib/calculations';
 import { Button, SaveButtonState } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -42,7 +47,7 @@ function getInvoiceStatusBadge(status: SaleInvoice['status']) {
 }
 
 export default function SalesHistoryPage() {
-  const { products, salesInvoices, salesReturns, ownerName, shopName, createSaleReturn, can, isInitialLoading } = useShop();
+  const { products, salesInvoices, salesReturns, ownerName, shopName, liveExpectedCash, createSaleReturn, can, isInitialLoading } = useShop();
 
   const getProductUnit = (productId: string) =>
     products.find((p) => p.id === productId)?.unit?.trim() || 'قطعة';
@@ -121,6 +126,16 @@ export default function SalesHistoryPage() {
   };
 
   const parsedReturnQty = returnItem ? parseFloat(returnItem.quantityInput) || 0 : 0;
+  const projectedRefundAmount = returnItem
+    ? Number((Math.max(0, parsedReturnQty) * returnItem.unitPrice).toFixed(2))
+    : 0;
+  const cashReturnImpact =
+    returnItem && returnItem.refundMethod === 'cash'
+      ? checkNegativeExpectedCashImpact({
+          currentExpectedCash: liveExpectedCash,
+          cashOutflow: projectedRefundAmount,
+        })
+      : null;
   const liveReturnValidation = returnItem
     ? validateSaleReturnRequest({
         soldQuantity: returnItem.soldQty,
@@ -143,8 +158,21 @@ export default function SalesHistoryPage() {
       return;
     }
 
-    returnLockRef.current = true;
     const refundAmount = Number((parsedReturnQty * returnItem.unitPrice).toFixed(2));
+    if (returnItem.refundMethod === 'cash') {
+      const impact = checkNegativeExpectedCashImpact({
+        currentExpectedCash: liveExpectedCash,
+        cashOutflow: refundAmount,
+      });
+      if (impact.willBeNegative && impact.warningMessage) {
+        const confirmed =
+          typeof window === 'undefined' || window.confirm(impact.warningMessage);
+        if (!confirmed) {
+          return;
+        }
+      }
+    }
+    returnLockRef.current = true;
     setReturnSaveState('saving');
     const res = await createSaleReturn({
       invoiceId: returnItem.invoiceId,
@@ -286,12 +314,32 @@ export default function SalesHistoryPage() {
                           <span className="font-bold text-success">خالص</span>
                         )}
                       </div>
-                      {can('finance.view_cost_profit') && (
-                        <div className="col-span-2 pt-1 border-t border-divider flex items-center justify-between">
-                          <span className="text-ink-muted text-[11px]">مجمل الربح</span>
-                          <span className="font-mono font-black text-success">{formatCurrency(inv.grossProfit)}</span>
-                        </div>
-                      )}
+                      {can('finance.view_cost_profit') && (() => {
+                        const profitInfo = computeNetInvoiceGrossProfit(inv, salesReturns);
+                        return (
+                          <div className="col-span-2 pt-1 border-t border-divider flex items-center justify-between gap-2">
+                            <span className="text-ink-muted text-[11px]">مجمل الربح</span>
+                            <div className="text-left">
+                              <span
+                                className={`font-mono font-black ${
+                                  profitInfo.netGrossProfit < 0
+                                    ? 'text-danger-text'
+                                    : profitInfo.netGrossProfit === 0
+                                    ? 'text-ink-muted'
+                                    : 'text-success'
+                                }`}
+                              >
+                                {formatCurrency(profitInfo.netGrossProfit)}
+                              </span>
+                              {profitInfo.hasReturns && (
+                                <span className="block text-[10px] text-ink-muted font-mono">
+                                  قبل المرتجع: {formatCurrency(profitInfo.originalGrossProfit)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="flex items-center justify-end gap-2">
@@ -368,11 +416,29 @@ export default function SalesHistoryPage() {
                         <td className="p-3 sm:p-4 font-black text-ink-kpi">
                           {formatCurrency(inv.totalAmount)}
                         </td>
-                        {can('finance.view_cost_profit') && (
-                          <td className="p-3 sm:p-4 font-black text-success">
-                            {formatCurrency(inv.grossProfit)}
-                          </td>
-                        )}
+                        {can('finance.view_cost_profit') && (() => {
+                          const profitInfo = computeNetInvoiceGrossProfit(inv, salesReturns);
+                          return (
+                            <td className="p-3 sm:p-4 font-black">
+                              <span
+                                className={`font-mono ${
+                                  profitInfo.netGrossProfit < 0
+                                    ? 'text-danger-text'
+                                    : profitInfo.netGrossProfit === 0
+                                    ? 'text-ink-muted'
+                                    : 'text-success'
+                                }`}
+                              >
+                                {formatCurrency(profitInfo.netGrossProfit)}
+                              </span>
+                              {profitInfo.hasReturns && (
+                                <span className="block text-[10px] font-normal text-ink-muted font-mono">
+                                  قبل المرتجع: {formatCurrency(profitInfo.originalGrossProfit)}
+                                </span>
+                              )}
+                            </td>
+                          );
+                        })()}
                         <td className="p-3 sm:p-4 font-bold">
                           {inv.remainingAmount > 0 ? (
                             <span className="text-danger-text">{formatCurrency(inv.remainingAmount)}</span>
@@ -432,6 +498,25 @@ export default function SalesHistoryPage() {
                 <span className="text-ink-muted block">الإجمالي:</span>
                 <p className="font-bold text-truffle dark:text-flame mt-0.5">{formatCurrency(selectedInvoice.totalAmount)}</p>
               </div>
+              {can('finance.view_cost_profit') && (() => {
+                const detailProfit = computeNetInvoiceGrossProfit(selectedInvoice, salesReturns);
+                return (
+                  <div>
+                    <span className="text-ink-muted block">صافي مجمل الربح:</span>
+                    <p
+                      className={`font-bold font-mono mt-0.5 ${
+                        detailProfit.netGrossProfit < 0
+                          ? 'text-danger-text'
+                          : detailProfit.netGrossProfit === 0
+                          ? 'text-ink-muted'
+                          : 'text-success'
+                      }`}
+                    >
+                      {formatCurrency(detailProfit.netGrossProfit)}
+                    </p>
+                  </div>
+                );
+              })()}
               <div>
                 <span className="text-ink-muted block">المتبقي (آجل):</span>
                 <p className={`font-bold mt-0.5 ${selectedInvoice.remainingAmount > 0 ? 'text-danger-text' : 'text-success'}`}>
@@ -650,6 +735,16 @@ export default function SalesHistoryPage() {
                 {formatCurrency(Math.max(0, parsedReturnQty * returnItem.unitPrice))}
               </span>
             </div>
+
+            {cashReturnImpact?.willBeNegative && cashReturnImpact.warningMessage && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-warning-bg border border-warning-border text-warning text-xs font-bold flex items-start gap-2"
+              >
+                <AlertCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{cashReturnImpact.warningMessage}</span>
+              </div>
+            )}
 
             <div className="flex flex-col sm:flex-row gap-2">
               <Button

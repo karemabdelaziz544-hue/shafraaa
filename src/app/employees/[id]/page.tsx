@@ -27,6 +27,7 @@ import {
   type EmployeeTransactionType,
 } from '@/lib/payroll';
 import { formatArabicDate, formatCurrency } from '@/lib/formatters';
+import { checkNegativeExpectedCashImpact } from '@/lib/calculations';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button, type SaveButtonState } from '@/components/ui/button';
@@ -51,6 +52,7 @@ export default function EmployeeDetailPage() {
     updateEmployee,
     addEmployeeTransaction,
     deleteEmployeeTransaction,
+    liveExpectedCash,
     can,
     isInitialLoading,
     shopTimezone,
@@ -137,6 +139,15 @@ export default function EmployeeDetailPage() {
     return projectRemainingDueAfterTransaction(targetMonthSummary.remainingDue, txType, parsedTxAmount);
   }, [targetMonthSummary, txType, parsedTxAmount]);
 
+  const isCashPayoutTx = txType === 'advance' || txType === 'expense' || txType === 'salary_payment';
+  const drawerCashImpact =
+    isCashPayoutTx && parsedTxAmount > 0
+      ? checkNegativeExpectedCashImpact({
+          currentExpectedCash: liveExpectedCash,
+          cashOutflow: parsedTxAmount,
+        })
+      : null;
+
   if (isInitialLoading) {
     return <TablePageSkeleton columns={5} rows={5} />;
   }
@@ -194,6 +205,12 @@ export default function EmployeeDetailPage() {
     if (projection.willBeNegative && !confirmNegative) {
       setTxError('يرجى تأكيد الموافقة على التحذير قبل تسجيل حركة تجعل المتبقي المستحق سالباً.');
       return;
+    }
+
+    if (drawerCashImpact?.willBeNegative && drawerCashImpact.warningMessage) {
+      const confirmed =
+        typeof window === 'undefined' || window.confirm(drawerCashImpact.warningMessage);
+      if (!confirmed) return;
     }
 
     txLockRef.current = true;
@@ -648,6 +665,13 @@ export default function EmployeeDetailPage() {
                   </label>
                 </div>
               )}
+            </div>
+          )}
+
+          {drawerCashImpact?.willBeNegative && drawerCashImpact.warningMessage && (
+            <div role="alert" className="p-3 rounded-control bg-warning-bg border border-warning-border text-warning text-xs font-bold flex items-start gap-2">
+              <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{drawerCashImpact.warningMessage}</span>
             </div>
           )}
 

@@ -635,3 +635,243 @@ export function buildSupplierStatement(params: {
     entries,
   };
 }
+
+const roundMoney2 = (n: number): number =>
+  Number((Number.isFinite(n) ? n : 0).toFixed(2));
+
+export function formatSalesInvoiceNumber(year: number, seq: number): string {
+  const safeYear = Math.trunc(year);
+  const safeSeq = Math.max(1, Math.trunc(seq));
+  return `INV-${safeYear}-${String(safeSeq).padStart(5, '0')}`;
+}
+
+export function parseSalesInvoiceSequence(invoiceNumber: string, year: number): number | null {
+  const regex = new RegExp(`^INV-${Math.trunc(year)}-(\\d+)$`);
+  const match = String(invoiceNumber || '').trim().match(regex);
+  if (!match) return null;
+  const parsed = Number.parseInt(match[1], 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+export function computeNextLocalSalesInvoiceNumber(
+  existingNumbers: string[],
+  year: number,
+  lastIssuedSeq: number = 0
+): { invoiceNumber: string; seq: number } {
+  let maxExisting = 0;
+  for (const num of existingNumbers) {
+    const seq = parseSalesInvoiceSequence(num, year);
+    if (seq !== null && seq > maxExisting) {
+      maxExisting = seq;
+    }
+  }
+  const safeLastIssued = Number.isFinite(lastIssuedSeq) && lastIssuedSeq > 0 ? Math.trunc(lastIssuedSeq) : 0;
+  const nextSeq = Math.max(maxExisting, safeLastIssued) + 1;
+  return {
+    invoiceNumber: formatSalesInvoiceNumber(year, nextSeq),
+    seq: nextSeq,
+  };
+}
+
+export interface NegativeExpectedCashImpact {
+  willBeNegative: boolean;
+  currentExpectedCash: number;
+  projectedExpectedCash: number;
+  deficitAmount: number;
+  warningMessage: string | null;
+}
+
+export function checkNegativeExpectedCashImpact(params: {
+  currentExpectedCash: number;
+  cashOutflow: number;
+}): NegativeExpectedCashImpact {
+  const currentExpectedCash = roundMoney2(Number(params.currentExpectedCash || 0));
+  const cashOutflow = roundMoney2(Math.max(0, Number(params.cashOutflow || 0)));
+  const projectedExpectedCash = roundMoney2(currentExpectedCash - cashOutflow);
+
+  if (cashOutflow > 0 && projectedExpectedCash < 0) {
+    const deficitAmount = roundMoney2(Math.abs(projectedExpectedCash));
+    return {
+      willBeNegative: true,
+      currentExpectedCash,
+      projectedExpectedCash,
+      deficitAmount,
+      warningMessage: `تحذير: هذه العملية النقدية بقيمة ${cashOutflow.toFixed(2)} ج.م ستخفض النقدية المتوقعة بالدرج من ${currentExpectedCash.toFixed(2)} ج.م إلى ${projectedExpectedCash.toFixed(2)} ج.م (عجز نقدي متوقع قدره ${deficitAmount.toFixed(2)} ج.م). هل تريد المتابعة والتأكيد؟`,
+    };
+  }
+
+  return {
+    willBeNegative: false,
+    currentExpectedCash,
+    projectedExpectedCash,
+    deficitAmount: 0,
+    warningMessage: null,
+  };
+}
+
+export interface StocktakeDriftItem {
+  productId: string;
+  productName: string;
+  baselineStock: number;
+  liveStock: number;
+  countedStock: number;
+  deltaSinceOpen: number;
+}
+
+export function detectStocktakeBalanceDrift(
+  countItems: Array<{
+    productId: string;
+    productName: string;
+    systemStock: number;
+    countedStock: number;
+  }>,
+  liveStockByProductId: Map<string, number>
+): { hasDrift: boolean; driftedItems: StocktakeDriftItem[] } {
+  const driftedItems: StocktakeDriftItem[] = [];
+
+  for (const item of countItems) {
+    const liveStockRaw = liveStockByProductId.get(item.productId);
+    if (liveStockRaw === undefined) continue;
+    const baselineStock = Number(Number(item.systemStock || 0).toFixed(2));
+    const liveStock = Number(Number(liveStockRaw || 0).toFixed(2));
+    const deltaSinceOpen = Number((liveStock - baselineStock).toFixed(2));
+    if (Math.abs(deltaSinceOpen) > 0.0001) {
+      driftedItems.push({
+        productId: item.productId,
+        productName: item.productName,
+        baselineStock,
+        liveStock,
+        countedStock: Number(Number(item.countedStock || 0).toFixed(2)),
+        deltaSinceOpen,
+      });
+    }
+  }
+
+  return {
+    hasDrift: driftedItems.length > 0,
+    driftedItems,
+  };
+}
+
+export interface NetInvoiceGrossProfitResult {
+  originalGrossProfit: number;
+  returnedProfitImpact: number;
+  netGrossProfit: number;
+  returnedAmount: number;
+  hasReturns: boolean;
+}
+
+export function computeNetInvoiceGrossProfit(
+  invoice: {
+    id: string;
+    status: string;
+    grossProfit: number;
+    items: Array<{
+      id?: string;
+      productId: string;
+      quantity: number;
+      returnedQuantity?: number;
+      unitPrice: number;
+      unitCost: number;
+      lineTotal: number;
+    }>;
+  },
+  salesReturns: Array<{
+    invoiceId?: string | null;
+    refundAmount: number;
+    items: Array<{
+      invoiceItemId?: string | null;
+      productId: string;
+      quantity: number;
+      unitCost?: number;
+    }>;
+  }> = []
+): NetInvoiceGrossProfitResult {
+  const originalGrossProfit = roundMoney2(Number(invoice.grossProfit || 0));
+
+  if (invoice.status === 'cancelled') {
+    return {
+      originalGrossProfit,
+      returnedProfitImpact: originalGrossProfit,
+      netGrossProfit: 0,
+      returnedAmount: 0,
+      hasReturns: false,
+    };
+  }
+
+  const linkedReturns = (salesReturns || []).filter((r) => r.invoiceId === invoice.id);
+  const allItemsFullyReturned =
+    invoice.items.length > 0 &&
+    invoice.items.every((item) => Number(item.returnedQuantity || 0) >= Number(item.quantity || 0) - 0.0001);
+
+  if (invoice.status === 'returned_full' || allItemsFullyReturned) {
+    const returnedAmount =
+      linkedReturns.length > 0
+        ? roundMoney2(linkedReturns.reduce((s, r) => s + Number(r.refundAmount || 0), 0))
+        : roundMoney2(invoice.items.reduce((s, it) => s + Number(it.lineTotal || 0), 0));
+    return {
+      originalGrossProfit,
+      returnedProfitImpact: originalGrossProfit,
+      netGrossProfit: 0,
+      returnedAmount,
+      hasReturns: true,
+    };
+  }
+
+  if (linkedReturns.length > 0) {
+    const returnedAmount = roundMoney2(
+      linkedReturns.reduce((sum, r) => sum + Number(r.refundAmount || 0), 0)
+    );
+    let returnedCost = 0;
+    for (const ret of linkedReturns) {
+      for (const ri of ret.items || []) {
+        const matchedItem =
+          invoice.items.find((it) => ri.invoiceItemId && it.id === ri.invoiceItemId) ||
+          invoice.items.find((it) => it.productId === ri.productId);
+        const unitCost =
+          Number(ri.unitCost || 0) > 0
+            ? Number(ri.unitCost)
+            : Number(matchedItem?.unitCost || 0);
+        returnedCost += Number(ri.quantity || 0) * unitCost;
+      }
+    }
+    const returnedProfitImpact = roundMoney2(returnedAmount - roundMoney2(returnedCost));
+    return {
+      originalGrossProfit,
+      returnedProfitImpact,
+      netGrossProfit: roundMoney2(originalGrossProfit - returnedProfitImpact),
+      returnedAmount,
+      hasReturns: true,
+    };
+  }
+
+  const hasItemReturnedQty = invoice.items.some((it) => Number(it.returnedQuantity || 0) > 0);
+  if (hasItemReturnedQty) {
+    let returnedAmount = 0;
+    let returnedProfitImpact = 0;
+    for (const it of invoice.items) {
+      const retQty = Number(it.returnedQuantity || 0);
+      if (retQty <= 0) continue;
+      const effectiveUnitPrice =
+        Number(it.quantity || 0) > 0 ? Number(it.lineTotal || 0) / Number(it.quantity) : Number(it.unitPrice || 0);
+      returnedAmount += retQty * effectiveUnitPrice;
+      returnedProfitImpact += retQty * (effectiveUnitPrice - Number(it.unitCost || 0));
+    }
+    const roundedImpact = roundMoney2(returnedProfitImpact);
+    return {
+      originalGrossProfit,
+      returnedProfitImpact: roundedImpact,
+      netGrossProfit: roundMoney2(originalGrossProfit - roundedImpact),
+      returnedAmount: roundMoney2(returnedAmount),
+      hasReturns: true,
+    };
+  }
+
+  return {
+    originalGrossProfit,
+    returnedProfitImpact: 0,
+    netGrossProfit: originalGrossProfit,
+    returnedAmount: 0,
+    hasReturns: false,
+  };
+}
