@@ -3,24 +3,154 @@
 import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { LogIn, Lock, Mail, ShieldCheck, KeyRound, AlertTriangle } from 'lucide-react';
+import { LogIn, Lock, Mail, ShieldCheck, KeyRound, AlertTriangle, ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { createClient } from '@/lib/supabase/client';
 import { useShop } from '@/lib/store/shop-store';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
-function LoginFormContent({ initialShopName }: { initialShopName: string }) {
+export const LOGIN_REQUEST_TIMEOUT_MS = 12_000;
+export const LOGIN_REDIRECT_FALLBACK_MS = 1_500;
+export const LOGIN_REDIRECT_ERROR_MS = 6_000;
+
+export function resolveSafeRedirectTarget(redirectTo?: string | null, fallback = '/'): string {
+  const candidate = typeof redirectTo === 'string' ? redirectTo.trim() : '';
+  if (!candidate.startsWith('/') || candidate.startsWith('//')) {
+    return fallback;
+  }
+  if (candidate === '/login' || candidate.startsWith('/login?')) {
+    return fallback;
+  }
+  return candidate;
+}
+
+function resolveDefaultRouteFromPermissions(
+  permissions?: Record<string, boolean> | null
+): string {
+  if (!permissions) return '/';
+  const order: Array<{ href: string; key: string }> = [
+    { href: '/', key: 'dashboard.view' },
+    { href: '/sales/new', key: 'pos.view' },
+    { href: '/reports', key: 'reports.view' },
+    { href: '/expenses', key: 'expenses.view' },
+    { href: '/sales', key: 'sales.view' },
+    { href: '/customers', key: 'customers.view' },
+    { href: '/suppliers', key: 'suppliers.view' },
+    { href: '/inventory', key: 'inventory.view' },
+    { href: '/drawer', key: 'drawer.view' },
+    { href: '/products', key: 'products.view' },
+  ];
+  const found = order.find((item) => Boolean(permissions[item.key]));
+  return found ? found.href : '/no-permission';
+}
+
+export interface LoginClientProps {
+  initialShopName: string;
+  redirectFallbackMs?: number;
+  redirectErrorMs?: number;
+  requestTimeoutMs?: number;
+  hardNavigate?: (url: string) => void;
+}
+
+interface RedirectTracker {
+  startedFor: string | null;
+  fallbackTimer: ReturnType<typeof setTimeout> | null;
+  errorTimer: ReturnType<typeof setTimeout> | null;
+  mounted: boolean;
+}
+
+function clearRedirectTimers(tracker: RedirectTracker) {
+  if (tracker.fallbackTimer !== null) {
+    clearTimeout(tracker.fallbackTimer);
+    tracker.fallbackTimer = null;
+  }
+  if (tracker.errorTimer !== null) {
+    clearTimeout(tracker.errorTimer);
+    tracker.errorTimer = null;
+  }
+}
+
+function LoginFormContent({
+  initialShopName,
+  redirectFallbackMs = LOGIN_REDIRECT_FALLBACK_MS,
+  redirectErrorMs = LOGIN_REDIRECT_ERROR_MS,
+  requestTimeoutMs = LOGIN_REQUEST_TIMEOUT_MS,
+  hardNavigate,
+}: LoginClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { completeFastLogin, shopName: storeShopName } = useShop();
+  const shopCtx = useShop();
+  const {
+    completeFastLogin,
+    shopName: storeShopName,
+    isAuthenticated = false,
+    isAuthChecking = false,
+    permissions,
+  } = shopCtx;
   const displayShopName = storeShopName && storeShopName !== 'محل شفرة' ? storeShopName : initialShopName;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [mode, setMode] = useState<'login' | 'reset'>('login');
   const [isLoading, setIsLoading] = useState(false);
+  const [fallbackRedirectUrl, setFallbackRedirectUrl] = useState<string | null>(null);
   const [message, setMessage] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
+  const [tracker] = useState<RedirectTracker>(() => ({
+    startedFor: null,
+    fallbackTimer: null,
+    errorTimer: null,
+    mounted: true,
+  }));
+
+  const isStillOnLoginPath = () => {
+    if (typeof window === 'undefined') return true;
+    const path = window.location?.pathname;
+    if (!path) return true;
+    return path === '/login';
+  };
+
+  const navigateAfterLogin = (rawTarget?: string | null) => {
+    const target = resolveSafeRedirectTarget(rawTarget);
+    if (tracker.startedFor === target && tracker.errorTimer !== null) {
+      return;
+    }
+
+    clearRedirectTimers(tracker);
+    tracker.startedFor = target;
+    setFallbackRedirectUrl(null);
+    router.replace(target);
+
+    tracker.fallbackTimer = setTimeout(() => {
+      tracker.fallbackTimer = null;
+      if (!tracker.mounted || !isStillOnLoginPath()) return;
+      if (hardNavigate) {
+        hardNavigate(target);
+      } else if (typeof window !== 'undefined' && typeof window.location?.assign === 'function') {
+        window.location.assign(target);
+      }
+    }, redirectFallbackMs);
+
+    tracker.errorTimer = setTimeout(() => {
+      tracker.errorTimer = null;
+      if (!tracker.mounted || !isStillOnLoginPath()) return;
+      tracker.startedFor = null;
+      setIsLoading(false);
+      setFallbackRedirectUrl(target);
+      setMessage({
+        type: 'error',
+        text: 'تم تسجيل الدخول بنجاح، لكن تعذر الانتقال التلقائي. اضغط على «المتابعة إلى لوحة التحكم» أدناه أو أعد المحاولة.',
+      });
+    }, redirectErrorMs);
+  };
+
+  useEffect(() => {
+    tracker.mounted = true;
+    return () => {
+      tracker.mounted = false;
+      clearRedirectTimers(tracker);
+    };
+  }, [tracker]);
 
   useEffect(() => {
     const errorMessage = searchParams.get('error_message');
@@ -52,16 +182,26 @@ function LoginFormContent({ initialShopName }: { initialShopName: string }) {
     }
   }, [searchParams]);
 
+  // إذا كانت الجلسة موجودة بالفعل على صفحة الدخول، نوجّه المستخدم فوراً مع آلية بديلة ومهلة حماية
+  useEffect(() => {
+    if (isAuthChecking || !isAuthenticated) return;
+    const target = resolveDefaultRouteFromPermissions(permissions);
+    navigateAfterLogin(target);
+  }, [isAuthChecking, isAuthenticated, permissions]);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isLoading) return;
+    clearRedirectTimers(tracker);
+    tracker.startedFor = null;
     setIsLoading(true);
+    setFallbackRedirectUrl(null);
     setMessage(null);
 
     const supabase = createClient();
     if (!supabase) {
       setIsLoading(false);
-      router.replace('/');
+      navigateAfterLogin('/');
       return;
     }
 
@@ -72,7 +212,7 @@ function LoginFormContent({ initialShopName }: { initialShopName: string }) {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ email: email.trim() }),
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         if (!res.ok || !data.ok) {
           throw new Error(data.error || 'تعذر إرسال رابط استعادة كلمة المرور');
         }
@@ -82,29 +222,62 @@ function LoginFormContent({ initialShopName }: { initialShopName: string }) {
         return;
       }
 
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: email.trim(),
-          password,
-        }),
-      });
-      const data = await res.json();
+      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const reqTimer = controller
+        ? setTimeout(() => controller.abort(), requestTimeoutMs)
+        : null;
+
+      let res: Response;
+      try {
+        res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            email: email.trim(),
+            password,
+          }),
+          signal: controller?.signal,
+        });
+      } catch (fetchErr: any) {
+        if (fetchErr?.name === 'AbortError') {
+          throw new Error('انتهت مهلة الاتصال بالخادم أثناء تسجيل الدخول. يرجى التحقق من الاتصال والمحاولة مرة أخرى.');
+        }
+        throw fetchErr;
+      } finally {
+        if (reqTimer !== null) {
+          clearTimeout(reqTimer);
+        }
+      }
+
+      const data = await res.json().catch(() => null);
+      if (!data) {
+        throw new Error('استجابة غير متوقعة من الخادم أثناء تسجيل الدخول. يرجى المحاولة مرة أخرى.');
+      }
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'بيانات الدخول غير صحيحة');
       }
 
       if (data.user && data.bootstrap) {
-        await completeFastLogin({
-          user: data.user,
-          session: data.session || null,
-          bootstrap: data.bootstrap,
-        });
+        try {
+          await completeFastLogin({
+            user: data.user,
+            session: data.session || null,
+            bootstrap: data.bootstrap,
+          });
+        } catch {
+          // لا نمنع الانتقال إلى لوحة التحكم إذا نجح إنشاء الجلسة على الخادم
+        }
       }
 
-      router.replace(data.redirectTo || '/');
+      const target =
+        data.redirectTo ||
+        (data.bootstrap?.permissions
+          ? resolveDefaultRouteFromPermissions(data.bootstrap.permissions)
+          : '/');
+      navigateAfterLogin(target);
     } catch (err: any) {
+      clearRedirectTimers(tracker);
+      tracker.startedFor = null;
       setMessage({
         type: 'error',
         text: err.message || 'تعذر إتمام الطلب',
@@ -136,16 +309,28 @@ function LoginFormContent({ initialShopName }: { initialShopName: string }) {
           <form onSubmit={handleSubmit} className="space-y-4">
             {message && (
               <div
-                className={`p-3 rounded-xl text-xs font-semibold border flex items-start gap-2 ${
+                role={message.type === 'error' ? 'alert' : 'status'}
+                className={`p-3 rounded-xl text-xs font-semibold border flex flex-col gap-2 ${
                   message.type === 'error'
                     ? 'bg-danger-bg border-danger-border text-danger-text'
                     : 'bg-info-bg border-info-border text-ink-strong'
                 }`}
               >
-                {message.type === 'error' && (
-                  <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                <div className="flex items-start gap-2">
+                  {message.type === 'error' && (
+                    <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{message.text}</span>
+                </div>
+                {fallbackRedirectUrl && (
+                  <a
+                    href={fallbackRedirectUrl}
+                    className="inline-flex items-center justify-center gap-1.5 self-start px-3 py-1.5 rounded-lg bg-primary text-primary-fg text-xs font-bold hover:opacity-90 transition-opacity"
+                  >
+                    <span>المتابعة إلى لوحة التحكم</span>
+                    <ArrowLeft strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                  </a>
                 )}
-                <span>{message.text}</span>
               </div>
             )}
 
@@ -240,10 +425,10 @@ function LoginFormContent({ initialShopName }: { initialShopName: string }) {
   );
 }
 
-export function LoginClient({ initialShopName }: { initialShopName: string }) {
+export function LoginClient(props: LoginClientProps) {
   return (
     <Suspense fallback={null}>
-      <LoginFormContent initialShopName={initialShopName} />
+      <LoginFormContent {...props} />
     </Suspense>
   );
 }
