@@ -38,6 +38,7 @@ import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { useToast } from '@/components/motion/toast-provider';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { formatArabicDateTime } from '@/lib/formatters';
+import { localizeAuthAndValidationError } from '@/lib/error-messages';
 
 interface ManagedUser {
   id: string;
@@ -86,6 +87,7 @@ export default function UsersPermissionsPage() {
   const [newRole, setNewRole] = useState<RoleKey>('cashier');
   const [createMode, setCreateMode] = useState<'password' | 'invite'>('password');
   const [tempPassword, setTempPassword] = useState('');
+  const [createError, setCreateError] = useState<string | null>(null);
   const [isSubmittingCreate, setIsSubmittingCreate] = useState(false);
 
   // مودال تعديل مستخدم / إعادة تعيين كلمة مرور
@@ -94,6 +96,7 @@ export default function UsersPermissionsPage() {
   const [editRole, setEditRole] = useState<RoleKey>('cashier');
   const [editIsActive, setEditIsActive] = useState(true);
   const [resetPasswordInput, setResetPasswordInput] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
   const [isSavingUser, setIsSavingUser] = useState(false);
 
   // مودال التجاوزات الفردية للمستخدم
@@ -159,12 +162,17 @@ export default function UsersPermissionsPage() {
 
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
+    setCreateError(null);
     if (!newName.trim() || !newEmail.trim()) {
-      errorToast('أدخل الاسم والبريد الإلكتروني');
+      const msg = 'أدخل الاسم والبريد الإلكتروني';
+      setCreateError(msg);
+      errorToast(msg);
       return;
     }
     if (createMode === 'password' && tempPassword.length < 6) {
-      errorToast('كلمة المرور المؤقتة يجب أن تكون 6 أحرف على الأقل');
+      const msg = 'كلمة المرور المؤقتة يجب أن تكون 6 أحرف على الأقل';
+      setCreateError(msg);
+      errorToast(msg);
       return;
     }
 
@@ -184,19 +192,24 @@ export default function UsersPermissionsPage() {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        errorToast(data.error || 'تعذر إنشاء المستخدم');
+        const msg = localizeAuthAndValidationError(data.error, 'تعذر إنشاء المستخدم');
+        setCreateError(msg);
+        errorToast(msg);
         return;
       }
 
       successToast(data.message || 'تمت إضافة المستخدم بنجاح');
       setIsCreateOpen(false);
+      setCreateError(null);
       setNewName('');
       setNewEmail('');
       setNewRole('cashier');
       setTempPassword('');
       await loadData();
     } catch {
-      errorToast('حدث خطأ أثناء إنشاء المستخدم');
+      const msg = 'حدث خطأ أثناء إنشاء المستخدم';
+      setCreateError(msg);
+      errorToast(msg);
     } finally {
       setIsSubmittingCreate(false);
     }
@@ -208,6 +221,7 @@ export default function UsersPermissionsPage() {
     setEditRole(u.role);
     setEditIsActive(u.isActive);
     setResetPasswordInput('');
+    setEditError(null);
   };
 
   const handleSaveUserEdit = async (sendResetEmail = false) => {
@@ -248,16 +262,21 @@ export default function UsersPermissionsPage() {
       });
       const data = await res.json();
       if (!res.ok || !data.ok) {
-        errorToast(data.error || 'تعذر تحديث بيانات المستخدم');
+        const msg = localizeAuthAndValidationError(data.error, 'تعذر تحديث بيانات المستخدم');
+        setEditError(msg);
+        errorToast(msg);
         return;
       }
 
       successToast(data.message || 'تم تحديث المستخدم بنجاح');
+      setEditError(null);
       setEditingUser(null);
       await loadData();
       await refreshFromCloud();
     } catch {
-      errorToast('تعذر الاتصال بالخادم لتحديث المستخدم');
+      const msg = 'تعذر الاتصال بالخادم لتحديث المستخدم';
+      setEditError(msg);
+      errorToast(msg);
     } finally {
       setIsSavingUser(false);
     }
@@ -423,7 +442,14 @@ export default function UsersPermissionsPage() {
             <RefreshCw strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
             <span>تحديث</span>
           </Button>
-          <Button variant="primary" size="md" onClick={() => setIsCreateOpen(true)}>
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => {
+              setCreateError(null);
+              setIsCreateOpen(true);
+            }}
+          >
             <UserPlus strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
             <span>إضافة مستخدم</span>
           </Button>
@@ -492,22 +518,20 @@ export default function UsersPermissionsPage() {
         <button
           type="button"
           onClick={() => setActiveTab('users')}
-          className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
-            activeTab === 'users'
-              ? 'bg-primary text-primary-fg shadow-sm'
-              : 'text-ink-muted hover:text-ink-strong'
-          }`}
+          className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors ${activeTab === 'users'
+            ? 'bg-primary text-primary-fg shadow-sm'
+            : 'text-ink-muted hover:text-ink-strong'
+            }`}
         >
           قائمة المستخدمين ({users.length})
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('roles')}
-          className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors ${
-            activeTab === 'roles'
-              ? 'bg-primary text-primary-fg shadow-sm'
-              : 'text-ink-muted hover:text-ink-strong'
-          }`}
+          className={`px-4 py-2 rounded-xl text-sm font-bold transition-colors ${activeTab === 'roles'
+            ? 'bg-primary text-primary-fg shadow-sm'
+            : 'text-ink-muted hover:text-ink-strong'
+            }`}
         >
           مصفوفة صلاحيات الأدوار
         </button>
@@ -608,8 +632,8 @@ export default function UsersPermissionsPage() {
                                     isLastAdmin
                                       ? 'لا يمكن تعطيل آخر مدير نشط'
                                       : u.isActive
-                                      ? 'إيقاف الحساب'
-                                      : 'تفعيل الحساب'
+                                        ? 'إيقاف الحساب'
+                                        : 'تفعيل الحساب'
                                   }
                                 >
                                   {u.isActive ? (
@@ -680,11 +704,10 @@ export default function UsersPermissionsPage() {
                   key={rk}
                   type="button"
                   onClick={() => setSelectedMatrixRole(rk)}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-                    selectedMatrixRole === rk
-                      ? 'bg-primary border-primary text-primary-fg'
-                      : 'bg-surface-alt border-line text-ink hover:bg-oatmeal/40'
-                  }`}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition-colors ${selectedMatrixRole === rk
+                    ? 'bg-primary border-primary text-primary-fg'
+                    : 'bg-surface-alt border-line text-ink hover:bg-oatmeal/40'
+                    }`}
                 >
                   {ROLE_LABELS[rk]}
                 </button>
@@ -717,11 +740,10 @@ export default function UsersPermissionsPage() {
                     return (
                       <label
                         key={perm.key}
-                        className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-flame/15 border-flame/60'
-                            : 'bg-surface-alt border-line hover:bg-oatmeal/35'
-                        }`}
+                        className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${checked
+                          ? 'bg-flame/15 border-flame/60'
+                          : 'bg-surface-alt border-line hover:bg-oatmeal/35'
+                          }`}
                       >
                         <input
                           type="checkbox"
@@ -752,6 +774,15 @@ export default function UsersPermissionsPage() {
         maxWidth="md"
       >
         <form onSubmit={handleCreateUser} className="space-y-4">
+          {createError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
+            >
+              <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{createError}</span>
+            </div>
+          )}
           <Input
             label="الاسم الكامل"
             placeholder="مثال: أحمد الكاشير"
@@ -788,22 +819,20 @@ export default function UsersPermissionsPage() {
               <button
                 type="button"
                 onClick={() => setCreateMode('password')}
-                className={`p-2.5 rounded-xl border text-xs font-bold ${
-                  createMode === 'password'
-                    ? 'bg-primary border-primary text-primary-fg'
-                    : 'bg-surface-alt border-line text-ink'
-                }`}
+                className={`p-2.5 rounded-xl border text-xs font-bold ${createMode === 'password'
+                  ? 'bg-primary border-primary text-primary-fg'
+                  : 'bg-surface-alt border-line text-ink'
+                  }`}
               >
                 كلمة مرور مؤقتة
               </button>
               <button
                 type="button"
                 onClick={() => setCreateMode('invite')}
-                className={`p-2.5 rounded-xl border text-xs font-bold ${
-                  createMode === 'invite'
-                    ? 'bg-primary border-primary text-primary-fg'
-                    : 'bg-surface-alt border-line text-ink'
-                }`}
+                className={`p-2.5 rounded-xl border text-xs font-bold ${createMode === 'invite'
+                  ? 'bg-primary border-primary text-primary-fg'
+                  : 'bg-surface-alt border-line text-ink'
+                  }`}
               >
                 إرسال رابط دعوة
               </button>
@@ -842,6 +871,15 @@ export default function UsersPermissionsPage() {
       >
         {editingUser && (
           <div className="space-y-4">
+            {editError && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
+              >
+                <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{editError}</span>
+              </div>
+            )}
             <Input
               label="الاسم"
               value={editName}
@@ -958,15 +996,14 @@ export default function UsersPermissionsPage() {
                                 onClick={() =>
                                   setDraftOverrides((prev) => ({ ...prev, [perm.key]: opt.val }))
                                 }
-                                className={`px-2.5 py-1 rounded-lg font-bold border text-[11px] transition-colors ${
-                                  state === opt.val
-                                    ? opt.val === 'allow'
-                                      ? 'bg-success-bg border-success-border text-success'
-                                      : opt.val === 'deny'
+                                className={`px-2.5 py-1 rounded-lg font-bold border text-[11px] transition-colors ${state === opt.val
+                                  ? opt.val === 'allow'
+                                    ? 'bg-success-bg border-success-border text-success'
+                                    : opt.val === 'deny'
                                       ? 'bg-danger-bg border-danger-border text-danger-text'
                                       : 'bg-primary border-primary text-primary-fg'
-                                    : 'bg-surface border-line text-ink-muted hover:text-ink-strong'
-                                }`}
+                                  : 'bg-surface border-line text-ink-muted hover:text-ink-strong'
+                                  }`}
                               >
                                 {opt.label}
                               </button>

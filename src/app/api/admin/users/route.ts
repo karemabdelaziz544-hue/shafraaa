@@ -11,6 +11,10 @@ import {
   type PermissionKey,
   type RoleKey,
 } from '@/lib/rbac';
+import {
+  isDuplicateEmailError,
+  localizeAuthAndValidationError,
+} from '@/lib/error-messages';
 
 export async function GET() {
   const auth = await requireServerAuth('users.manage');
@@ -50,7 +54,10 @@ export async function GET() {
   ]);
 
   if (profilesRes.error) {
-    return NextResponse.json({ ok: false, error: profilesRes.error.message }, { status: 400 });
+    return NextResponse.json(
+      { ok: false, error: localizeAuthAndValidationError(profilesRes.error.message, 'تعذر تحميل قائمة المستخدمين') },
+      { status: 400 }
+    );
   }
 
   const rolePermissions: Record<RoleKey, Record<PermissionKey, boolean>> = {
@@ -170,7 +177,10 @@ export async function POST(request: Request) {
 
     if (invErr) {
       return NextResponse.json(
-        { ok: false, error: `تعذر تسجيل سجل الدعوة: ${invErr.message}` },
+        {
+          ok: false,
+          error: `تعذر تسجيل سجل الدعوة: ${localizeAuthAndValidationError(invErr.message, 'خطأ في حفظ الدعوة')}`,
+        },
         { status: 400 }
       );
     }
@@ -187,7 +197,16 @@ export async function POST(request: Request) {
           data: { full_name: fullName, role },
         });
         if (inviteErr) {
-          return NextResponse.json({ ok: false, error: inviteErr.message }, { status: 400 });
+          return NextResponse.json(
+            {
+              ok: false,
+              error: localizeAuthAndValidationError(
+                inviteErr.message,
+                'تعذر إرسال دعوة المستخدم.'
+              ),
+            },
+            { status: isDuplicateEmailError(inviteErr.message) ? 409 : 400 }
+          );
         }
         createdUserId = invData.user?.id || null;
         statusMessage = `تم إرسال رابط دعوة إلى ${email} بدور (${role}).`;
@@ -199,9 +218,16 @@ export async function POST(request: Request) {
           user_metadata: { full_name: fullName, role },
         });
         if (createErr || !created.user) {
+          const rawErr = createErr?.message || '';
           return NextResponse.json(
-            { ok: false, error: createErr?.message || 'تعذر إنشاء الحساب في Supabase Auth' },
-            { status: 400 }
+            {
+              ok: false,
+              error: localizeAuthAndValidationError(
+                rawErr,
+                'تعذر إنشاء الحساب في نظام المصادقة.'
+              ),
+            },
+            { status: isDuplicateEmailError(rawErr) ? 409 : 400 }
           );
         }
         createdUserId = created.user.id;
@@ -240,7 +266,16 @@ export async function POST(request: Request) {
         },
       });
       if (signUpErr) {
-        return NextResponse.json({ ok: false, error: signUpErr.message }, { status: 400 });
+        return NextResponse.json(
+          {
+            ok: false,
+            error: localizeAuthAndValidationError(
+              signUpErr.message,
+              'تعذر تسجيل المستخدم الجديد.'
+            ),
+          },
+          { status: isDuplicateEmailError(signUpErr.message) ? 409 : 400 }
+        );
       }
       createdUserId = signUpRes.user?.id || null;
       statusMessage =
@@ -267,7 +302,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, userId: createdUserId, message: statusMessage });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'حدث خطأ أثناء إنشاء المستخدم' },
+      {
+        ok: false,
+        error: localizeAuthAndValidationError(err?.message, 'حدث خطأ أثناء إنشاء المستخدم'),
+      },
       { status: 500 }
     );
   }

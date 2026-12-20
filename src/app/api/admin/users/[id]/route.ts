@@ -6,6 +6,7 @@ import {
   normalizeRoleKey,
   type PermissionKey,
 } from '@/lib/rbac';
+import { localizeAuthAndValidationError } from '@/lib/error-messages';
 
 export async function PATCH(
   request: Request,
@@ -31,7 +32,10 @@ export async function PATCH(
       .eq('shop_id', shopId);
 
     if (listErr) {
-      return NextResponse.json({ ok: false, error: listErr.message }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: localizeAuthAndValidationError(listErr.message, 'تعذر قراءة قائمة المستخدمين') },
+        { status: 400 }
+      );
     }
 
     const target = (allProfiles || []).find((p: any) => p.id === targetUserId);
@@ -86,7 +90,10 @@ export async function PATCH(
       .eq('shop_id', shopId);
 
     if (updErr) {
-      return NextResponse.json({ ok: false, error: updErr.message }, { status: 400 });
+      return NextResponse.json(
+        { ok: false, error: localizeAuthAndValidationError(updErr.message, 'تعذر تحديث بيانات المستخدم') },
+        { status: 400 }
+      );
     }
 
     // تحديث تجاوزات الصلاحيات الفردية إن أُرسلت (inherit = null يحذف التجاوز)
@@ -125,7 +132,10 @@ export async function PATCH(
           password: body.newPassword,
         });
         if (pwErr) {
-          return NextResponse.json({ ok: false, error: pwErr.message }, { status: 400 });
+          return NextResponse.json(
+            { ok: false, error: localizeAuthAndValidationError(pwErr.message, 'تعذر تحديث كلمة المرور') },
+            { status: 400 }
+          );
         }
         passwordMessage = 'تم تحديث كلمة المرور بنجاح.';
       } else if (target.email) {
@@ -141,7 +151,10 @@ export async function PATCH(
         redirectTo: `${origin}/auth/callback?next=/login`,
       });
       if (resetErr) {
-        return NextResponse.json({ ok: false, error: resetErr.message }, { status: 400 });
+        return NextResponse.json(
+          { ok: false, error: localizeAuthAndValidationError(resetErr.message, 'تعذر إرسال رابط استعادة كلمة المرور') },
+          { status: 400 }
+        );
       }
       passwordMessage = `تم إرسال رابط استعادة كلمة المرور إلى ${target.email}.`;
     }
@@ -168,7 +181,7 @@ export async function PATCH(
     });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: err?.message || 'حدث خطأ أثناء تحديث المستخدم' },
+      { ok: false, error: localizeAuthAndValidationError(err?.message, 'حدث خطأ أثناء تحديث المستخدم') },
       { status: 500 }
     );
   }
@@ -204,7 +217,10 @@ export async function DELETE(
 
     if (listErr) {
       return NextResponse.json(
-        { ok: false, error: `تعذر قراءة قائمة المستخدمين: ${listErr.message}` },
+        {
+          ok: false,
+          error: `تعذر قراءة قائمة المستخدمين: ${localizeAuthAndValidationError(listErr.message, 'خطأ في قاعدة البيانات')}`,
+        },
         { status: 400 }
       );
     }
@@ -263,9 +279,9 @@ export async function DELETE(
       const raw = authDelErr.message || '';
       const friendly =
         raw.toLowerCase().includes('database error deleting user') ||
-        raw.toLowerCase().includes('foreign key')
+          raw.toLowerCase().includes('foreign key')
           ? 'تعذر حذف المستخدم من قاعدة البيانات لوجود سجلات مرتبطة بحسابه لم يُفك ارتباطها بعد. يمكنك إيقاف الحساب مؤقتاً من زر "إيقاف" لمنعه من الدخول، ثم مراجعة تحديث قاعدة البيانات.'
-          : `تعذر حذف المستخدم: ${raw}`;
+          : `تعذر حذف المستخدم: ${localizeAuthAndValidationError(raw, 'حدث خطأ أثناء حذف الحساب.')}`;
       return NextResponse.json({ ok: false, error: friendly }, { status: 400 });
     }
 
@@ -295,9 +311,10 @@ export async function DELETE(
     return NextResponse.json(
       {
         ok: false,
-        error:
-          err?.message ||
-          'حدث خطأ غير متوقع أثناء حذف المستخدم. يمكنك استخدام زر "إيقاف" لتعطيل الحساب مؤقتاً.',
+        error: localizeAuthAndValidationError(
+          err?.message,
+          'حدث خطأ غير متوقع أثناء حذف المستخدم. يمكنك استخدام زر "إيقاف" لتعطيل الحساب مؤقتاً.'
+        ),
       },
       { status: 500 }
     );

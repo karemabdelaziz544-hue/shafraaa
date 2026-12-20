@@ -24,12 +24,12 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
-import { formatCurrency, formatNumber } from '@/lib/formatters';
+import { formatCurrency, formatNumber, formatUserGreeting } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export default function InventoryPage() {
   const {
-    ownerName,
+    currentUserName,
     shopTimezone,
     products,
     stockMovements,
@@ -45,6 +45,8 @@ export default function InventoryPage() {
   const [countItems, setCountItems] = useState<Record<string, string>>({});
   const [countNotes, setCountNotes] = useState('');
   const [countFormError, setCountFormError] = useState<string | null>(null);
+  const [isSavingCount, setIsSavingCount] = useState(false);
+  const [countSuccessMsg, setCountSuccessMsg] = useState<string | null>(null);
   const [expandedCountId, setExpandedCountId] = useState<string | null>(null);
   const [approveErrorsByCountId, setApproveErrorsByCountId] = useState<Record<string, string>>({});
 
@@ -72,7 +74,9 @@ export default function InventoryPage() {
   };
 
   const handleSaveDraft = async () => {
+    if (isSavingCount) return;
     setCountFormError(null);
+    setCountSuccessMsg(null);
     const items: Array<{ productId: string; countedStock: number }> = [];
     for (const [productId, raw] of Object.entries(countItems)) {
       const trimmed = String(raw ?? '').trim();
@@ -89,12 +93,20 @@ export default function InventoryPage() {
       setCountFormError('يرجى إدخال العدد الفعلي لصنف واحد على الأقل قبل حفظ مسودة الجرد.');
       return;
     }
-    const res = await savePhysicalCountDraft(items, countNotes);
-    if (!res.ok) {
-      setCountFormError(res.error || 'تعذر حفظ مسودة الجرد');
-      return;
+    setIsSavingCount(true);
+    try {
+      const res = await savePhysicalCountDraft(items, countNotes);
+      if (!res.ok) {
+        setCountFormError(res.error || 'تعذر حفظ مسودة الجرد');
+        return;
+      }
+      setCountSuccessMsg(`تم حفظ مسودة الجرد بنجاح (${items.length} صنف).`);
+      setIsCountModalOpen(false);
+    } catch (err: any) {
+      setCountFormError(err?.message || 'حدث خطأ غير متوقع أثناء حفظ مسودة الجرد.');
+    } finally {
+      setIsSavingCount(false);
     }
-    setIsCountModalOpen(false);
   };
 
   const liveStockByProductId = useMemo(
@@ -117,7 +129,7 @@ export default function InventoryPage() {
             <span>المخزون والجرد الفعلي وقيمة البضاعة</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا {ownerName} - معادلة المخزون الصارمة: رصيد أول + مشتريات - مبيعات + مرتجع سليم - توالف
+            {formatUserGreeting(currentUserName)} - معادلة المخزون الصارمة: رصيد أول + مشتريات - مبيعات + مرتجع سليم - توالف
           </p>
         </div>
 
@@ -128,6 +140,25 @@ export default function InventoryPage() {
           </Button>
         )}
       </div>
+
+      {countSuccessMsg && (
+        <div
+          role="status"
+          className="p-3 rounded-xl bg-success-bg border border-success-border text-success text-xs font-bold flex items-center justify-between gap-2"
+        >
+          <span className="flex items-center gap-2">
+            <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+            <span>{countSuccessMsg}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setCountSuccessMsg(null)}
+            className="underline underline-offset-2 shrink-0"
+          >
+            إخفاء
+          </button>
+        </div>
+      )}
 
       {/* التبديل بين شاشات قسم المخزون */}
       <div className="flex items-center gap-2 border-b border-line pb-2">
@@ -321,180 +352,179 @@ export default function InventoryPage() {
                 );
                 const approveErr = approveErrorsByCountId[count.id];
                 return (
-                <div key={count.id} className="p-4 sm:p-5 space-y-3">
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                    <div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="font-bold text-ink-strong text-sm">
-                          جلسة جرد رقم #{count.countNumber}
-                        </h4>
-                        <Badge variant={count.status === 'approved' ? 'success' : 'warning'}>
-                          {count.status === 'approved' ? 'معتمد رسميًا' : 'مسودة قيد المراجعة'}
-                        </Badge>
-                        {driftCheck.hasDrift && (
-                          <Badge variant="danger">
-                            تغيّر رصيد {driftCheck.driftedItems.length} صنف منذ فتح الجرد
+                  <div key={count.id} className="p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h4 className="font-bold text-ink-strong text-sm">
+                            جلسة جرد رقم #{count.countNumber}
+                          </h4>
+                          <Badge variant={count.status === 'approved' ? 'success' : 'warning'}>
+                            {count.status === 'approved' ? 'معتمد رسميًا' : 'مسودة قيد المراجعة'}
                           </Badge>
+                          {driftCheck.hasDrift && (
+                            <Badge variant="danger">
+                              تغيّر رصيد {driftCheck.driftedItems.length} صنف منذ فتح الجرد
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-xs text-ink-muted mt-1">
+                          التاريخ: {count.countDate} | عدد الأصناف المجرودة: {count.items.length} صنف
+                        </p>
+                        {count.notes && <p className="text-xs text-ink-muted mt-0.5">{count.notes}</p>}
+                        {count.approvedAt && (
+                          <p className="text-[11px] text-success font-semibold mt-1">
+                            اعتمدها: {count.approvedBy} في{' '}
+                            {new Date(count.approvedAt).toLocaleDateString('ar-EG', {
+                              timeZone: shopTimezone,
+                            })}
+                          </p>
                         )}
                       </div>
-                      <p className="text-xs text-ink-muted mt-1">
-                        التاريخ: {count.countDate} | عدد الأصناف المجرودة: {count.items.length} صنف
-                      </p>
-                      {count.notes && <p className="text-xs text-ink-muted mt-0.5">{count.notes}</p>}
-                      {count.approvedAt && (
-                        <p className="text-[11px] text-success font-semibold mt-1">
-                          اعتمدها: {count.approvedBy} في{' '}
-                          {new Date(count.approvedAt).toLocaleDateString('ar-EG', {
-                            timeZone: shopTimezone,
-                          })}
-                        </p>
-                      )}
-                    </div>
 
-                    <div className="flex items-center gap-3 flex-wrap">
-                      {canViewCost && (
-                        <div className="text-left">
-                          <span className="text-[11px] text-ink-muted block">تكلفة فارق الجرد:</span>
-                          <span
-                            className={`font-black text-sm ${
-                              count.totalVarianceCost < 0
+                      <div className="flex items-center gap-3 flex-wrap">
+                        {canViewCost && (
+                          <div className="text-left">
+                            <span className="text-[11px] text-ink-muted block">تكلفة فارق الجرد:</span>
+                            <span
+                              className={`font-black text-sm ${count.totalVarianceCost < 0
                                 ? 'text-danger-text'
                                 : count.totalVarianceCost > 0
-                                ? 'text-success'
-                                : 'text-ink-strong'
-                            }`}
-                          >
-                            {formatCurrency(count.totalVarianceCost)}
-                          </span>
-                        </div>
-                      )}
-
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setExpandedCountId(isExpanded ? null : count.id)}
-                      >
-                        {isExpanded ? (
-                          <ChevronUp strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
-                        ) : (
-                          <ChevronDown strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
+                                  ? 'text-success'
+                                  : 'text-ink-strong'
+                                }`}
+                            >
+                              {formatCurrency(count.totalVarianceCost)}
+                            </span>
+                          </div>
                         )}
-                        <span>{isExpanded ? 'إخفاء التفاصيل' : 'عرض الأصناف'}</span>
-                      </Button>
 
-                      {count.status === 'draft' && can('inventory.manage') && (
                         <Button
-                          variant="success"
+                          variant="outline"
                           size="sm"
-                          onClick={async () => {
-                            if (
-                              !confirm(
-                                'هل أنت متأكد من اعتماد نتائج هذا الجرد وتحديث أرصدة المخزن الحقيقية الآن؟'
-                              )
-                            ) {
-                              return;
-                            }
-                            setApproveErrorsByCountId((prev) => {
-                              const next = { ...prev };
-                              delete next[count.id];
-                              return next;
-                            });
-                            const res = await approvePhysicalCount(count.id);
-                            if (!res.ok) {
-                              setApproveErrorsByCountId((prev) => ({
-                                ...prev,
-                                [count.id]: res.error || 'تعذر اعتماد الجرد.',
-                              }));
-                              setExpandedCountId(count.id);
-                            }
-                          }}
-                          className="font-bold gap-1"
+                          onClick={() => setExpandedCountId(isExpanded ? null : count.id)}
                         >
-                          <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-                          <span>اعتماد وتحديث المخزن</span>
+                          {isExpanded ? (
+                            <ChevronUp strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
+                          ) : (
+                            <ChevronDown strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
+                          )}
+                          <span>{isExpanded ? 'إخفاء التفاصيل' : 'عرض الأصناف'}</span>
                         </Button>
-                      )}
+
+                        {count.status === 'draft' && can('inventory.manage') && (
+                          <Button
+                            variant="success"
+                            size="sm"
+                            onClick={async () => {
+                              if (
+                                !confirm(
+                                  'هل أنت متأكد من اعتماد نتائج هذا الجرد وتحديث أرصدة المخزن الحقيقية الآن؟'
+                                )
+                              ) {
+                                return;
+                              }
+                              setApproveErrorsByCountId((prev) => {
+                                const next = { ...prev };
+                                delete next[count.id];
+                                return next;
+                              });
+                              const res = await approvePhysicalCount(count.id);
+                              if (!res.ok) {
+                                setApproveErrorsByCountId((prev) => ({
+                                  ...prev,
+                                  [count.id]: res.error || 'تعذر اعتماد الجرد.',
+                                }));
+                                setExpandedCountId(count.id);
+                              }
+                            }}
+                            className="font-bold gap-1"
+                          >
+                            <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                            <span>اعتماد وتحديث المخزن</span>
+                          </Button>
+                        )}
+                      </div>
                     </div>
+
+                    {approveErr && (
+                      <div
+                        role="alert"
+                        className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
+                      >
+                        <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                        <span>{approveErr}</span>
+                      </div>
+                    )}
+
+                    {isExpanded && count.items.length > 0 && (
+                      <div className="overflow-x-auto rounded-control border border-line bg-surface-alt/40">
+                        <table className="w-full text-right text-xs">
+                          <thead className="bg-surface-alt text-ink font-bold border-b border-line">
+                            <tr>
+                              <th className="p-2.5">الصنف</th>
+                              <th className="p-2.5 text-center">إجمالي الوارد</th>
+                              <th className="p-2.5 text-center">المباع</th>
+                              <th className="p-2.5 text-center">التالف</th>
+                              <th className="p-2.5 text-center">رصيد النظام عند الفتح</th>
+                              <th className="p-2.5 text-center">العدد الفعلي</th>
+                              <th className="p-2.5 text-center">الفارق</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-divider">
+                            {count.items.map((it) => {
+                              const sum = stockSummaryByProduct.get(it.productId);
+                              const drifted = driftedMap.get(it.productId);
+                              return (
+                                <tr key={it.id} className={drifted ? 'bg-danger-bg/60' : ''}>
+                                  <td className="p-2.5 font-bold text-ink-strong">
+                                    <Link href={`/products/${it.productId}`} className="hover:text-primary">
+                                      {it.productName}
+                                    </Link>
+                                    {drifted && (
+                                      <p className="text-[11px] font-bold text-danger-text mt-0.5">
+                                        تغيّر الرصيد: عند الفتح {formatNumber(drifted.baselineStock)} ← الآن {formatNumber(drifted.liveStock)}
+                                      </p>
+                                    )}
+                                  </td>
+                                  <td className="p-2.5 text-center font-mono text-success font-bold">
+                                    +{formatNumber(sum?.totalIn || 0)}
+                                  </td>
+                                  <td className="p-2.5 text-center font-mono text-info font-bold">
+                                    {formatNumber(sum?.totalSold || 0)}
+                                  </td>
+                                  <td className="p-2.5 text-center font-mono text-danger-text font-bold">
+                                    {(sum?.totalDamaged || 0) > 0
+                                      ? `-${formatNumber(sum?.totalDamaged || 0)}`
+                                      : formatNumber(0)}
+                                  </td>
+                                  <td className="p-2.5 text-center font-mono text-ink-strong">
+                                    {formatNumber(it.systemStock)}
+                                  </td>
+                                  <td className="p-2.5 text-center font-mono font-bold text-ink-strong">
+                                    {formatNumber(it.countedStock)}
+                                  </td>
+                                  <td className="p-2.5 text-center font-mono font-black">
+                                    <span
+                                      className={
+                                        it.variance < 0
+                                          ? 'text-danger-text'
+                                          : it.variance > 0
+                                            ? 'text-success'
+                                            : 'text-ink-muted'
+                                      }
+                                    >
+                                      {it.variance > 0 ? `+${formatNumber(it.variance)}` : formatNumber(it.variance)}
+                                    </span>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
                   </div>
-
-                  {approveErr && (
-                    <div
-                      role="alert"
-                      className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold flex items-start gap-2"
-                    >
-                      <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span>{approveErr}</span>
-                    </div>
-                  )}
-
-                  {isExpanded && count.items.length > 0 && (
-                    <div className="overflow-x-auto rounded-control border border-line bg-surface-alt/40">
-                      <table className="w-full text-right text-xs">
-                        <thead className="bg-surface-alt text-ink font-bold border-b border-line">
-                          <tr>
-                            <th className="p-2.5">الصنف</th>
-                            <th className="p-2.5 text-center">إجمالي الوارد</th>
-                            <th className="p-2.5 text-center">المباع</th>
-                            <th className="p-2.5 text-center">التالف</th>
-                            <th className="p-2.5 text-center">رصيد النظام عند الفتح</th>
-                            <th className="p-2.5 text-center">العدد الفعلي</th>
-                            <th className="p-2.5 text-center">الفارق</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-divider">
-                          {count.items.map((it) => {
-                            const sum = stockSummaryByProduct.get(it.productId);
-                            const drifted = driftedMap.get(it.productId);
-                            return (
-                              <tr key={it.id} className={drifted ? 'bg-danger-bg/60' : ''}>
-                                <td className="p-2.5 font-bold text-ink-strong">
-                                  <Link href={`/products/${it.productId}`} className="hover:text-primary">
-                                    {it.productName}
-                                  </Link>
-                                  {drifted && (
-                                    <p className="text-[11px] font-bold text-danger-text mt-0.5">
-                                      تغيّر الرصيد: عند الفتح {formatNumber(drifted.baselineStock)} ← الآن {formatNumber(drifted.liveStock)}
-                                    </p>
-                                  )}
-                                </td>
-                                <td className="p-2.5 text-center font-mono text-success font-bold">
-                                  +{formatNumber(sum?.totalIn || 0)}
-                                </td>
-                                <td className="p-2.5 text-center font-mono text-info font-bold">
-                                  {formatNumber(sum?.totalSold || 0)}
-                                </td>
-                                <td className="p-2.5 text-center font-mono text-danger-text font-bold">
-                                  {(sum?.totalDamaged || 0) > 0
-                                    ? `-${formatNumber(sum?.totalDamaged || 0)}`
-                                    : formatNumber(0)}
-                                </td>
-                                <td className="p-2.5 text-center font-mono text-ink-strong">
-                                  {formatNumber(it.systemStock)}
-                                </td>
-                                <td className="p-2.5 text-center font-mono font-bold text-ink-strong">
-                                  {formatNumber(it.countedStock)}
-                                </td>
-                                <td className="p-2.5 text-center font-mono font-black">
-                                  <span
-                                    className={
-                                      it.variance < 0
-                                        ? 'text-danger-text'
-                                        : it.variance > 0
-                                        ? 'text-success'
-                                        : 'text-ink-muted'
-                                    }
-                                  >
-                                    {it.variance > 0 ? `+${formatNumber(it.variance)}` : formatNumber(it.variance)}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
                 );
               })}
             </div>
@@ -601,13 +631,12 @@ export default function InventoryPage() {
                           ) : (
                             <>
                               <span
-                                className={`font-black font-mono ${
-                                  variance < 0
-                                    ? 'text-danger-text'
-                                    : variance > 0
+                                className={`font-black font-mono ${variance < 0
+                                  ? 'text-danger-text'
+                                  : variance > 0
                                     ? 'text-success'
                                     : 'text-ink-muted'
-                                }`}
+                                  }`}
                               >
                                 {variance > 0 ? `+${formatNumber(variance)}` : formatNumber(variance)}
                               </span>
@@ -639,7 +668,7 @@ export default function InventoryPage() {
               <Button variant="outline" size="md" onClick={() => setIsCountModalOpen(false)}>
                 إلغاء
               </Button>
-              <Button variant="primary" size="md" onClick={handleSaveDraft}>
+              <Button variant="primary" size="md" isLoading={isSavingCount} onClick={handleSaveDraft}>
                 حفظ مسودة الجرد للمراجعة
               </Button>
             </div>

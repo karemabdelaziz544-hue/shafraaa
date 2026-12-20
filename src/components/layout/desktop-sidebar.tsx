@@ -102,7 +102,6 @@ export function DesktopSidebar() {
   const {
     shopName,
     currentUserName,
-    ownerName,
     userRole,
     can,
     isSupabaseConfigured,
@@ -112,7 +111,7 @@ export function DesktopSidebar() {
   } = useShop();
 
   const visibleItems = NAV_ITEMS.filter((item) => can(item.permission));
-  const displayName = currentUserName || ownerName;
+  const displayName = (currentUserName || '').trim() || 'المستخدم';
 
   return (
     <aside
@@ -218,7 +217,7 @@ export function DesktopSidebar() {
           title={`${displayName} (${ROLE_LABELS[userRole]}) — ${isSupabaseConfigured ? 'متصل بالسحابة' : 'وضع محلي'}`}
         >
           <div className="relative w-9 h-9 rounded-pill bg-primary-tint text-primary border border-line flex items-center justify-center font-bold text-sm shrink-0">
-            {displayName.slice(0, 1) || 'ك'}
+            {displayName.slice(0, 1) || 'م'}
             <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-pill bg-success border-2 border-surface" />
           </div>
           {!collapsed && (

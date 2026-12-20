@@ -26,13 +26,16 @@ import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { formatUserGreeting } from '@/lib/formatters';
+import { triggerBlobDownload } from '@/lib/export-feedback';
 import { getShopTodayDateKey } from '@/lib/timezone';
 
 export default function SettingsPage() {
   const {
     shopId,
     shopName,
-    ownerName,
+    shopTimezone,
+    currentUserName,
     userEmail,
     userRole,
     isSupabaseConfigured,
@@ -58,6 +61,11 @@ export default function SettingsPage() {
 
   const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
   const [isCheckingCloud, setIsCheckingCloud] = useState(false);
+  const [cloudCheckResult, setCloudCheckResult] = useState<{
+    ok: boolean;
+    text: string;
+    checkedAt: string;
+  } | null>(null);
   const [shopNameInput, setShopNameInput] = useState(shopName);
   const [isSavingShopName, setIsSavingShopName] = useState(false);
   const [shopNameMsg, setShopNameMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -110,9 +118,24 @@ export default function SettingsPage() {
 
   const handleSaveShopName = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmed = shopNameInput.trim();
+    if (trimmed.length < 2 || trimmed.length > 80) {
+      setShopNameMsg({
+        ok: false,
+        text: 'يجب أن يكون اسم المحل بين حرفين و 80 حرفاً.',
+      });
+      return;
+    }
+    if (trimmed === shopName.trim()) {
+      setShopNameMsg({
+        ok: true,
+        text: 'اسم المحل مطابق للاسم الحالي ولم يتغير. أدخل اسماً مختلفاً لتعديله.',
+      });
+      return;
+    }
     setIsSavingShopName(true);
     setShopNameMsg(null);
-    const res = await updateShopName(shopNameInput);
+    const res = await updateShopName(trimmed);
     setShopNameMsg({
       ok: res.ok,
       text: res.ok ? 'تم تحديث اسم المحل بنجاح في جميع الشاشات والفواتير!' : res.error || 'تعذر حفظ اسم المحل',
@@ -209,12 +232,9 @@ export default function SettingsPage() {
         jsonStr = exportDatabaseJSON();
       }
       const blob = new Blob([jsonStr], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `نسخة_احتياطية_كاملة_${shopName.replace(/\s+/g, '_')}_${getShopTodayDateKey()}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      const filename = `نسخة_احتياطية_كاملة_${shopName.replace(/\s+/g, '_')}_${getShopTodayDateKey()}.json`;
+      const dlRes = triggerBlobDownload(blob, filename, 'النسخة الاحتياطية');
+      setRestoreStatus(dlRes.message);
     } finally {
       setIsDownloadingBackup(false);
     }
@@ -237,10 +257,53 @@ export default function SettingsPage() {
     reader.readAsText(file);
   };
 
+  const formatCheckTime = () => {
+    try {
+      return new Intl.DateTimeFormat('ar-EG', {
+        timeZone: shopTimezone || 'Africa/Cairo',
+        year: 'numeric',
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }).format(new Date());
+    } catch {
+      return new Date().toLocaleString('ar-EG');
+    }
+  };
+
   const handleCheckConnection = async () => {
     setIsCheckingCloud(true);
-    await refreshFromCloud();
-    setIsCheckingCloud(false);
+    setCloudCheckResult(null);
+    try {
+      const ok = await refreshFromCloud();
+      const checkedAt = formatCheckTime();
+      setCloudCheckResult(
+        ok
+          ? {
+              ok: true,
+              checkedAt,
+              text: `تم فحص الاتصال بقاعدة البيانات بنجاح — الاتصال نشط (${shopName}).`,
+            }
+          : {
+              ok: false,
+              checkedAt,
+              text:
+                cloudError ||
+                'تعذر التحقق من الاتصال بقاعدة البيانات السحابية. يرجى المحاولة مرة أخرى.',
+            }
+      );
+    } catch (err: any) {
+      const checkedAt = formatCheckTime();
+      setCloudCheckResult({
+        ok: false,
+        checkedAt,
+        text: err?.message || 'حدث خطأ أثناء فحص الاتصال بقاعدة البيانات.',
+      });
+    } finally {
+      setIsCheckingCloud(false);
+    }
   };
 
   return (
@@ -251,7 +314,7 @@ export default function SettingsPage() {
           <span>إعدادات المحل والنسخ الاحتياطي</span>
         </h1>
         <p className="text-xs text-ink-muted">
-          أهلًا يا {ownerName} - إدارة بيانات المنشأة، مظهر النظام، حفظ نسخ الأمان الاحتياطية، وحالة الاتصال الفعلية
+          {formatUserGreeting(currentUserName)} - إدارة بيانات المنشأة، مظهر النظام، حفظ نسخ الأمان الاحتياطية، وحالة الاتصال الفعلية
         </p>
       </div>
 
@@ -272,7 +335,7 @@ export default function SettingsPage() {
             <div className="sm:col-span-2">
               <span className="text-ink-muted block mb-1.5">اسم المحل:</span>
               {userRole === 'admin' ? (
-                <form onSubmit={handleSaveShopName} className="space-y-2">
+                <form onSubmit={handleSaveShopName} noValidate className="space-y-2">
                   <div className="flex flex-col sm:flex-row gap-2">
                     <input
                       type="text"
@@ -289,9 +352,21 @@ export default function SettingsPage() {
                     </Button>
                   </div>
                   {shopNameMsg && (
-                    <p className={`text-xs font-bold ${shopNameMsg.ok ? 'text-success' : 'text-danger-text'}`}>
-                      {shopNameMsg.text}
-                    </p>
+                    <div
+                      role={shopNameMsg.ok ? 'status' : 'alert'}
+                      className={`p-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 ${
+                        shopNameMsg.ok
+                          ? 'bg-success-bg border-success-border text-success'
+                          : 'bg-danger-bg border-danger-border text-danger-text'
+                      }`}
+                    >
+                      {shopNameMsg.ok ? (
+                        <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{shopNameMsg.text}</span>
+                    </div>
                   )}
                 </form>
               ) : (
@@ -299,9 +374,9 @@ export default function SettingsPage() {
               )}
             </div>
             <div>
-              <span className="text-ink-muted block mb-1">المستخدم المسؤول:</span>
+              <span className="text-ink-muted block mb-1">المستخدم الحالي:</span>
               <p className="font-bold text-base text-ink-strong">
-                {ownerName} {userEmail ? `(${userEmail})` : ''}
+                {(currentUserName || '').trim() || 'المستخدم'} {userEmail ? `(${userEmail})` : ''}
               </p>
             </div>
             <div>
@@ -333,12 +408,11 @@ export default function SettingsPage() {
 
           {ownerFeedback && (
             <div
-              role="status"
-              className={`p-3 rounded-xl text-xs font-bold border flex items-center gap-2 ${
-                ownerFeedback.ok
-                  ? 'bg-success-bg border-success-border text-success'
-                  : 'bg-danger-bg border-danger-border text-danger-text'
-              }`}
+              role={ownerFeedback.ok ? 'status' : 'alert'}
+              className={`p-3 rounded-xl text-xs font-bold border flex items-center gap-2 ${ownerFeedback.ok
+                ? 'bg-success-bg border-success-border text-success'
+                : 'bg-danger-bg border-danger-border text-danger-text'
+                }`}
             >
               {ownerFeedback.ok ? (
                 <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
@@ -453,8 +527,8 @@ export default function SettingsPage() {
                             owner.isActive && !deactivateCheck.allowed
                               ? deactivateCheck.error
                               : owner.isActive
-                              ? 'إيقاف تفعيل المالك'
-                              : 'تفعيل المالك'
+                                ? 'إيقاف تفعيل المالك'
+                                : 'تفعيل المالك'
                           }
                           onClick={() => void handleToggleOwnerActive(owner.id, owner.isActive)}
                           className="text-xs"
@@ -501,11 +575,10 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => setTheme('light')}
-              className={`p-4 rounded-2xl border text-right transition-colors flex items-center justify-between ${
-                theme === 'light'
-                  ? 'bg-flame/20 border-flame text-ink-strong font-bold'
-                  : 'bg-surface-alt border-line text-ink hover:bg-oatmeal/50'
-              }`}
+              className={`p-4 rounded-2xl border text-right transition-colors flex items-center justify-between ${theme === 'light'
+                ? 'bg-flame/20 border-flame text-ink-strong font-bold'
+                : 'bg-surface-alt border-line text-ink hover:bg-oatmeal/50'
+                }`}
             >
               <div className="flex items-center gap-3">
                 <Sun strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-truffle dark:text-flame" />
@@ -520,11 +593,10 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => setTheme('dark')}
-              className={`p-4 rounded-2xl border text-right transition-colors flex items-center justify-between ${
-                theme === 'dark'
-                  ? 'bg-flame/20 border-flame text-ink-strong font-bold'
-                  : 'bg-surface-alt border-line text-ink hover:bg-oatmeal/50'
-              }`}
+              className={`p-4 rounded-2xl border text-right transition-colors flex items-center justify-between ${theme === 'dark'
+                ? 'bg-flame/20 border-flame text-ink-strong font-bold'
+                : 'bg-surface-alt border-line text-ink hover:bg-oatmeal/50'
+                }`}
             >
               <div className="flex items-center gap-3">
                 <Moon strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-fantastic dark:text-flame" />
@@ -546,13 +618,12 @@ export default function SettingsPage() {
             <span className="flex items-center gap-2">
               <Key
                 strokeWidth={ICON_TOKENS.strokeWidth}
-                className={`w-5 h-5 ${
-                  cloudStatus === 'connected'
-                    ? 'text-success'
-                    : cloudStatus === 'error'
+                className={`w-5 h-5 ${cloudStatus === 'connected'
+                  ? 'text-success'
+                  : cloudStatus === 'error'
                     ? 'text-danger-text'
                     : 'text-ink-muted'
-                }`}
+                  }`}
               />
               <span>حالة تكامل Supabase السحابي</span>
             </span>
@@ -572,26 +643,24 @@ export default function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-3">
           <div
-            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border ${
-              cloudStatus === 'connected'
-                ? 'bg-success-bg border-success-border'
-                : cloudStatus === 'error'
+            className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-xl border ${cloudStatus === 'connected'
+              ? 'bg-success-bg border-success-border'
+              : cloudStatus === 'error'
                 ? 'bg-danger-bg border-danger-border'
                 : 'bg-surface-alt border-line'
-            }`}
+              }`}
           >
             <div>
               <p className="text-xs font-bold text-ink-strong">حالة الاتصال الفعلية بقاعدة البيانات:</p>
               <p
-                className={`text-[11px] mt-0.5 ${
-                  cloudStatus === 'error' ? 'text-danger-text font-semibold' : 'text-ink-muted'
-                }`}
+                className={`text-[11px] mt-0.5 ${cloudStatus === 'error' ? 'text-danger-text font-semibold' : 'text-ink-muted'
+                  }`}
               >
                 {cloudStatus === 'connected'
                   ? `متصل سحابيًا بنجاح وتم التحقق من قراءة جداول المتجر (${shopName})`
                   : cloudStatus === 'error'
-                  ? cloudError || 'فشلت القراءة من قاعدة البيانات (تأكد من صلاحيات GRANT و RLS وربط الحساب بمتجر)'
-                  : 'يعمل التطبيق حاليًا في وضع التخزين المحلي (لم يتم إعداد مفاتيح Supabase)'}
+                    ? cloudError || 'فشلت القراءة من قاعدة البيانات (تأكد من صلاحيات GRANT و RLS وربط الحساب بمتجر)'
+                    : 'يعمل التطبيق حاليًا في وضع التخزين المحلي (لم يتم إعداد مفاتيح Supabase)'}
               </p>
             </div>
             <Badge
@@ -599,18 +668,41 @@ export default function SettingsPage() {
                 cloudStatus === 'connected'
                   ? 'success'
                   : cloudStatus === 'error'
-                  ? 'danger'
-                  : 'default'
+                    ? 'danger'
+                    : 'default'
               }
               className="shrink-0"
             >
               {cloudStatus === 'connected'
                 ? 'متصل ومفعل'
                 : cloudStatus === 'error'
-                ? 'فشل الاتصال بالبيانات'
-                : 'تخزين محلي نشط'}
+                  ? 'فشل الاتصال بالبيانات'
+                  : 'تخزين محلي نشط'}
             </Badge>
           </div>
+
+          {cloudCheckResult && (
+            <div
+              role={cloudCheckResult.ok ? 'status' : 'alert'}
+              className={`p-3 rounded-xl border text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                cloudCheckResult.ok
+                  ? 'bg-success-bg border-success-border text-success'
+                  : 'bg-danger-bg border-danger-border text-danger-text'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {cloudCheckResult.ok ? (
+                  <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                )}
+                <span>{cloudCheckResult.text}</span>
+              </span>
+              <span className="text-[11px] font-mono opacity-90 shrink-0">
+                آخر فحص: {cloudCheckResult.checkedAt}
+              </span>
+            </div>
+          )}
 
           {cloudStatus === 'error' && (
             <div className="p-3 bg-warning-bg border border-warning-border rounded-xl text-xs text-warning flex items-start gap-2">

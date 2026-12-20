@@ -17,12 +17,12 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { FormReportSkeleton } from '@/components/ui/skeleton';
-import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
+import { formatCurrency, formatArabicDateTime, formatUserGreeting } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export default function DrawerPage() {
   const {
-    ownerName,
+    currentUserName,
     shopTimezone,
     activeDrawer,
     drawerSessions,
@@ -48,6 +48,7 @@ export default function DrawerPage() {
   const [closingNotes, setClosingNotes] = useState('');
   const [openingCashInput, setOpeningCashInput] = useState('500');
   const [drawerError, setDrawerError] = useState<string | null>(null);
+  const [drawerSuccessMsg, setDrawerSuccessMsg] = useState<string | null>(null);
   const [drawerSaveState, setDrawerSaveState] = useState<SaveButtonState>('idle');
   const drawerLockRef = useRef(false);
 
@@ -101,22 +102,30 @@ export default function DrawerPage() {
     if (!activeDrawer || drawerLockRef.current) return;
     drawerLockRef.current = true;
     setDrawerError(null);
+    setDrawerSuccessMsg(null);
     setDrawerSaveState('saving');
-    const res = await closeDrawerSession(actualNum, closingNotes);
-    if (!res.ok) {
+    try {
+      const res = await closeDrawerSession(actualNum, closingNotes);
+      if (!res.ok) {
+        setDrawerSaveState('idle');
+        drawerLockRef.current = false;
+        setDrawerError(res.error || 'تعذر إغلاق الدرج في قاعدة البيانات');
+        return;
+      }
+      setDrawerSaveState('saved');
+      setDrawerSuccessMsg('تم تقفيل اليومية وإغلاق الدرج بنجاح.');
+      setTimeout(() => {
+        setDrawerSaveState('idle');
+        drawerLockRef.current = false;
+        setIsCloseModalOpen(false);
+        setActualCashInput('');
+        setClosingNotes('');
+      }, 450);
+    } catch (err: any) {
       setDrawerSaveState('idle');
       drawerLockRef.current = false;
-      setDrawerError(res.error || 'تعذر إغلاق الدرج في قاعدة البيانات');
-      return;
+      setDrawerError(err?.message || 'حدث خطأ غير متوقع أثناء إغلاق الدرج.');
     }
-    setDrawerSaveState('saved');
-    setTimeout(() => {
-      setDrawerSaveState('idle');
-      drawerLockRef.current = false;
-      setIsCloseModalOpen(false);
-      setActualCashInput('');
-      setClosingNotes('');
-    }, 450);
   };
 
   const handleOpenNewDrawer = async (e: React.FormEvent) => {
@@ -124,21 +133,29 @@ export default function DrawerPage() {
     if (drawerLockRef.current) return;
     drawerLockRef.current = true;
     setDrawerError(null);
+    setDrawerSuccessMsg(null);
     const op = parseFloat(openingCashInput) || 0;
     setDrawerSaveState('saving');
-    const res = await openNewDrawerSession(op);
-    if (!res.ok) {
+    try {
+      const res = await openNewDrawerSession(op);
+      if (!res.ok) {
+        setDrawerSaveState('idle');
+        drawerLockRef.current = false;
+        setDrawerError(res.error || 'تعذر فتح وردية الدرج في قاعدة البيانات');
+        return;
+      }
+      setDrawerSaveState('saved');
+      setDrawerSuccessMsg(`تم فتح وردية الدرج بنجاح برصيد افتتاحي ${formatCurrency(op)}.`);
+      setTimeout(() => {
+        setDrawerSaveState('idle');
+        drawerLockRef.current = false;
+        setIsOpenNewModalOpen(false);
+      }, 450);
+    } catch (err: any) {
       setDrawerSaveState('idle');
       drawerLockRef.current = false;
-      setDrawerError(res.error || 'تعذر فتح وردية الدرج في قاعدة البيانات');
-      return;
+      setDrawerError(err?.message || 'حدث خطأ غير متوقع أثناء فتح وردية الدرج.');
     }
-    setDrawerSaveState('saved');
-    setTimeout(() => {
-      setDrawerSaveState('idle');
-      drawerLockRef.current = false;
-      setIsOpenNewModalOpen(false);
-    }, 450);
   };
 
   return (
@@ -151,7 +168,7 @@ export default function DrawerPage() {
             <span>تقفيل الدرج اليومي واليومية</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا {ownerName} - الرصيد المتوقع = رصيد أول + الوارد النقدي - المنصرف النقدي. المحافظ وإنستاباي تتبع منفصلة.
+            {formatUserGreeting(currentUserName)} - الرصيد المتوقع = رصيد أول + الوارد النقدي - المنصرف النقدي. المحافظ وإنستاباي تتبع منفصلة.
           </p>
         </div>
 
@@ -206,6 +223,25 @@ export default function DrawerPage() {
         </div>
       </div>
 
+      {drawerSuccessMsg && (
+        <div
+          role="status"
+          className="p-3 rounded-xl bg-success-bg border border-success-border text-success text-xs font-bold flex items-center justify-between gap-2"
+        >
+          <span className="flex items-center gap-2">
+            <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+            <span>{drawerSuccessMsg}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setDrawerSuccessMsg(null)}
+            className="underline underline-offset-2 shrink-0"
+          >
+            إخفاء
+          </button>
+        </div>
+      )}
+
       {/* بطاقة تفاصيل الدرج المفتوح حاليًا */}
       {activeDrawer ? (
         <div className="space-y-5">
@@ -227,9 +263,8 @@ export default function DrawerPage() {
               <div className="text-left">
                 <span className="text-xs text-oatmeal block">النقدية المتوقعة بالدرج حاليًا</span>
                 <span
-                  className={`text-3xl sm:text-4xl font-black font-mono ${
-                    liveExpectedCash < 0 ? 'text-danger-border' : 'text-flame'
-                  }`}
+                  className={`text-3xl sm:text-4xl font-black font-mono ${liveExpectedCash < 0 ? 'text-danger-border' : 'text-flame'
+                    }`}
                 >
                   {formatCurrency(liveExpectedCash)}
                 </span>
@@ -307,10 +342,10 @@ export default function DrawerPage() {
                       unifiedCash
                         ? unifiedCash.totalCashOut
                         : activeDrawer.cashExpenses +
-                          activeDrawer.cashSupplierPayments +
-                          activeDrawer.cashReturns +
-                          activeDrawer.cashWithdrawals +
-                          (activeDrawer.cashEmployeePayments || 0)
+                        activeDrawer.cashSupplierPayments +
+                        activeDrawer.cashReturns +
+                        activeDrawer.cashWithdrawals +
+                        (activeDrawer.cashEmployeePayments || 0)
                     )}
                   </span>
                 </div>
@@ -439,15 +474,15 @@ export default function DrawerPage() {
                     </td>
                     <td className="p-3 sm:p-4 font-mono font-black text-danger-text dark:text-flame">
                       {session.status === 'closed' &&
-                      session.actualCash !== null &&
-                      session.actualCash !== undefined
+                        session.actualCash !== null &&
+                        session.actualCash !== undefined
                         ? formatCurrency(session.actualCash)
                         : '-'}
                     </td>
                     <td className="p-3 sm:p-4 font-mono font-black">
                       {session.status === 'closed' &&
-                      session.difference !== null &&
-                      session.difference !== undefined ? (
+                        session.difference !== null &&
+                        session.difference !== undefined ? (
                         session.difference === 0 ? (
                           <span className="text-success">مطابق تمامًا (0.00)</span>
                         ) : session.difference < 0 ? (
@@ -501,7 +536,7 @@ export default function DrawerPage() {
         >
           <form onSubmit={handleCloseDrawer} className="space-y-4">
             {drawerError && (
-              <div className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
+              <div role="alert" className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
                 {drawerError}
               </div>
             )}
@@ -541,13 +576,12 @@ export default function DrawerPage() {
             {/* إظهار الفارق لحظياً */}
             {actualCashInput && (
               <div
-                className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between ${
-                  liveDifference === 0
-                    ? 'bg-success-bg text-success border-success-border'
-                    : liveDifference < 0
+                className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between ${liveDifference === 0
+                  ? 'bg-success-bg text-success border-success-border'
+                  : liveDifference < 0
                     ? 'bg-danger-bg text-danger-text border-danger-border'
                     : 'bg-info-bg text-ink-strong border-info-border'
-                }`}
+                  }`}
               >
                 <span>نتيجة المطابقة:</span>
                 <span className="font-black text-sm inline-flex items-center gap-1.5">
@@ -597,7 +631,7 @@ export default function DrawerPage() {
         >
           <form onSubmit={handleOpenNewDrawer} className="space-y-4">
             {drawerError && (
-              <div className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
+              <div role="alert" className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
                 {drawerError}
               </div>
             )}

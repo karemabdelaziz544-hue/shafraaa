@@ -29,7 +29,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { DashboardSkeleton } from '@/components/ui/skeleton';
 import { AnimatedNumber } from '@/components/motion/animated-number';
-import { formatCurrency, formatPercent } from '@/lib/formatters';
+import { formatCurrency, formatPercent, formatUserGreeting } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export default function HomePage() {
@@ -99,20 +99,20 @@ export default function HomePage() {
   const unifiedDrawerCash =
     activeDrawer && activeDrawerDate
       ? computeDailyClosePreview({
-          closeDate: activeDrawerDate,
-          timeZone: shopTimezone,
-          openingCash: activeDrawer.openingCash,
-          drawerSessions,
-          ownerWithdrawals,
-          salesInvoices,
-          salesReturns,
-          onlineOrders,
-          shippingSettlements,
-          expenses,
-          supplierPayments,
-          employeeTransactions,
-          closingAdjustments,
-        })
+        closeDate: activeDrawerDate,
+        timeZone: shopTimezone,
+        openingCash: activeDrawer.openingCash,
+        drawerSessions,
+        ownerWithdrawals,
+        salesInvoices,
+        salesReturns,
+        onlineOrders,
+        shippingSettlements,
+        expenses,
+        supplierPayments,
+        employeeTransactions,
+        closingAdjustments,
+      })
       : null;
   const currentDrawerCash = unifiedDrawerCash ? unifiedDrawerCash.expectedCash : 0;
 
@@ -142,8 +142,8 @@ export default function HomePage() {
         subtitle: resolved.isApprovedSalaryRun
           ? 'مسير مرتبات معتمد (إجمالي الراتب)'
           : exp.type === 'fixed'
-          ? 'مصروف ثابت'
-          : 'مصروف متغير',
+            ? 'مصروف ثابت'
+            : 'مصروف متغير',
         amount: resolved.amount,
         type: 'expense',
         time: exp.createdAt,
@@ -160,7 +160,7 @@ export default function HomePage() {
         <div className="space-y-1">
           <span className="shafra-label">لوحة التحكم الكاملة</span>
           <h1 className="text-page-title font-bold text-ink-strong">
-            أهلًا يا {currentUserName || ownerName}، يوم موفق في تجارتك
+            {formatUserGreeting(currentUserName)}، يوم موفق في تجارتك
           </h1>
           <p className="text-sm text-ink-muted max-w-xl">
             كل عمليات محلك تحت سيطرتك المباشرة: مبيعات، تكلفة حقيقية، مخزون دقيق، وتقفيل الدرج بالجنيه المصري.
@@ -499,11 +499,10 @@ export default function HomePage() {
                       <td className="px-5 py-3.5">
                         <div className="flex items-center gap-3">
                           <div
-                            className={`w-9 h-9 rounded-control flex items-center justify-center shrink-0 ${
-                              act.type === 'sale'
-                                ? 'bg-success-bg text-success'
-                                : 'bg-danger-bg text-danger-text'
-                            }`}
+                            className={`w-9 h-9 rounded-control flex items-center justify-center shrink-0 ${act.type === 'sale'
+                              ? 'bg-success-bg text-success'
+                              : 'bg-danger-bg text-danger-text'
+                              }`}
                           >
                             {act.type === 'sale' ? (
                               <ArrowDownRight strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
@@ -531,9 +530,8 @@ export default function HomePage() {
                       </td>
                       <td className="px-5 py-3.5 text-left whitespace-nowrap">
                         <span
-                          className={`text-sm font-bold font-mono ${
-                            act.type === 'sale' ? 'text-success' : 'text-danger-text'
-                          }`}
+                          className={`text-sm font-bold font-mono ${act.type === 'sale' ? 'text-success' : 'text-danger-text'
+                            }`}
                         >
                           {act.type === 'sale' ? '+' : '-'}
                           {formatCurrency(act.amount)}

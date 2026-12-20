@@ -37,6 +37,7 @@ import {
   type PermissionKey,
   type RoleKey,
 } from '@/lib/rbac';
+import { localizeAuthAndValidationError } from '@/lib/error-messages';
 
 export function generateUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -52,7 +53,10 @@ export function generateUuid(): string {
 export function assertSupabaseOk<T extends { error: any }>(res: T, actionLabel: string): T {
   if (res.error) {
     const code = res.error.code ? ` [${res.error.code}]` : '';
-    const msg = res.error.message || 'خطأ غير معروف في قاعدة البيانات';
+    const msg = localizeAuthAndValidationError(
+      res.error.message,
+      'حدث خطأ غير معروف في قاعدة البيانات'
+    );
     throw new Error(`${actionLabel}${code}: ${msg}`);
   }
   return res;
@@ -174,7 +178,7 @@ export async function loadShopDataFromSupabase(
   );
   const closingVarianceThreshold =
     Number.isFinite(rawClosingThreshold) && rawClosingThreshold >= 0 ? rawClosingThreshold : 100;
-  const currentUserName = profile.full_name || 'المستخدم';
+  const currentUserName = (profile.full_name || '').trim();
   const sessionTimeoutMinutes = Number(
     (shopRow as { session_timeout_minutes?: number } | null)?.session_timeout_minutes || 120
   );
@@ -330,171 +334,171 @@ export async function loadShopDataFromSupabase(
   ] = await Promise.all([
     canReadProducts
       ? supabase
-          .from('products')
-          .select(productSelectCols)
-          .eq('shop_id', shopId)
-          .is('deleted_at', null)
-          .order('created_at', { ascending: false })
+        .from('products')
+        .select(productSelectCols)
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadCustomers
       ? supabase
-          .from('customers')
-          .select('id, shop_id, name, phone, credit_limit, current_balance, notes, created_at')
-          .eq('shop_id', shopId)
-          .is('deleted_at', null)
-          .order('created_at', { ascending: false })
+        .from('customers')
+        .select('id, shop_id, name, phone, credit_limit, current_balance, notes, created_at')
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadSuppliers
       ? supabase
-          .from('suppliers')
-          .select('id, shop_id, name, phone, owed_balance, notes, created_at')
-          .eq('shop_id', shopId)
-          .is('deleted_at', null)
-          .order('created_at', { ascending: false })
+        .from('suppliers')
+        .select('id, shop_id, name, phone, owed_balance, notes, created_at')
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
       : Promise.resolve(okEmpty),
     permissions['suppliers.view'] || permissions['reports.view']
       ? supabase
-          .from('supplier_payments')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('payment_date', { ascending: false })
-          .order('created_at', { ascending: false })
+        .from('supplier_payments')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('payment_date', { ascending: false })
+        .order('created_at', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadInventory
       ? supabase
-          .from('damaged_items')
-          .select('*')
+        .from('damaged_items')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: false })
+      : Promise.resolve(okEmpty),
+    canReadSales
+      ? (() => {
+        let q = supabase
+          .from('sales_invoices')
+          .select(salesSelectCols)
           .eq('shop_id', shopId)
-          .order('created_at', { ascending: false })
+          .is('deleted_at', null)
+          .order('created_at', { ascending: false });
+        if (!permissions['sales.view_all'] && !permissions['reports.view'] && !permissions['dashboard.view']) {
+          q = q.eq('created_by', userId);
+        }
+        return q;
+      })()
       : Promise.resolve(okEmpty),
     canReadSales
       ? (() => {
-          let q = supabase
-            .from('sales_invoices')
-            .select(salesSelectCols)
-            .eq('shop_id', shopId)
-            .is('deleted_at', null)
-            .order('created_at', { ascending: false });
-          if (!permissions['sales.view_all'] && !permissions['reports.view'] && !permissions['dashboard.view']) {
-            q = q.eq('created_by', userId);
-          }
-          return q;
-        })()
-      : Promise.resolve(okEmpty),
-    canReadSales
-      ? (() => {
-          let q = supabase
-            .from('sales_returns')
-            .select('*, sales_return_items(*)')
-            .eq('shop_id', shopId)
-            .order('created_at', { ascending: false });
-          if (!permissions['sales.view_all'] && !permissions['reports.view']) {
-            q = q.eq('created_by', userId);
-          }
-          return q;
-        })()
+        let q = supabase
+          .from('sales_returns')
+          .select('*, sales_return_items(*)')
+          .eq('shop_id', shopId)
+          .order('created_at', { ascending: false });
+        if (!permissions['sales.view_all'] && !permissions['reports.view']) {
+          q = q.eq('created_by', userId);
+        }
+        return q;
+      })()
       : Promise.resolve(okEmpty),
     permissions['suppliers.view'] || permissions['reports.view']
       ? supabase
-          .from('purchase_invoices')
-          .select('*, purchase_invoice_items(*)')
-          .eq('shop_id', shopId)
-          .is('deleted_at', null)
-          .order('created_at', { ascending: false })
+        .from('purchase_invoices')
+        .select('*, purchase_invoice_items(*)')
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadExpenses
       ? supabase
-          .from('expenses')
-          .select('*')
-          .eq('shop_id', shopId)
-          .is('deleted_at', null)
-          .order('expense_date', { ascending: false })
+        .from('expenses')
+        .select('*')
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('expense_date', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadWithdrawals
       ? supabase
-          .from('owner_withdrawals')
-          .select('*')
-          .eq('shop_id', shopId)
-          .is('deleted_at', null)
-          .order('withdrawal_date', { ascending: false })
+        .from('owner_withdrawals')
+        .select('*')
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('withdrawal_date', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadInventory
       ? supabase
-          .from('physical_inventory_counts')
-          .select('*, physical_inventory_items(*)')
-          .eq('shop_id', shopId)
-          .order('created_at', { ascending: false })
+        .from('physical_inventory_counts')
+        .select('*, physical_inventory_items(*)')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadDrawer
       ? supabase
-          .from('drawer_sessions')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('opened_at', { ascending: false })
+        .from('drawer_sessions')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('opened_at', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadAudit
       ? supabase
-          .from('audit_logs')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('created_at', { ascending: false })
-          .limit(150)
+        .from('audit_logs')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: false })
+        .limit(150)
       : Promise.resolve(okEmpty),
     canReadOnlineOrders
       ? supabase
-          .from('online_orders')
-          .select('*, online_order_items(*)')
-          .eq('shop_id', shopId)
-          .order('created_at', { ascending: false })
-          .limit(200)
+        .from('online_orders')
+        .select('*, online_order_items(*)')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: false })
+        .limit(200)
       : Promise.resolve(okEmpty),
     canReadStockMovements
       ? supabase
-          .from('stock_movements')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('created_at', { ascending: false })
-          .limit(1500)
+        .from('stock_movements')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: false })
+        .limit(1500)
       : Promise.resolve(okEmpty),
     canReadEmployees
       ? supabase
-          .from('employees')
-          .select('*')
-          .eq('shop_id', shopId)
-          .is('deleted_at', null)
-          .order('created_at', { ascending: false })
+        .from('employees')
+        .select('*')
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadEmployees
       ? supabase
-          .from('employee_transactions')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('date', { ascending: false })
-          .order('created_at', { ascending: false })
-          .limit(1000)
+        .from('employee_transactions')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('date', { ascending: false })
+        .order('created_at', { ascending: false })
+        .limit(1000)
       : Promise.resolve(okEmpty),
     canReadExpenses || canReadClosing
       ? supabase
-          .from('expense_categories')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('sort_order', { ascending: true })
-          .order('name', { ascending: true })
+        .from('expense_categories')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('sort_order', { ascending: true })
+        .order('name', { ascending: true })
       : Promise.resolve(okEmpty),
     canReadExpenses || canReadClosing
       ? supabase
-          .from('recurring_expense_templates')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('day_of_month', { ascending: true })
+        .from('recurring_expense_templates')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('day_of_month', { ascending: true })
       : Promise.resolve(okEmpty),
     canReadClosing || canReadOnlineOrders
       ? supabase
-          .from('shipping_settlements')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('settlement_date', { ascending: false })
-          .limit(500)
+        .from('shipping_settlements')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('settlement_date', { ascending: false })
+        .limit(500)
       : Promise.resolve(okEmpty),
     supabase
       .from('daily_closes')
@@ -510,27 +514,27 @@ export async function loadShopDataFromSupabase(
       .limit(60),
     canReadClosing
       ? supabase
-          .from('closing_adjustments')
-          .select('*')
-          .eq('shop_id', shopId)
-          .order('adjustment_date', { ascending: false })
-          .limit(400)
+        .from('closing_adjustments')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('adjustment_date', { ascending: false })
+        .limit(400)
       : Promise.resolve(okEmpty),
     canReadClosing || canReadEmployees
       ? supabase
-          .from('monthly_salary_runs')
-          .select('*, monthly_salary_run_items(*)')
-          .eq('shop_id', shopId)
-          .order('month_key', { ascending: false })
-          .limit(60)
+        .from('monthly_salary_runs')
+        .select('*, monthly_salary_run_items(*)')
+        .eq('shop_id', shopId)
+        .order('month_key', { ascending: false })
+        .limit(60)
       : Promise.resolve(okEmpty),
     canReadShopOwners
       ? supabase
-          .from('shop_owners')
-          .select('*')
-          .eq('shop_id', shopId)
-          .is('deleted_at', null)
-          .order('created_at', { ascending: true })
+        .from('shop_owners')
+        .select('*')
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: true })
       : Promise.resolve(okEmpty),
   ]);
 
@@ -783,7 +787,7 @@ export async function loadShopDataFromSupabase(
     mappedOwners.length > 0
       ? mappedOwners
       : ignoreMissingShopOwners
-      ? [
+        ? [
           {
             id: `fallback-owner-${shopId}`,
             shopId,
@@ -793,7 +797,7 @@ export async function loadShopDataFromSupabase(
             deletedAt: null,
           },
         ]
-      : [];
+        : [];
 
   const ownerNameById = new Map(shopOwners.map((o) => [o.id, o.name]));
   const fallbackOwnerId = shopOwners[0]?.id || '';
@@ -959,12 +963,12 @@ export async function loadShopDataFromSupabase(
   const expenseCategories: ExpenseCategory[] =
     (expenseCatsRes.data || []).length > 0
       ? (expenseCatsRes.data || []).map((c: any) => ({
-          id: c.id,
-          name: c.name,
-          costType: c.cost_type === 'fixed' ? 'fixed' : 'variable',
-          isActive: c.is_active !== false,
-          sortOrder: Number(c.sort_order || 100),
-        }))
+        id: c.id,
+        name: c.name,
+        costType: c.cost_type === 'fixed' ? 'fixed' : 'variable',
+        isActive: c.is_active !== false,
+        sortOrder: Number(c.sort_order || 100),
+      }))
       : DEFAULT_EXPENSE_CATEGORIES.map((c, idx) => ({ ...c, id: `default-exp-cat-${idx + 1}` }));
 
   const recurringExpenseTemplates: RecurringExpenseTemplate[] = (recurringTplRes.data || []).map(
@@ -1088,10 +1092,10 @@ export async function loadShopDataFromSupabase(
           it.settlement_status === 'overpaid' || it.settlement_status === 'settled' || it.settlement_status === 'payable'
             ? it.settlement_status
             : computed < 0
-            ? 'overpaid'
-            : computed === 0
-            ? 'settled'
-            : 'payable';
+              ? 'overpaid'
+              : computed === 0
+                ? 'settled'
+                : 'payable';
         return {
           id: it.id,
           employeeId: it.employee_id,

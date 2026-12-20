@@ -18,12 +18,12 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
-import { formatCurrency } from '@/lib/formatters';
+import { formatCurrency, formatUserGreeting } from '@/lib/formatters';
 import { getShopCurrentMonthKey, getShopTodayDateKey } from '@/lib/timezone';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export default function DamagedInventoryPage() {
-  const { products, damagedItems, addDamagedItem, can, isInitialLoading, shopTimezone, ownerName } = useShop();
+  const { products, damagedItems, addDamagedItem, can, isInitialLoading, shopTimezone, currentUserName } = useShop();
   const canViewCost = can('finance.view_cost_profit');
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -142,7 +142,7 @@ export default function DamagedInventoryPage() {
             <span>سجل الهالك والتوالف وفاقد المخزون</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا {ownerName} - تسجيل التوالف يخفض المخزون ويحسب خسارة بالتكلفة لضبط الأرباح الصافية
+            {formatUserGreeting(currentUserName)} - تسجيل التوالف يخفض المخزون ويحسب خسارة بالتكلفة لضبط الأرباح الصافية
           </p>
         </div>
 
@@ -360,11 +360,10 @@ export default function DamagedInventoryPage() {
                     unitCost: p ? p.costPrice + p.extraCost : 0,
                   });
                 }}
-                className={`py-2 px-3 rounded-xl border font-bold transition-colors ${
-                  formData.selectionMode === 'product'
-                    ? 'bg-truffle text-truffle-ink border-truffle'
-                    : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                }`}
+                className={`py-2 px-3 rounded-xl border font-bold transition-colors ${formData.selectionMode === 'product'
+                  ? 'bg-truffle text-truffle-ink border-truffle'
+                  : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                  }`}
               >
                 صنف مسجل بالمخزن
               </button>
@@ -379,11 +378,10 @@ export default function DamagedInventoryPage() {
                     unitCost: 0,
                   })
                 }
-                className={`py-2 px-3 rounded-xl border font-bold transition-colors ${
-                  formData.selectionMode === 'custom'
-                    ? 'bg-truffle text-truffle-ink border-truffle'
-                    : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                }`}
+                className={`py-2 px-3 rounded-xl border font-bold transition-colors ${formData.selectionMode === 'custom'
+                  ? 'bg-truffle text-truffle-ink border-truffle'
+                  : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                  }`}
               >
                 وصف خارجي (مثل: مفتاح مكسور)
               </button>

@@ -24,6 +24,8 @@ import {
   type EmployeeMonthlyPayroll,
 } from '@/lib/payroll';
 import { formatCurrency } from '@/lib/formatters';
+import { triggerPrintDialog, triggerWorkbookDownload } from '@/lib/export-feedback';
+import { useToast } from '@/components/motion/toast-provider';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button, type SaveButtonState } from '@/components/ui/button';
@@ -48,6 +50,8 @@ export default function MonthlyPayrollPage() {
   } = useShop();
 
   const canManage = can('employees.manage');
+  const { successToast, errorToast } = useToast();
+  const [exportFeedback, setExportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const canExport = can('export.data');
 
   const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentMonthKey(shopTimezone));
@@ -173,6 +177,14 @@ export default function MonthlyPayrollPage() {
     }, 450);
   };
 
+  const handlePrintPayroll = () => {
+    setExportFeedback({ ok: true, text: 'جاري فتح نافذة الطباعة...' });
+    const res = triggerPrintDialog('كشف الرواتب الشهري');
+    setExportFeedback({ ok: res.ok, text: res.message });
+    if (res.ok) successToast(res.message);
+    else errorToast(res.message);
+  };
+
   const handleExportExcel = () => {
     const wb = XLSX.utils.book_new();
     const sheetData = rows.map((r) => ({
@@ -187,7 +199,10 @@ export default function MonthlyPayrollPage() {
       'صافي المتبقي المستحق': r.payroll.remainingDue,
     }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetData), `رواتب_${selectedMonth}`);
-    XLSX.writeFile(wb, `كشف_الرواتب_${selectedMonth}.xlsx`);
+    const res = triggerWorkbookDownload(XLSX, wb, `كشف_الرواتب_${selectedMonth}.xlsx`);
+    setExportFeedback({ ok: res.ok, text: res.message });
+    if (res.ok) successToast(res.message);
+    else errorToast(res.message);
   };
 
   return (
@@ -224,7 +239,7 @@ export default function MonthlyPayrollPage() {
             />
           </div>
 
-          <Button variant="outline" size="sm" onClick={() => window.print()}>
+          <Button variant="outline" size="sm" onClick={handlePrintPayroll}>
             <Printer strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 ml-1" />
             <span>طباعة</span>
           </Button>
@@ -237,6 +252,33 @@ export default function MonthlyPayrollPage() {
           )}
         </div>
       </div>
+
+      {exportFeedback && (
+        <div
+          role={exportFeedback.ok ? 'status' : 'alert'}
+          className={`no-print p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+            exportFeedback.ok
+              ? 'bg-success-bg border-success-border text-success'
+              : 'bg-danger-bg border-danger-border text-danger-text'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {exportFeedback.ok ? (
+              <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+            )}
+            <span>{exportFeedback.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setExportFeedback(null)}
+            className="text-xs font-bold underline underline-offset-2 shrink-0"
+          >
+            إخفاء
+          </button>
+        </div>
+      )}
 
       {/* مؤشرات كشف الشهر */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -377,13 +419,12 @@ export default function MonthlyPayrollPage() {
                       </td>
                       <td className="px-2 py-3 text-center whitespace-nowrap">
                         <span
-                          className={`font-mono font-black text-xs sm:text-sm ${
-                            isNegative
-                              ? 'text-danger-text'
-                              : isPaid
+                          className={`font-mono font-black text-xs sm:text-sm ${isNegative
+                            ? 'text-danger-text'
+                            : isPaid
                               ? 'text-success'
                               : 'text-primary'
-                          }`}
+                            }`}
                         >
                           {formatCurrency(payroll.remainingDue)}
                         </span>
@@ -482,9 +523,9 @@ export default function MonthlyPayrollPage() {
                   -
                   {formatCurrency(
                     payingRow.payroll.advances +
-                      payingRow.payroll.expenses +
-                      payingRow.payroll.deductions +
-                      payingRow.payroll.salaryPayments
+                    payingRow.payroll.expenses +
+                    payingRow.payroll.deductions +
+                    payingRow.payroll.salaryPayments
                   )}
                 </span>
               </div>
@@ -535,11 +576,10 @@ export default function MonthlyPayrollPage() {
             {/* تحذير قبل جعل المتبقي المستحق سالباً */}
             {parsedPayAmount > 0 && (
               <div
-                className={`p-3 rounded-control border text-xs space-y-2 ${
-                  payProjection.willBeNegative
-                    ? 'bg-danger-bg border-danger-border text-danger-text'
-                    : 'bg-success-bg border-success-border text-success'
-                }`}
+                className={`p-3 rounded-control border text-xs space-y-2 ${payProjection.willBeNegative
+                  ? 'bg-danger-bg border-danger-border text-danger-text'
+                  : 'bg-success-bg border-success-border text-success'
+                  }`}
               >
                 <div className="flex justify-between font-bold">
                   <span>المتبقي المستحق بعد الصرف:</span>

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, m } from 'framer-motion';
 import {
@@ -255,6 +255,12 @@ export default function NewSalePage() {
 
   const canEditPriceOrDiscount = can('pos.apply_discount');
 
+  useEffect(() => {
+    if (!canEditPriceOrDiscount && overallDiscount !== 0) {
+      setOverallDiscount(0);
+    }
+  }, [canEditPriceOrDiscount, overallDiscount]);
+
   const updateUnitPrice = (productId: string, newPrice: number) => {
     if (!canEditPriceOrDiscount) {
       const msg = 'ليس لديك صلاحية تعديل سعر الوحدة في نقطة البيع.';
@@ -288,16 +294,20 @@ export default function NewSalePage() {
     }
   };
 
+  const effectiveOverallDiscount = canEditPriceOrDiscount
+    ? Math.max(0, Number(overallDiscount) || 0)
+    : 0;
   const subtotal = cart.reduce(
-    (sum, item) => sum + (item.quantity * item.unitPrice - item.discount),
+    (sum, item) =>
+      sum + (item.quantity * item.unitPrice - (canEditPriceOrDiscount ? item.discount : 0)),
     0
   );
-  const totalAmount = Math.max(0, subtotal - overallDiscount);
+  const totalAmount = Math.max(0, subtotal - effectiveOverallDiscount);
   const actualPaidAmount = isPaidAmountManual
     ? parseFloat(paidAmountInput) || 0
     : paymentMethod === 'credit'
-    ? 0
-    : totalAmount;
+      ? 0
+      : totalAmount;
   const remainingDebt = Math.max(0, totalAmount - actualPaidAmount);
 
   const handleCompleteSale = async () => {
@@ -343,9 +353,9 @@ export default function NewSalePage() {
         productId: item.product.id,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
-        discount: item.discount,
+        discount: canEditPriceOrDiscount ? item.discount : 0,
       })),
-      overallDiscount,
+      overallDiscount: effectiveOverallDiscount,
       paymentMethod,
       paidAmount: actualPaidAmount,
     });
@@ -505,11 +515,10 @@ export default function NewSalePage() {
                   <div
                     key={p.id}
                     onClick={() => addToCart(p)}
-                    className={`group bg-surface p-3.5 rounded-2xl border transition-all flex flex-col justify-between select-none ${
-                      isOut
-                        ? 'border-danger-border/60 opacity-65 cursor-not-allowed'
-                        : 'border-line hover:border-flame hover:shadow-card cursor-pointer active:scale-95'
-                    }`}
+                    className={`group bg-surface p-3.5 rounded-2xl border transition-all flex flex-col justify-between select-none ${isOut
+                      ? 'border-danger-border/60 opacity-65 cursor-not-allowed'
+                      : 'border-line hover:border-flame hover:shadow-card cursor-pointer active:scale-95'
+                      }`}
                   >
                     <div>
                       <div className="flex items-center justify-between gap-1 mb-1">
@@ -723,11 +732,10 @@ export default function NewSalePage() {
                       setPaymentMethod('cash');
                       setIsPaidAmountManual(false);
                     }}
-                    className={`py-2 rounded-xl font-bold border transition-colors ${
-                      paymentMethod === 'cash'
-                        ? 'bg-success text-success-ink border-success'
-                        : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                    }`}
+                    className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'cash'
+                      ? 'bg-success text-success-ink border-success'
+                      : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                      }`}
                   >
                     كاش
                   </button>
@@ -737,11 +745,10 @@ export default function NewSalePage() {
                       setPaymentMethod('wallet');
                       setIsPaidAmountManual(false);
                     }}
-                    className={`py-2 rounded-xl font-bold border transition-colors ${
-                      paymentMethod === 'wallet'
-                        ? 'bg-primary text-primary-fg border-flame'
-                        : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                    }`}
+                    className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'wallet'
+                      ? 'bg-primary text-primary-fg border-flame'
+                      : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                      }`}
                   >
                     محفظة
                   </button>
@@ -751,11 +758,10 @@ export default function NewSalePage() {
                       setPaymentMethod('instapay');
                       setIsPaidAmountManual(false);
                     }}
-                    className={`py-2 rounded-xl font-bold border transition-colors ${
-                      paymentMethod === 'instapay'
-                        ? 'bg-fantastic text-palladian border-fantastic'
-                        : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                    }`}
+                    className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'instapay'
+                      ? 'bg-fantastic text-palladian border-fantastic'
+                      : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                      }`}
                   >
                     إنستاباي
                   </button>
@@ -766,11 +772,10 @@ export default function NewSalePage() {
                       setIsPaidAmountManual(true);
                       setPaidAmountInput('0');
                     }}
-                    className={`py-2 rounded-xl font-bold border transition-colors ${
-                      paymentMethod === 'credit'
-                        ? 'bg-truffle text-truffle-ink border-truffle'
-                        : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                    }`}
+                    className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'credit'
+                      ? 'bg-truffle text-truffle-ink border-truffle'
+                      : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                      }`}
                   >
                     آجل
                   </button>
@@ -780,25 +785,49 @@ export default function NewSalePage() {
               {/* الخصم والمبلغ المدفوع */}
               <div className="grid grid-cols-2 gap-2 pt-2 border-t border-divider">
                 <div>
-                  <label className="text-[11px] font-bold text-ink">خصم إضافي (ج.م)</label>
-                  {can('pos.apply_discount') ? (
-                    <input
-                      type="number"
-                      value={overallDiscount || ''}
-                      placeholder="0"
-                      onChange={(e) => setOverallDiscount(parseFloat(e.target.value) || 0)}
-                      className="w-full h-9 px-2 text-xs border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
-                    />
-                  ) : (
-                    <div className="w-full h-9 px-2 text-[11px] border border-line bg-surface-alt text-ink-muted rounded-lg flex items-center">
-                      الخصم غير مصرح به
-                    </div>
+                  <label htmlFor="pos-overall-discount" className="text-[11px] font-bold text-ink">
+                    خصم إضافي (ج.م)
+                  </label>
+                  <input
+                    id="pos-overall-discount"
+                    name="overallDiscount"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    disabled={!canEditPriceOrDiscount}
+                    readOnly={!canEditPriceOrDiscount}
+                    aria-label="خصم إضافي (ج.م)"
+                    aria-describedby={!canEditPriceOrDiscount ? 'pos-discount-denied-msg' : undefined}
+                    value={canEditPriceOrDiscount ? (overallDiscount || '') : '0'}
+                    placeholder="0"
+                    onChange={(e) => {
+                      if (!canEditPriceOrDiscount) return;
+                      setOverallDiscount(Math.max(0, parseFloat(e.target.value) || 0));
+                    }}
+                    className={`w-full h-9 px-2 text-xs border border-line rounded-lg focus:outline-none ${
+                      canEditPriceOrDiscount
+                        ? 'bg-surface text-ink-strong focus:border-flame'
+                        : 'bg-surface-alt text-ink-muted cursor-not-allowed opacity-70'
+                    }`}
+                  />
+                  {!canEditPriceOrDiscount && (
+                    <p
+                      id="pos-discount-denied-msg"
+                      className="mt-1 text-[11px] font-semibold text-ink-muted"
+                    >
+                      الخصم غير مصرح به لحسابك
+                    </p>
                   )}
                 </div>
                 <div>
-                  <label className="text-[11px] font-bold text-ink">المبلغ المدفوع (ج.م)</label>
+                  <label htmlFor="pos-paid-amount" className="text-[11px] font-bold text-ink">
+                    المبلغ المدفوع (ج.م)
+                  </label>
                   <input
+                    id="pos-paid-amount"
+                    name="paidAmount"
                     type="number"
+                    aria-label="المبلغ المدفوع (ج.م)"
                     value={isPaidAmountManual ? paidAmountInput : actualPaidAmount}
                     onChange={(e) => {
                       setIsPaidAmountManual(true);
@@ -815,10 +844,10 @@ export default function NewSalePage() {
                   <span>المجموع:</span>
                   <span>{formatCurrency(subtotal)}</span>
                 </div>
-                {overallDiscount > 0 && (
+                {effectiveOverallDiscount > 0 && (
                   <div className="flex justify-between text-danger-text font-bold">
                     <span>الخصم:</span>
-                    <span>-{formatCurrency(overallDiscount)}</span>
+                    <span>-{formatCurrency(effectiveOverallDiscount)}</span>
                   </div>
                 )}
                 <div className="flex justify-between text-sm font-black text-ink-strong border-t border-divider pt-1">
@@ -850,11 +879,10 @@ export default function NewSalePage() {
                 saveState={saleSaveState}
                 savedText="تم حفظ الفاتورة"
                 onClick={handleCompleteSale}
-                className={`w-full h-14 text-base font-bold transition-all ${
-                  isDrawerClosed || isPeriodLocked
-                    ? 'border-danger-border bg-danger-bg text-danger-text cursor-not-allowed shadow-none'
-                    : 'shadow-accent'
-                }`}
+                className={`w-full h-14 text-base font-bold transition-all ${isDrawerClosed || isPeriodLocked
+                  ? 'border-danger-border bg-danger-bg text-danger-text cursor-not-allowed shadow-none'
+                  : 'shadow-accent'
+                  }`}
               >
                 {isDrawerClosed ? (
                   <>

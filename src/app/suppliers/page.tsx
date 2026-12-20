@@ -26,7 +26,7 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { LIST_ITEM_TRANSITION } from '@/lib/motion';
-import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
+import { formatCurrency, formatArabicDateTime, formatUserGreeting } from '@/lib/formatters';
 import { buildSupplierStatement, checkNegativeExpectedCashImpact } from '@/lib/calculations';
 import { findDuplicatePhone, validatePhone } from '@/lib/validation';
 import { ICON_TOKENS } from '@/lib/design-tokens';
@@ -50,6 +50,7 @@ export default function SuppliersPage() {
     purchaseInvoices,
     supplierPayments,
     liveExpectedCash,
+    currentUserName,
     addSupplier,
     addSupplierPayment,
     createPurchaseInvoice,
@@ -124,8 +125,8 @@ export default function SuppliersPage() {
     purchaseData.paymentMethod === 'credit'
       ? 0
       : purchaseData.paidAmountInput.trim() === ''
-      ? 0
-      : Number(
+        ? 0
+        : Number(
           Math.min(
             calculatedSubtotal,
             Math.max(0, parseFloat(purchaseData.paidAmountInput) || 0)
@@ -387,7 +388,7 @@ export default function SuppliersPage() {
             <span>الموردين وفواتير الشراء وكشف الحساب</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا كريم - تسجيل فواتير التوريد (أصناف قديمة أو جديدة) وكشف حساب تفصيلي لكل مورد وسداد الدفعات
+            {formatUserGreeting(currentUserName)} - تسجيل فواتير التوريد (أصناف قديمة أو جديدة) وكشف حساب تفصيلي لكل مورد وسداد الدفعات
           </p>
         </div>
 
@@ -405,11 +406,10 @@ export default function SuppliersPage() {
       <div className="flex items-center gap-2 border-b border-line pb-2">
         <button
           onClick={() => setActiveTab('suppliers')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors ${
-            activeTab === 'suppliers'
-              ? 'bg-primary text-primary-fg shadow-sm'
-              : 'bg-surface text-ink hover:bg-surface-alt border border-line'
-          }`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors ${activeTab === 'suppliers'
+            ? 'bg-primary text-primary-fg shadow-sm'
+            : 'bg-surface text-ink hover:bg-surface-alt border border-line'
+            }`}
         >
           <Truck strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
           <span>الموردين وكشوف الحساب ({suppliers.length})</span>
@@ -417,11 +417,10 @@ export default function SuppliersPage() {
 
         <button
           onClick={() => setActiveTab('invoices')}
-          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors ${
-            activeTab === 'invoices'
-              ? 'bg-primary text-primary-fg shadow-sm'
-              : 'bg-surface text-ink hover:bg-surface-alt border border-line'
-          }`}
+          className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold transition-colors ${activeTab === 'invoices'
+            ? 'bg-primary text-primary-fg shadow-sm'
+            : 'bg-surface text-ink hover:bg-surface-alt border border-line'
+            }`}
         >
           <Receipt strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
           <span>سجل فواتير الشراء والتوريد ({purchaseInvoices.length})</span>
@@ -822,7 +821,7 @@ export default function SuppliersPage() {
             <div className="p-3 bg-info-bg border border-info-border rounded-xl text-xs text-ink-strong leading-relaxed flex items-center gap-2">
               <Sparkles strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-truffle dark:text-flame shrink-0" />
               <span>
-                أهلًا يا كريم: يمكنك اختيار صنف موجود من الكتالوج أو كتابة اسم صنف جديد باليد وسيتم إنشاؤه في النظام تلقائياً وتوليد باركوده فوراً!
+                {formatUserGreeting(currentUserName)}: يمكنك اختيار صنف موجود من الكتالوج أو كتابة اسم صنف جديد باليد وسيتم إنشاؤه في النظام تلقائياً وتوليد باركوده فوراً!
               </span>
             </div>
 
@@ -846,22 +845,20 @@ export default function SuppliersPage() {
                         <button
                           type="button"
                           onClick={() => updatePurchaseItem(idx, { isNew: false, productName: '' })}
-                          className={`px-2.5 py-1 rounded-lg font-bold transition-colors ${
-                            !item.isNew
-                              ? 'bg-primary text-primary-fg'
-                              : 'text-ink hover:bg-surface-alt'
-                          }`}
+                          className={`px-2.5 py-1 rounded-lg font-bold transition-colors ${!item.isNew
+                            ? 'bg-primary text-primary-fg'
+                            : 'text-ink hover:bg-surface-alt'
+                            }`}
                         >
                           صنف من الكتالوج
                         </button>
                         <button
                           type="button"
                           onClick={() => updatePurchaseItem(idx, { isNew: true, productId: '' })}
-                          className={`px-2.5 py-1 rounded-lg font-bold transition-colors inline-flex items-center gap-1 ${
-                            item.isNew
-                              ? 'bg-fantastic text-palladian'
-                              : 'text-ink hover:bg-surface-alt'
-                          }`}
+                          className={`px-2.5 py-1 rounded-lg font-bold transition-colors inline-flex items-center gap-1 ${item.isNew
+                            ? 'bg-fantastic text-palladian'
+                            : 'text-ink hover:bg-surface-alt'
+                            }`}
                         >
                           <Sparkles strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
                           <span>صنف جديد (كتابة يدوية)</span>
@@ -1325,12 +1322,12 @@ export default function SuppliersPage() {
                   {viewingInvoice.paymentMethod === 'cash'
                     ? 'كاش (من الدرج)'
                     : viewingInvoice.paymentMethod === 'wallet'
-                    ? 'محفظة إلكترونية'
-                    : viewingInvoice.paymentMethod === 'instapay'
-                    ? 'إنستاباي'
-                    : viewingInvoice.paymentMethod === 'credit'
-                    ? 'آجل بالكامل'
-                    : 'تحويل بنكي'}
+                      ? 'محفظة إلكترونية'
+                      : viewingInvoice.paymentMethod === 'instapay'
+                        ? 'إنستاباي'
+                        : viewingInvoice.paymentMethod === 'credit'
+                          ? 'آجل بالكامل'
+                          : 'تحويل بنكي'}
                 </Badge>
               </div>
             </div>

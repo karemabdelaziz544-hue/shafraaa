@@ -94,3 +94,15 @@ export function formatArabicDateTime(
     minute: '2-digit',
   }).format(date);
 }
+
+/**
+ * ترحيب بالمستخدم المسجل حالياً دون استخدام اسم صاحب المحل أبداً.
+ * عند عدم تحميل الملف الشخصي يُرجع ترحيباً محايداً.
+ */
+export function formatUserGreeting(name?: string | null): string {
+  const trimmed = (name || '').trim();
+  if (!trimmed || trimmed === 'المستخدم') {
+    return 'أهلًا بك';
+  }
+  return `أهلًا يا ${trimmed}`;
+}

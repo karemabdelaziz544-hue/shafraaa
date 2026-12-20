@@ -24,7 +24,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { TablePageSkeleton, TableSkeletonRows } from '@/components/ui/skeleton';
 import { calculateProfitMargin } from '@/lib/calculations';
-import { formatCurrency, formatPercent } from '@/lib/formatters';
+import { formatCurrency, formatPercent, formatUserGreeting } from '@/lib/formatters';
 import { generateUniqueBarcode } from '@/lib/barcode-generator';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { validateNumberField, MAX_SAFE_MONEY } from '@/lib/validation';
@@ -43,7 +43,7 @@ function ProductsContent() {
   const searchParams = useSearchParams();
   const filterParam = searchParams.get('filter');
 
-  const { products, addProduct, updateProduct, deleteProduct, can, isInitialLoading } = useShop();
+  const { products, addProduct, updateProduct, deleteProduct, currentUserName, can, isInitialLoading } = useShop();
   const canViewCost = can('finance.view_cost_profit');
   const [productSaveState, setProductSaveState] = useState<SaveButtonState>('idle');
   const saveLockRef = useRef(false);
@@ -62,6 +62,7 @@ function ProductsContent() {
   const [scannerTarget, setScannerTarget] = useState<'form' | 'search'>('form');
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [productActionMsg, setProductActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [formData, setFormData] = useState({
     name: '',
     barcode: '',
@@ -166,10 +167,10 @@ function ProductsContent() {
 
     const costCheck = canViewCost
       ? validateNumberField(formData.costPrice, 'سعر الشراء / التكلفة', {
-          required: true,
-          min: 0,
-          max: MAX_SAFE_MONEY,
-        })
+        required: true,
+        min: 0,
+        max: MAX_SAFE_MONEY,
+      })
       : { valid: true, value: editingProduct?.costPrice ?? 0, error: undefined };
     if (!costCheck.valid) {
       setFormError(costCheck.error || 'سعر الشراء غير صالح.');
@@ -178,10 +179,10 @@ function ProductsContent() {
 
     const extraCheck = canViewCost
       ? validateNumberField(formData.extraCost, 'المصاريف الإضافية / الشحن', {
-          required: false,
-          min: 0,
-          max: MAX_SAFE_MONEY,
-        })
+        required: false,
+        min: 0,
+        max: MAX_SAFE_MONEY,
+      })
       : { valid: true, value: editingProduct?.extraCost ?? 0, error: undefined };
     if (!extraCheck.valid) {
       setFormError(extraCheck.error || 'المصاريف الإضافية غير صالحة.');
@@ -201,10 +202,10 @@ function ProductsContent() {
 
     const stockCheck = !editingProduct
       ? validateNumberField(formData.openingStock, 'رصيد أول المدة', {
-          required: false,
-          min: 0,
-          max: 1_000_000,
-        })
+        required: false,
+        min: 0,
+        max: 1_000_000,
+      })
       : { valid: true, value: editingProduct.openingStock, error: undefined };
     if (!stockCheck.valid || !Number.isInteger(stockCheck.value)) {
       setFormError(stockCheck.error || 'رصيد أول المدة يجب أن يكون رقماً صحيحاً غير سالب.');
@@ -223,43 +224,56 @@ function ProductsContent() {
 
     saveLockRef.current = true;
     setProductSaveState('saving');
+    setProductActionMsg(null);
 
-    const res = editingProduct
-      ? await updateProduct(editingProduct.id, {
-          name: formData.name.trim(),
-          barcode: trimmedBarcode,
-          category: formData.category.trim() || 'عام',
-          costPrice: costCheck.value,
-          extraCost: extraCheck.value,
-          salePrice: saleCheck.value,
-          minStockAlert: alertCheck.value,
-          unit: formData.unit.trim() || 'قطعة',
-        })
-      : await addProduct({
-          name: formData.name.trim(),
-          barcode: trimmedBarcode,
-          category: formData.category.trim() || 'عام',
-          costPrice: costCheck.value,
-          extraCost: extraCheck.value,
-          salePrice: saleCheck.value,
-          openingStock: stockCheck.value,
-          minStockAlert: alertCheck.value,
-          unit: formData.unit.trim() || 'قطعة',
-        });
+    try {
+      const res = editingProduct
+        ? await updateProduct(editingProduct.id, {
+            name: formData.name.trim(),
+            barcode: trimmedBarcode,
+            category: formData.category.trim() || 'عام',
+            costPrice: costCheck.value,
+            extraCost: extraCheck.value,
+            salePrice: saleCheck.value,
+            minStockAlert: alertCheck.value,
+            unit: formData.unit.trim() || 'قطعة',
+          })
+        : await addProduct({
+            name: formData.name.trim(),
+            barcode: trimmedBarcode,
+            category: formData.category.trim() || 'عام',
+            costPrice: costCheck.value,
+            extraCost: extraCheck.value,
+            salePrice: saleCheck.value,
+            openingStock: stockCheck.value,
+            minStockAlert: alertCheck.value,
+            unit: formData.unit.trim() || 'قطعة',
+          });
 
-    if (!res.ok) {
-      setFormError(res.error || 'تعذر حفظ المنتج في قاعدة البيانات. راجع القيم المدخلة.');
+      if (!res.ok) {
+        setFormError(res.error || 'تعذر حفظ المنتج في قاعدة البيانات. راجع القيم المدخلة.');
+        setProductSaveState('idle');
+        saveLockRef.current = false;
+        return;
+      }
+
+      setProductSaveState('saved');
+      setProductActionMsg({
+        ok: true,
+        text: editingProduct
+          ? `تم تحديث الصنف "${formData.name.trim()}" بنجاح.`
+          : `تمت إضافة الصنف "${formData.name.trim()}" وحفظه بنجاح.`,
+      });
+      setTimeout(() => {
+        setProductSaveState('idle');
+        saveLockRef.current = false;
+        setIsAddModalOpen(false);
+      }, 550);
+    } catch (err: any) {
+      setFormError(err?.message || 'حدث خطأ غير متوقع أثناء حفظ المنتج. يرجى المحاولة مرة أخرى.');
       setProductSaveState('idle');
       saveLockRef.current = false;
-      return;
     }
-
-    setProductSaveState('saved');
-    setTimeout(() => {
-      setProductSaveState('idle');
-      saveLockRef.current = false;
-      setIsAddModalOpen(false);
-    }, 550);
   };
 
   const handleBarcodeScanned = (barcode: string) => {
@@ -306,7 +320,7 @@ function ProductsContent() {
             <span>المنتجات والتسعير وهامش الربح والباركود</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا كريم - إدارة دقيقة للأصناف وتوليد الباركود تلقائيًا وطباعة استيكرات الأسعار
+            {formatUserGreeting(currentUserName)} - إدارة دقيقة للأصناف وتوليد الباركود تلقائيًا وطباعة استيكرات الأسعار
           </p>
         </div>
 
@@ -372,11 +386,10 @@ function ProductsContent() {
 
         <button
           onClick={() => setIsLowStockFilter(!isLowStockFilter)}
-          className={`h-11 px-4 rounded-xl border text-xs sm:text-sm font-bold transition-colors flex items-center gap-1.5 ${
-            isLowStockFilter
-              ? 'bg-truffle text-truffle-ink border-truffle shadow-sm'
-              : 'bg-surface text-ink border-line hover:bg-surface-alt'
-          }`}
+          className={`h-11 px-4 rounded-xl border text-xs sm:text-sm font-bold transition-colors flex items-center gap-1.5 ${isLowStockFilter
+            ? 'bg-truffle text-truffle-ink border-truffle shadow-sm'
+            : 'bg-surface text-ink border-line hover:bg-surface-alt'
+            }`}
         >
           <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
           <span>النواقص فقط</span>
@@ -427,9 +440,8 @@ function ProductsContent() {
                   return (
                     <tr
                       key={p.id}
-                      className={`transition-colors ${
-                        isSelected ? 'bg-flame/15' : 'hover:bg-surface-alt/60'
-                      }`}
+                      className={`transition-colors ${isSelected ? 'bg-flame/15' : 'hover:bg-surface-alt/60'
+                        }`}
                     >
                       <td className="p-3 sm:p-4 text-center">
                         <input
@@ -466,13 +478,12 @@ function ProductsContent() {
                       {canViewCost && (
                         <td className="p-3 sm:p-4">
                           <span
-                            className={`font-bold font-mono ${
-                              margin >= 20
-                                ? 'text-success'
-                                : margin > 0
+                            className={`font-bold font-mono ${margin >= 20
+                              ? 'text-success'
+                              : margin > 0
                                 ? 'text-warning'
                                 : 'text-danger-text'
-                            }`}
+                              }`}
                           >
                             {formatPercent(margin)}
                           </span>
@@ -556,6 +567,26 @@ function ProductsContent() {
           )}
         </CardContent>
       </Card>
+
+      {productActionMsg && (
+        <div
+          role={productActionMsg.ok ? 'status' : 'alert'}
+          className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+            productActionMsg.ok
+              ? 'bg-success-bg border-success-border text-success'
+              : 'bg-danger-bg border-danger-border text-danger-text'
+          }`}
+        >
+          <span>{productActionMsg.text}</span>
+          <button
+            type="button"
+            onClick={() => setProductActionMsg(null)}
+            className="underline underline-offset-2 shrink-0"
+          >
+            إخفاء
+          </button>
+        </div>
+      )}
 
       {/* نافذة إضافة / تعديل منتج */}
       <Dialog

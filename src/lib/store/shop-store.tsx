@@ -34,6 +34,7 @@ import {
   type RoleKey,
 } from '@/lib/rbac';
 import { isSessionTimedOut } from '@/lib/auth-security';
+import { localizeAuthAndValidationError } from '@/lib/error-messages';
 import type { StockMovement, StockMovementType, StockReferenceType } from '@/lib/stock-ledger';
 import type { Employee, EmployeeTransaction, EmployeeTransactionType } from '@/lib/payroll';
 import {
@@ -494,12 +495,12 @@ interface ShopContextType {
     supplierIdOrData:
       | string
       | {
-          supplierId: string;
-          amount: number;
-          method: 'cash' | 'wallet' | 'instapay' | 'bank';
-          date?: string;
-          notes?: string;
-        },
+        supplierId: string;
+        amount: number;
+        method: 'cash' | 'wallet' | 'instapay' | 'bank';
+        date?: string;
+        notes?: string;
+      },
     amount?: number,
     method?: 'cash' | 'wallet' | 'instapay' | 'bank',
     notes?: string
@@ -1518,7 +1519,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [permissions, setPermissions] = useState<Record<PermissionKey, boolean>>(() =>
     resolveEffectivePermissions({ role: 'admin' })
   );
-  const [currentUserName, setCurrentUserName] = useState('كريم');
+  const [currentUserName, setCurrentUserName] = useState<string>(() => (supabase ? '' : 'كريم'));
   const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState<number>(120);
   const lastActivityRef = useRef<number>(Date.now());
   const [shopName, setShopName] = useState('محل شفرة');
@@ -1578,8 +1579,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const cloudStatus: 'connected' | 'error' | 'offline' = !isSupabaseConfigured
     ? 'offline'
     : cloudError || (isAuthenticated && !shopId && !isAuthChecking)
-    ? 'error'
-    : 'connected';
+      ? 'error'
+      : 'connected';
 
   const clearSyncError = useCallback(() => setSyncError(null), []);
   const dismissClosedTodayPrompt = useCallback(() => setClosedTodayPrompt(null), []);
@@ -1629,17 +1630,19 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     clearShopState();
     setUserId(null);
     setUserEmail(null);
+    setCurrentUserName(supabase ? '' : 'كريم');
     setIsAuthenticated(false);
     const target =
       reason === 'deactivated'
         ? '/login?deactivated=1'
         : reason === 'timeout'
-        ? '/login?timeout=1'
-        : '/login';
+          ? '/login?timeout=1'
+          : '/login';
     router.replace(target);
   }, [supabase, clearShopState, router, userId]);
 
-  const inFlightHydrationRef = useRef<{ uid: string; promise: Promise<boolean> } | null>(null);
+  const inFlightHydrationRef = useRef<{ uid: string; seq: number; promise: Promise<boolean> } | null>(null);
+  const hydrationSeqRef = useRef<number>(0);
   const loadedUserRef = useRef<string | null>(null);
 
   const applyHydratedPayload = useCallback(
@@ -1690,11 +1693,21 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   );
 
   const hydrateFromSupabase = useCallback(
-    async (uid: string, email?: string | null, opts?: { silent?: boolean }): Promise<boolean> => {
+    async (
+      uid: string,
+      email?: string | null,
+      opts?: { silent?: boolean; forceRefresh?: boolean }
+    ): Promise<boolean> => {
       if (!supabase) return false;
-      if (inFlightHydrationRef.current && inFlightHydrationRef.current.uid === uid) {
+      if (
+        !opts?.forceRefresh &&
+        inFlightHydrationRef.current &&
+        inFlightHydrationRef.current.uid === uid
+      ) {
         return inFlightHydrationRef.current.promise;
       }
+
+      const seq = ++hydrationSeqRef.current;
 
       // تحميل فوري من ذاكرة الجلسة المؤقتة لنفس المستخدم لإزالة الانتظار الطويل للـ skeleton ثم التحديث بالخلفية
       let usedFastSnapshot = false;
@@ -1738,6 +1751,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             return false;
           }
           if (result.payload) {
+            if (seq !== hydrationSeqRef.current) {
+              return true;
+            }
             loadedUserRef.current = uid;
             applyHydratedPayload(result.payload, email);
             try {
@@ -1749,22 +1765,40 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             }
             return true;
           } else {
+            if (seq !== hydrationSeqRef.current) {
+              return false;
+            }
             setShopId(null);
-            setCloudError(result.error || 'فشل تحميل بيانات المتجر من Supabase');
+            setCloudError(
+              localizeAuthAndValidationError(
+                result.error,
+                'فشل تحميل بيانات المتجر من Supabase'
+              )
+            );
             return false;
           }
         } catch (err: any) {
+          if (seq !== hydrationSeqRef.current) {
+            return false;
+          }
           setShopId(null);
-          setCloudError(err?.message || 'حدث خطأ أثناء الاتصال بـ Supabase');
+          setCloudError(
+            localizeAuthAndValidationError(
+              err?.message,
+              'حدث خطأ أثناء الاتصال بـ Supabase'
+            )
+          );
           return false;
         } finally {
-          inFlightHydrationRef.current = null;
-          setIsLoaded(true);
-          setIsAuthChecking(false);
+          if (seq === hydrationSeqRef.current) {
+            inFlightHydrationRef.current = null;
+            setIsLoaded(true);
+            setIsAuthChecking(false);
+          }
         }
       })();
 
-      inFlightHydrationRef.current = { uid, promise: task };
+      inFlightHydrationRef.current = { uid, seq, promise: task };
       return task;
     },
     [supabase, clearShopState, router, errorToast, applyHydratedPayload]
@@ -1772,7 +1806,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const refreshFromCloud = useCallback(async (): Promise<boolean> => {
     if (!supabase || !userId) return false;
-    return hydrateFromSupabase(userId, userEmail, { silent: true });
+    return hydrateFromSupabase(userId, userEmail, { silent: true, forceRefresh: true });
   }, [supabase, userId, userEmail, hydrateFromSupabase]);
 
   const completeFastLogin = useCallback(
@@ -2278,11 +2312,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setSyncError(null);
       try {
         await fn(supabase, shopId, userId);
-        await hydrateFromSupabase(userId, userEmail, { silent: true });
+        await hydrateFromSupabase(userId, userEmail, { silent: true, forceRefresh: true });
         successToast(successMsg || `تم ${actionLabel} وحفظ البيانات بنجاح`);
         return { ok: true };
       } catch (err: any) {
-        const msg = err?.message || `فشل تنفيذ "${actionLabel}" في قاعدة البيانات`;
+        const msg = localizeAuthAndValidationError(
+          err?.message,
+          `فشل تنفيذ "${actionLabel}" في قاعدة البيانات`
+        );
         console.error(`Supabase write failed (${actionLabel}):`, err);
         setSyncError(msg);
         errorToast(msg);
@@ -2970,12 +3007,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           prev.map((d) =>
             d.id === activeDrawer.id
               ? {
-                  ...d,
-                  cashDebtPayments: updatedDrawerPayload!.cash_customer_debt_payments,
-                  walletTotal: updatedDrawerPayload!.wallet_total,
-                  instapayTotal: updatedDrawerPayload!.instapay_total,
-                  expectedCash: updatedDrawerPayload!.expected_cash,
-                }
+                ...d,
+                cashDebtPayments: updatedDrawerPayload!.cash_customer_debt_payments,
+                walletTotal: updatedDrawerPayload!.wallet_total,
+                instapayTotal: updatedDrawerPayload!.instapay_total,
+                expectedCash: updatedDrawerPayload!.expected_cash,
+              }
               : d
           )
         );
@@ -3093,12 +3130,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     supplierIdOrData:
       | string
       | {
-          supplierId: string;
-          amount: number;
-          method: 'cash' | 'wallet' | 'instapay' | 'bank';
-          date?: string;
-          notes?: string;
-        },
+        supplierId: string;
+        amount: number;
+        method: 'cash' | 'wallet' | 'instapay' | 'bank';
+        date?: string;
+        notes?: string;
+      },
     amountArg?: number,
     methodArg?: 'cash' | 'wallet' | 'instapay' | 'bank',
     notesArg?: string
@@ -3174,10 +3211,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           prev.map((d) =>
             d.id === activeDrawer.id
               ? {
-                  ...d,
-                  cashSupplierPayments: updatedSupCash!.cash_supplier_payments,
-                  expectedCash: updatedSupCash!.expected_cash,
-                }
+                ...d,
+                cashSupplierPayments: updatedSupCash!.cash_supplier_payments,
+                expectedCash: updatedSupCash!.expected_cash,
+              }
               : d
           )
         );
@@ -3523,12 +3560,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         prev.map((d) =>
           d.id === activeDrawer.id
             ? {
-                ...d,
-                cashSales: nextCashSales,
-                walletTotal: nextWalletTotal,
-                instapayTotal: nextInstapayTotal,
-                expectedCash: expected,
-              }
+              ...d,
+              cashSales: nextCashSales,
+              walletTotal: nextWalletTotal,
+              instapayTotal: nextInstapayTotal,
+              expectedCash: expected,
+            }
             : d
         )
       );
@@ -3813,11 +3850,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         prev.map((inv) =>
           inv.id === invoice.id
             ? {
-                ...inv,
-                items: updatedItems,
-                status: nextStatus,
-                remainingAmount: finAdj.newInvoiceRemaining,
-              }
+              ...inv,
+              items: updatedItems,
+              status: nextStatus,
+              remainingAmount: finAdj.newInvoiceRemaining,
+            }
             : inv
         )
       );
@@ -4036,15 +4073,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       currentSupplierOwed: supp ? supp.owedBalance : 0,
       drawer: activeDrawer
         ? {
-            openingCash: activeDrawer.openingCash,
-            cashSales: activeDrawer.cashSales,
-            cashDebtPayments: activeDrawer.cashDebtPayments,
-            cashExpenses: activeDrawer.cashExpenses,
-            cashSupplierPayments: activeDrawer.cashSupplierPayments,
-            cashReturns: activeDrawer.cashReturns,
-            cashWithdrawals: activeDrawer.cashWithdrawals,
-            cashEmployeePayments: activeDrawer.cashEmployeePayments || 0,
-          }
+          openingCash: activeDrawer.openingCash,
+          cashSales: activeDrawer.cashSales,
+          cashDebtPayments: activeDrawer.cashDebtPayments,
+          cashExpenses: activeDrawer.cashExpenses,
+          cashSupplierPayments: activeDrawer.cashSupplierPayments,
+          cashReturns: activeDrawer.cashReturns,
+          cashWithdrawals: activeDrawer.cashWithdrawals,
+          cashEmployeePayments: activeDrawer.cashEmployeePayments || 0,
+        }
         : null,
     });
     const paid = settlement.paidAmount;
@@ -4083,16 +4120,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const immediatePayment: SupplierPayment | null =
       data.supplierId && settlement.shouldCreateSupplierPayment && settlement.supplierPaymentMethod
         ? {
-            id: generateUuid(),
-            supplierId: data.supplierId,
-            supplierName: data.supplierName,
-            amount: paid,
-            paymentMethod: settlement.supplierPaymentMethod,
-            paymentDate: getTodayDateKey(shopTimezone),
-            notes: `سداد فوري مع فاتورة توريد رقم #${invoiceNumber}`,
-            drawerSessionId: settlement.drawerCashDeduction > 0 ? activeDrawer?.id || null : null,
-            createdAt: new Date().toISOString(),
-          }
+          id: generateUuid(),
+          supplierId: data.supplierId,
+          supplierName: data.supplierName,
+          amount: paid,
+          paymentMethod: settlement.supplierPaymentMethod,
+          paymentDate: getTodayDateKey(shopTimezone),
+          notes: `سداد فوري مع فاتورة توريد رقم #${invoiceNumber}`,
+          drawerSessionId: settlement.drawerCashDeduction > 0 ? activeDrawer?.id || null : null,
+          createdAt: new Date().toISOString(),
+        }
         : null;
 
     let purDrawerUpdate: {
@@ -4156,10 +4193,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           prev.map((d) =>
             d.id === activeDrawer.id
               ? {
-                  ...d,
-                  cashSupplierPayments: purDrawerUpdate!.cash_supplier_payments,
-                  expectedCash: purDrawerUpdate!.expected_cash,
-                }
+                ...d,
+                cashSupplierPayments: purDrawerUpdate!.cash_supplier_payments,
+                expectedCash: purDrawerUpdate!.expected_cash,
+              }
               : d
           )
         );
@@ -4484,10 +4521,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           prev.map((d) =>
             d.id === activeDrawer.id
               ? {
-                  ...d,
-                  cashExpenses: drawerExpUpdate!.cash_expenses,
-                  expectedCash: drawerExpUpdate!.expected_cash,
-                }
+                ...d,
+                cashExpenses: drawerExpUpdate!.cash_expenses,
+                expectedCash: drawerExpUpdate!.expected_cash,
+              }
               : d
           )
         );
@@ -4505,10 +4542,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         prev.map((d) =>
           d.id === activeDrawer.id
             ? {
-                ...d,
-                cashExpenses: drawerExpUpdate!.cash_expenses,
-                expectedCash: drawerExpUpdate!.expected_cash,
-              }
+              ...d,
+              cashExpenses: drawerExpUpdate!.cash_expenses,
+              expectedCash: drawerExpUpdate!.expected_cash,
+            }
             : d
         )
       );
@@ -4850,10 +4887,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           prev.map((d) =>
             d.id === activeDrawer.id
               ? {
-                  ...d,
-                  cashWithdrawals: drawerWthUpdate!.cash_withdrawals,
-                  expectedCash: drawerWthUpdate!.expected_cash,
-                }
+                ...d,
+                cashWithdrawals: drawerWthUpdate!.cash_withdrawals,
+                expectedCash: drawerWthUpdate!.expected_cash,
+              }
               : d
           )
         );
@@ -4961,14 +4998,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         prev.map((w) =>
           w.id === id
             ? {
-                ...w,
-                ownerId: nextOwnerId,
-                ownerName: nextOwnerName,
-                amount: nextAmount,
-                paymentMethod: nextMethod,
-                date: nextDate,
-                reason: nextReason,
-              }
+              ...w,
+              ownerId: nextOwnerId,
+              ownerName: nextOwnerName,
+              amount: nextAmount,
+              paymentMethod: nextMethod,
+              date: nextDate,
+              reason: nextReason,
+            }
             : w
         )
       );
@@ -5195,6 +5232,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     if (!supabase) {
       setPhysicalCounts((prev) => [newCount, ...prev]);
       pushLocalAudit('CREATE', 'physical_counts', `مسودة جرد مخزن #${newCount.countNumber}`);
+      successToast('تم حفظ مسودة الجرد الفعلي بنجاح');
       return { ok: true, countId };
     }
 
@@ -5547,15 +5585,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         prev.map((d) =>
           d.id === targetId
             ? {
-                ...d,
-                status: 'closed',
-                closedAt,
-                expectedCash: unifiedExpected,
-                cashEmployeePayments: unified.employeeAdvances,
-                actualCash: actual,
-                difference,
-                closingNotes: closingNotes || '',
-              }
+              ...d,
+              status: 'closed',
+              closedAt,
+              expectedCash: unifiedExpected,
+              cashEmployeePayments: unified.employeeAdvances,
+              actualCash: actual,
+              difference,
+              closingNotes: closingNotes || '',
+            }
             : d
         )
       );
@@ -5569,15 +5607,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       prev.map((d) =>
         d.id === targetId
           ? {
-              ...d,
-              status: 'closed',
-              closedAt,
-              expectedCash: unifiedExpected,
-              cashEmployeePayments: unified.employeeAdvances,
-              actualCash: actual,
-              difference,
-              closingNotes: closingNotes || '',
-            }
+            ...d,
+            status: 'closed',
+            closedAt,
+            expectedCash: unifiedExpected,
+            cashEmployeePayments: unified.employeeAdvances,
+            actualCash: actual,
+            difference,
+            closingNotes: closingNotes || '',
+          }
           : d
       )
     );
@@ -5641,15 +5679,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       : targetSession.openingCash;
     const nextExpectedCash = hasOpeningOverride
       ? calculateDrawerExpectedCash({
-          openingCash: nextOpeningCash,
-          cashSales: targetSession.cashSales,
-          cashDebtPayments: targetSession.cashDebtPayments,
-          cashExpenses: targetSession.cashExpenses,
-          cashSupplierPayments: targetSession.cashSupplierPayments,
-          cashReturns: targetSession.cashReturns,
-          cashWithdrawals: targetSession.cashWithdrawals,
-          cashEmployeePayments: targetSession.cashEmployeePayments || 0,
-        }).expectedCash
+        openingCash: nextOpeningCash,
+        cashSales: targetSession.cashSales,
+        cashDebtPayments: targetSession.cashDebtPayments,
+        cashExpenses: targetSession.cashExpenses,
+        cashSupplierPayments: targetSession.cashSupplierPayments,
+        cashReturns: targetSession.cashReturns,
+        cashWithdrawals: targetSession.cashWithdrawals,
+        cashEmployeePayments: targetSession.cashEmployeePayments || 0,
+      }).expectedCash
       : targetSession.expectedCash;
 
     if (!supabase) {
@@ -5657,16 +5695,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         prev.map((d) =>
           d.id === targetId
             ? {
-                ...d,
-                status: 'open',
-                openingCash: nextOpeningCash,
-                expectedCash: nextExpectedCash,
-                reopenedAt: timestamp,
-                reopenedBy: currentUserName || ownerName,
-                closedAt: null,
-                actualCash: null,
-                difference: null,
-              }
+              ...d,
+              status: 'open',
+              openingCash: nextOpeningCash,
+              expectedCash: nextExpectedCash,
+              reopenedAt: timestamp,
+              reopenedBy: currentUserName || ownerName,
+              closedAt: null,
+              actualCash: null,
+              difference: null,
+            }
             : d
         )
       );
@@ -5684,16 +5722,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       prev.map((d) =>
         d.id === targetId
           ? {
-              ...d,
-              status: 'open',
-              openingCash: nextOpeningCash,
-              expectedCash: nextExpectedCash,
-              reopenedAt: timestamp,
-              reopenedBy: currentUserName || ownerName,
-              closedAt: null,
-              actualCash: null,
-              difference: null,
-            }
+            ...d,
+            status: 'open',
+            openingCash: nextOpeningCash,
+            expectedCash: nextExpectedCash,
+            reopenedAt: timestamp,
+            reopenedBy: currentUserName || ownerName,
+            closedAt: null,
+            actualCash: null,
+            difference: null,
+          }
           : d
       )
     );
@@ -6422,15 +6460,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const nextEmpDrawerExpected =
       shouldAffectActiveDrawer && nextEmpDrawerOut !== null
         ? calculateDrawerExpectedCash({
-            openingCash: activeDrawer!.openingCash,
-            cashSales: activeDrawer!.cashSales,
-            cashDebtPayments: activeDrawer!.cashDebtPayments,
-            cashExpenses: activeDrawer!.cashExpenses,
-            cashSupplierPayments: activeDrawer!.cashSupplierPayments,
-            cashReturns: activeDrawer!.cashReturns,
-            cashWithdrawals: activeDrawer!.cashWithdrawals,
-            cashEmployeePayments: nextEmpDrawerOut,
-          }).expectedCash
+          openingCash: activeDrawer!.openingCash,
+          cashSales: activeDrawer!.cashSales,
+          cashDebtPayments: activeDrawer!.cashDebtPayments,
+          cashExpenses: activeDrawer!.cashExpenses,
+          cashSupplierPayments: activeDrawer!.cashSupplierPayments,
+          cashReturns: activeDrawer!.cashReturns,
+          cashWithdrawals: activeDrawer!.cashWithdrawals,
+          cashEmployeePayments: nextEmpDrawerOut,
+        }).expectedCash
         : null;
 
     if (!supabase) {
@@ -6440,12 +6478,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           prev.map((d) =>
             d.id === activeDrawer!.id
               ? {
-                  ...d,
-                  cashEmployeePayments: nextEmpDrawerOut,
-                  expectedCash: nextEmpDrawerExpected,
-                  actualCash: null,
-                  difference: null,
-                }
+                ...d,
+                cashEmployeePayments: nextEmpDrawerOut,
+                expectedCash: nextEmpDrawerExpected,
+                actualCash: null,
+                difference: null,
+              }
               : d
           )
         );
@@ -7124,12 +7162,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             action: auditAction,
             old_data: existing
               ? {
-                  status: existing.status,
-                  counted_cash: existing.countedCash,
-                  cash_difference: existing.cashDifference,
-                  note: existing.note,
-                  variance_reason: existing.varianceReason || null,
-                }
+                status: existing.status,
+                counted_cash: existing.countedCash,
+                cash_difference: existing.cashDifference,
+                note: existing.note,
+                variance_reason: existing.varianceReason || null,
+              }
               : null,
             new_data: {
               status: 'closed',
@@ -7184,16 +7222,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         prev.map((d) =>
           d.closeDate === data.closeDate
             ? {
-                ...d,
-                status: 'reopened',
-                reopenedAt: nowIso,
-                reopenedByName: currentUserName,
-                reopenReason: reason,
-                reopenHistory: [
-                  ...(d.reopenHistory || []),
-                  { reopenedAt: nowIso, reopenedBy: userId, reopenedByName: currentUserName, reason },
-                ],
-              }
+              ...d,
+              status: 'reopened',
+              reopenedAt: nowIso,
+              reopenedByName: currentUserName,
+              reopenReason: reason,
+              reopenHistory: [
+                ...(d.reopenHistory || []),
+                { reopenedAt: nowIso, reopenedBy: userId, reopenedByName: currentUserName, reason },
+              ],
+            }
             : d
         )
       );
@@ -7465,16 +7503,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         prev.map((m) =>
           m.monthKey === data.monthKey
             ? {
-                ...m,
-                status: 'reopened',
-                reopenedAt: nowIso,
-                reopenedByName: currentUserName,
-                reopenReason: reason,
-                reopenHistory: [
-                  ...(m.reopenHistory || []),
-                  { reopenedAt: nowIso, reopenedBy: userId, reopenedByName: currentUserName, reason },
-                ],
-              }
+              ...m,
+              status: 'reopened',
+              reopenedAt: nowIso,
+              reopenedByName: currentUserName,
+              reopenReason: reason,
+              reopenHistory: [
+                ...(m.reopenHistory || []),
+                { reopenedAt: nowIso, reopenedBy: userId, reopenedByName: currentUserName, reason },
+              ],
+            }
             : m
         )
       );

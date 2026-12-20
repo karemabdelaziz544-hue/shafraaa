@@ -31,6 +31,9 @@ import {
   ValidatedImportResult,
 } from '@/lib/excel-importer';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { formatUserGreeting } from '@/lib/formatters';
+import { triggerBlobDownload } from '@/lib/export-feedback';
+import { useToast } from '@/components/motion/toast-provider';
 
 const ENTITY_TYPE_LABELS: Record<string, string> = {
   products: 'المنتجات والأصناف',
@@ -42,7 +45,9 @@ const ENTITY_TYPE_LABELS: Record<string, string> = {
 };
 
 export default function ImportPage() {
-  const { importDataFromExcel, products, customers, suppliers, ownerName, can } = useShop();
+  const { importDataFromExcel, products, customers, suppliers, currentUserName, can } = useShop();
+  const { successToast, errorToast } = useToast();
+  const [downloadFeedback, setDownloadFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
@@ -64,32 +69,40 @@ export default function ImportPage() {
   });
 
   const downloadBlob = (blob: Blob, filename: string) => {
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    const res = triggerBlobDownload(blob, filename);
+    setDownloadFeedback({ ok: res.ok, text: res.message });
+    if (res.ok) successToast(res.message);
+    else errorToast(res.message);
+  };
+
+  const safeDownloadTemplate = (factory: () => Blob, filename: string) => {
+    try {
+      downloadBlob(factory(), filename);
+    } catch {
+      const msg = `تعذر تجهيز ملف "${filename}". يرجى المحاولة مرة أخرى.`;
+      setDownloadFeedback({ ok: false, text: msg });
+      errorToast(msg);
+    }
   };
 
   const handleDownloadProductsStamp = () => {
-    downloadBlob(generateProductsTemplate(), 'فورمة_المنتجات_محل_شفرة.xlsx');
+    safeDownloadTemplate(generateProductsTemplate, 'فورمة_المنتجات_محل_شفرة.xlsx');
   };
 
   const handleDownloadCustomersStamp = () => {
-    downloadBlob(generateCustomersTemplate(), 'فورمة_العملاء_محل_شفرة.xlsx');
+    safeDownloadTemplate(generateCustomersTemplate, 'فورمة_العملاء_محل_شفرة.xlsx');
   };
 
   const handleDownloadSuppliersStamp = () => {
-    downloadBlob(generateSuppliersTemplate(), 'فورمة_الموردين_محل_شفرة.xlsx');
+    safeDownloadTemplate(generateSuppliersTemplate, 'فورمة_الموردين_محل_شفرة.xlsx');
   };
 
   const handleDownloadOpeningStockStamp = () => {
-    downloadBlob(generateOpeningStockTemplate(), 'فورمة_المخزون_الافتتاحي_محل_شفرة.xlsx');
+    safeDownloadTemplate(generateOpeningStockTemplate, 'فورمة_المخزون_الافتتاحي_محل_شفرة.xlsx');
   };
 
   const handleDownloadFullWorkbook = () => {
-    downloadBlob(generateShopTemplateWorkbook(), 'دفتر_محل_شفرة_الشامل.xlsx');
+    safeDownloadTemplate(generateShopTemplateWorkbook, 'دفتر_محل_شفرة_الشامل.xlsx');
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -160,9 +173,8 @@ export default function ImportPage() {
       if (!res.ok || saved === 0) {
         setImportError(
           res.error ||
-            `تم استيراد 0 صف، وتم تخطي ${totalSkipped} صف${
-              skippedReasons.length > 0 ? ` — ${skippedReasons.join(' | ')}` : ''
-            }`
+          `تم استيراد 0 صف، وتم تخطي ${totalSkipped} صف${skippedReasons.length > 0 ? ` — ${skippedReasons.join(' | ')}` : ''
+          }`
         );
         return;
       }
@@ -211,7 +223,7 @@ export default function ImportPage() {
             <span>استيراد ملفات الإكسيل والدمغات النموذجية</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا {ownerName} - حمل النموذج المطلوب (&quot;الدمغة&quot;) برؤوس أعمدة ثابتة وبيانات توضيحية، ثم ارفعه للتدقيق والاستيراد
+            {formatUserGreeting(currentUserName)} - حمل النموذج المطلوب (&quot;الدمغة&quot;) برؤوس أعمدة ثابتة وبيانات توضيحية، ثم ارفعه للتدقيق والاستيراد
           </p>
         </div>
 
@@ -225,6 +237,33 @@ export default function ImportPage() {
           <span>تحميل الدفتر الكامل (شيتات مجمعة)</span>
         </Button>
       </div>
+
+      {downloadFeedback && (
+        <div
+          role={downloadFeedback.ok ? 'status' : 'alert'}
+          className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+            downloadFeedback.ok
+              ? 'bg-success-bg border-success-border text-success'
+              : 'bg-danger-bg border-danger-border text-danger-text'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {downloadFeedback.ok ? (
+              <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+            ) : (
+              <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+            )}
+            <span>{downloadFeedback.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setDownloadFeedback(null)}
+            className="text-xs font-bold underline underline-offset-2 shrink-0"
+          >
+            إخفاء
+          </button>
+        </div>
+      )}
 
       {importSummary && (
         <div
@@ -415,11 +454,10 @@ export default function ImportPage() {
                 <button
                   key={preview.sheetName}
                   onClick={() => setSelectedSheetIndex(idx)}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors flex items-center gap-2 ${
-                    selectedSheetIndex === idx
-                      ? 'bg-primary text-primary-fg border-flame shadow-sm'
-                      : 'bg-surface text-ink border-line hover:bg-surface-alt'
-                  }`}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap border transition-colors flex items-center gap-2 ${selectedSheetIndex === idx
+                    ? 'bg-primary text-primary-fg border-flame shadow-sm'
+                    : 'bg-surface text-ink border-line hover:bg-surface-alt'
+                    }`}
                 >
                   <span>{preview.sheetName}</span>
                   <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-abyssal/15">
@@ -528,11 +566,10 @@ export default function ImportPage() {
                       {valResult.rows.map((row) => (
                         <tr
                           key={row.rowIndex}
-                          className={`transition-colors ${
-                            row.isValid
-                              ? 'bg-surface hover:bg-success-bg/40'
-                              : 'bg-danger-bg/75 hover:bg-danger-bg border-r-4 border-truffle'
-                          }`}
+                          className={`transition-colors ${row.isValid
+                            ? 'bg-surface hover:bg-success-bg/40'
+                            : 'bg-danger-bg/75 hover:bg-danger-bg border-r-4 border-truffle'
+                            }`}
                         >
                           <td className="p-3 font-mono font-bold text-ink">
                             سطر {row.rowIndex}

@@ -20,7 +20,6 @@ export function Header() {
   const {
     activeDrawer,
     currentUserName,
-    ownerName,
     shopName,
     userRole,
     can,
@@ -30,7 +29,7 @@ export function Header() {
     signOut,
   } = useShop();
 
-  const displayName = currentUserName || ownerName;
+  const displayName = (currentUserName || '').trim() || 'المستخدم';
   const activeNav = NAV_ITEMS.find((item) => item.href === pathname);
   const pageTitle = activeNav ? activeNav.label : shopName;
 
@@ -128,7 +127,7 @@ export function Header() {
           className="w-10 h-10 rounded-pill bg-primary-tint text-primary border border-line flex items-center justify-center font-bold text-sm shrink-0"
           title={`${displayName} • ${ROLE_LABELS[userRole]} • ${shopName}`}
         >
-          {displayName.slice(0, 1) || 'ك'}
+          {displayName.slice(0, 1) || 'م'}
         </div>
 
         {isSupabaseConfigured && isAuthenticated && (

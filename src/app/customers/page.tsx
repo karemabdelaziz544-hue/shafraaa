@@ -14,7 +14,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
-import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
+import { formatCurrency, formatArabicDateTime, formatUserGreeting } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import {
   validatePhone,
@@ -24,7 +24,7 @@ import {
 } from '@/lib/validation';
 
 export default function CustomersPage() {
-  const { customers, salesInvoices, addCustomer, addCustomerPayment, can, isInitialLoading } = useShop();
+  const { customers, salesInvoices, addCustomer, addCustomerPayment, currentUserName, can, isInitialLoading } = useShop();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -158,7 +158,7 @@ export default function CustomersPage() {
             <span>العملاء وحسابات الديون والائتمان</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            أهلًا يا كريم - متابعة دقيقة لسقف ائتمان كل عميل ومديونياته وتحصيل الدفعات
+            {formatUserGreeting(currentUserName)} - متابعة دقيقة لسقف ائتمان كل عميل ومديونياته وتحصيل الدفعات
           </p>
         </div>
 

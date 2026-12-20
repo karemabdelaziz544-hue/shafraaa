@@ -20,7 +20,8 @@ import { Skeleton, FormReportSkeleton } from '@/components/ui/skeleton';
 import { AnimatedNumber } from '@/components/motion/animated-number';
 import { computePeriodPnL, round2 } from '@/lib/closing';
 import { getShopCurrentMonthKey, toShopDateKey, toShopMonthKey } from '@/lib/timezone';
-import { formatCurrency } from '@/lib/formatters';
+import { formatCurrency, formatUserGreeting } from '@/lib/formatters';
+import { triggerPrintDialog, triggerWorkbookDownload } from '@/lib/export-feedback';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 const Sales7DayChart = dynamic(
@@ -33,7 +34,7 @@ const Sales7DayChart = dynamic(
 
 export default function ReportsPage() {
   const {
-    ownerName,
+    currentUserName,
     shopName,
     products,
     customers,
@@ -181,6 +182,14 @@ export default function ReportsPage() {
 
   const maxDailySales = Math.max(...last7Days.map((d) => d.total), 100);
 
+  const [exportFeedback, setExportFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const handlePrintReport = () => {
+    setExportFeedback({ ok: true, text: 'جاري فتح نافذة الطباعة / حفظ PDF...' });
+    const res = triggerPrintDialog('التقرير المالي');
+    setExportFeedback({ ok: res.ok, text: res.message });
+  };
+
   const exportToExcel = () => {
     const wb = XLSX.utils.book_new();
 
@@ -188,17 +197,17 @@ export default function ReportsPage() {
       { 'البيان': 'إجمالي إيراد المبيعات', 'المبلغ (ج.م)': totalSalesRevenue },
       ...(canViewCost
         ? [
-            { 'البيان': 'تكلفة البضاعة المباعة (COGS)', 'المبلغ (ج.م)': totalCostOfGoodsSold },
-            { 'البيان': 'مجمل ربح النشاط', 'المبلغ (ج.م)': totalGrossProfit },
-          ]
+          { 'البيان': 'تكلفة البضاعة المباعة (COGS)', 'المبلغ (ج.م)': totalCostOfGoodsSold },
+          { 'البيان': 'مجمل ربح النشاط', 'المبلغ (ج.م)': totalGrossProfit },
+        ]
         : []),
       { 'البيان': 'المصروفات المتغيرة', 'المبلغ (ج.م)': variableExpenses },
       { 'البيان': 'المصروفات الثابتة (تخصم مرة للفترة)', 'المبلغ (ج.م)': fixedExpenses },
       ...(canViewCost
         ? [
-            { 'البيان': 'خسائر الهالك والتوالف (بسعر التكلفة)', 'المبلغ (ج.م)': totalDamagedLoss },
-            { 'البيان': 'صافي الربح الفعلي', 'المبلغ (ج.م)': netProfitResult.netProfit },
-          ]
+          { 'البيان': 'خسائر الهالك والتوالف (بسعر التكلفة)', 'المبلغ (ج.م)': totalDamagedLoss },
+          { 'البيان': 'صافي الربح الفعلي', 'المبلغ (ج.م)': netProfitResult.netProfit },
+        ]
         : []),
       { 'البيان': 'مسحوبات الملاك - لا تخصم من الأرباح', 'المبلغ (ج.م)': totalWithdrawals },
       ...withdrawalsBreakdown.byOwner.map((row) => ({
@@ -214,9 +223,9 @@ export default function ReportsPage() {
         'الكمية': d.quantity,
         ...(canViewCost
           ? {
-              'تكلفة الوحدة': d.unitCost,
-              'إجمالي الخسارة': d.totalLoss,
-            }
+            'تكلفة الوحدة': d.unitCost,
+            'إجمالي الخسارة': d.totalLoss,
+          }
           : {}),
         'سبب الهلاك': d.reason,
         'التاريخ': d.date,
@@ -232,9 +241,9 @@ export default function ReportsPage() {
       'إجمالي الفاتورة': inv.totalAmount,
       ...(canViewCost
         ? {
-            'التكلفة': inv.totalCost,
-            'مجمل الربح': inv.grossProfit,
-          }
+          'التكلفة': inv.totalCost,
+          'مجمل الربح': inv.grossProfit,
+        }
         : {}),
       'المدفوع': inv.paidAmount,
       'المتبقي (دين)': inv.remainingAmount,
@@ -242,7 +251,12 @@ export default function ReportsPage() {
     }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(salesExport), 'فواتير المبيعات');
 
-    XLSX.writeFile(wb, `تقرير_${shopName.replace(/\s+/g, '_')}_${selectedMonth}.xlsx`);
+    const res = triggerWorkbookDownload(
+      XLSX,
+      wb,
+      `تقرير_${shopName.replace(/\s+/g, '_')}_${selectedMonth}.xlsx`
+    );
+    setExportFeedback({ ok: res.ok, text: res.message });
   };
 
   return (
@@ -255,7 +269,7 @@ export default function ReportsPage() {
             <span>التقارير المالية وصافي الأرباح - {shopName}</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            {shopName} • أهلًا يا {ownerName} - تقارير دقيقة بالجنيه المصري تفرق تماماً بين النقدية والأرباح
+            {shopName} • {formatUserGreeting(currentUserName)} - تقارير دقيقة بالجنيه المصري تفرق تماماً بين النقدية والأرباح
           </p>
         </div>
 
@@ -270,7 +284,7 @@ export default function ReportsPage() {
           )}
           {canExport && (
             <>
-              <Button variant="outline" size="md" onClick={() => window.print()} className="gap-1.5">
+              <Button variant="outline" size="md" onClick={handlePrintReport} className="gap-1.5">
                 <Printer strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
                 <span>طباعة PDF</span>
               </Button>
@@ -282,6 +296,26 @@ export default function ReportsPage() {
           )}
         </div>
       </div>
+
+      {exportFeedback && (
+        <div
+          role={exportFeedback.ok ? 'status' : 'alert'}
+          className={`no-print p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+            exportFeedback.ok
+              ? 'bg-success-bg border-success-border text-success'
+              : 'bg-danger-bg border-danger-border text-danger-text'
+          }`}
+        >
+          <span>{exportFeedback.text}</span>
+          <button
+            type="button"
+            onClick={() => setExportFeedback(null)}
+            className="text-xs font-bold underline underline-offset-2 shrink-0"
+          >
+            إخفاء
+          </button>
+        </div>
+      )}
 
       {/* شريط اختيار الفترة */}
       <div className="bg-surface p-3.5 rounded-2xl border border-line flex flex-wrap items-center justify-between gap-3 no-print">
@@ -299,31 +333,28 @@ export default function ReportsPage() {
         <div className="flex items-center gap-1.5">
           <button
             onClick={() => setSelectedPeriod('month')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-              selectedPeriod === 'month'
-                ? 'bg-primary text-primary-fg border-flame'
-                : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-            }`}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${selectedPeriod === 'month'
+              ? 'bg-primary text-primary-fg border-flame'
+              : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+              }`}
           >
             شهري ({selectedMonth})
           </button>
           <button
             onClick={() => setSelectedPeriod('year')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-              selectedPeriod === 'year'
-                ? 'bg-primary text-primary-fg border-flame'
-                : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-            }`}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${selectedPeriod === 'year'
+              ? 'bg-primary text-primary-fg border-flame'
+              : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+              }`}
           >
             سنوي ({selectedMonth.slice(0, 4)})
           </button>
           <button
             onClick={() => setSelectedPeriod('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${
-              selectedPeriod === 'all'
-                ? 'bg-primary text-primary-fg border-flame'
-                : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-            }`}
+            className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition-colors ${selectedPeriod === 'all'
+              ? 'bg-primary text-primary-fg border-flame'
+              : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+              }`}
           >
             شامل كل الفترات
           </button>
