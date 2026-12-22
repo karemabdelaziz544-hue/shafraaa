@@ -6,6 +6,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import {
   calculateInvoiceTotals,
   calculateDrawerExpectedCash,
+  computeDrawerSessionTotals,
   computePurchaseInvoiceSettlement,
   checkCustomerCreditLimit,
   validateSaleReturnRequest,
@@ -429,6 +430,13 @@ interface ShopContextType {
   signOut: (reason?: string) => Promise<void>;
   products: Product[];
   customers: Customer[];
+  customerPayments?: Array<{
+    id: string;
+    customerId?: string | null;
+    amount: number;
+    paymentMethod: 'cash' | 'wallet' | 'instapay';
+    createdAt: string;
+  }>;
   suppliers: Supplier[];
   supplierPayments: SupplierPayment[];
   damagedItems: DamagedItem[];
@@ -639,7 +647,11 @@ interface ShopContextType {
   ) => Promise<ActionResult & { driftedItems?: StocktakeDriftItem[] }>;
 
   openNewDrawerSession: (openingCash: number) => Promise<ActionResult>;
-  closeDrawerSession: (actualCash: number, closingNotes?: string) => Promise<ActionResult>;
+  closeDrawerSession: (
+    actualCash: number,
+    closingNotes?: string,
+    opts?: { varianceConfirmed?: boolean; varianceReason?: string }
+  ) => Promise<ActionResult>;
   reopenDrawerSession: (sessionId?: string, openingCashOverride?: number) => Promise<ActionResult>;
 
   importDataFromExcel: (
@@ -1546,6 +1558,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
+  const [customerPayments, setCustomerPayments] = useState<
+    Array<{
+      id: string;
+      customerId?: string | null;
+      amount: number;
+      paymentMethod: 'cash' | 'wallet' | 'instapay';
+      createdAt: string;
+    }>
+  >([]);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [supplierPayments, setSupplierPayments] = useState<SupplierPayment[]>([]);
   const [damagedItems, setDamagedItems] = useState<DamagedItem[]>([]);
@@ -1664,6 +1685,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setCloudError(null);
       setProducts(p.products);
       setCustomers(p.customers);
+      setCustomerPayments(p.customerPayments || []);
       setSuppliers(p.suppliers);
       setSupplierPayments(p.supplierPayments);
       setDamagedItems(p.damagedItems);
@@ -2332,7 +2354,6 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   );
 
   const todayCalendarKey = getTodayDateKey(shopTimezone);
-  // سياسة وردية واحدة لكل يوم ميلادي (بتوقيت المحل): الدرج النشط يجب أن يكون مفتوحاً في يوم اليوم فقط
   const activeDrawer =
     drawerSessions.find(
       (s) => s.status === 'open' && toShopDateKey(s.openedAt, shopTimezone) === todayCalendarKey
@@ -2340,37 +2361,186 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const liveExpectedCash = useMemo(() => {
     if (!activeDrawer) return 0;
-    const activeDrawerDate = toShopDateKey(activeDrawer.openedAt, shopTimezone);
-    const preview = computeDailyClosePreview({
-      closeDate: activeDrawerDate,
-      timeZone: shopTimezone,
-      openingCash: activeDrawer.openingCash,
-      drawerSessions,
-      ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
+    const totals = computeDrawerSessionTotals({
+      session: activeDrawer,
       salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
       salesReturns,
-      onlineOrders,
-      shippingSettlements,
-      expenses: expenses.filter((e) => !e.deletedAt),
+      customerPayments,
       supplierPayments,
+      expenses: expenses.filter((e) => !e.deletedAt),
+      ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
       employeeTransactions,
-      closingAdjustments,
     });
-    return preview.expectedCash;
+    return totals.expectedCash;
   }, [
     activeDrawer,
-    shopTimezone,
-    drawerSessions,
-    ownerWithdrawals,
     salesInvoices,
     salesReturns,
-    onlineOrders,
-    shippingSettlements,
-    expenses,
+    customerPayments,
     supplierPayments,
+    expenses,
+    ownerWithdrawals,
     employeeTransactions,
-    closingAdjustments,
   ]);
+
+  const syncDrawerSessionTotalsOnServer = useCallback(
+    async (
+      sb: NonNullable<typeof supabase>,
+      sId: string,
+      sessionId: string | null | undefined
+    ) => {
+      if (!sessionId) return;
+      try {
+        const rpcRes = await sb.rpc('recompute_drawer_session_totals', {
+          p_session_id: sessionId,
+        });
+        if (!rpcRes.error) return;
+        const missingRpc =
+          rpcRes.error.code === '42883' || rpcRes.error.code === 'PGRST202';
+        if (!missingRpc) {
+          console.warn('recompute_drawer_session_totals warning:', rpcRes.error.message);
+          return;
+        }
+
+        // Fallback before Migration 20 is applied: recompute exact session totals from movements
+        const { data: sessionRow } = await sb
+          .from('drawer_sessions')
+          .select('id, opened_at, closed_at, opening_cash, actual_cash')
+          .eq('id', sessionId)
+          .eq('shop_id', sId)
+          .maybeSingle();
+        if (!sessionRow) return;
+
+        const { data: nextSess } = await sb
+          .from('drawer_sessions')
+          .select('opened_at')
+          .eq('shop_id', sId)
+          .gt('opened_at', sessionRow.opened_at)
+          .order('opened_at', { ascending: true })
+          .limit(1)
+          .maybeSingle();
+
+        const [sInv, sRet, cPay, spPay, expR, wthR, empR] = await Promise.all([
+          sb
+            .from('sales_invoices')
+            .select('drawer_session_id, created_at, status, deleted_at, payment_method, paid_amount')
+            .eq('shop_id', sId)
+            .is('deleted_at', null),
+          sb
+            .from('sales_returns')
+            .select('drawer_session_id, created_at, refund_method, refund_amount')
+            .eq('shop_id', sId),
+          sb
+            .from('customer_transactions')
+            .select('payment_method, amount, created_at')
+            .eq('shop_id', sId)
+            .eq('transaction_type', 'payment'),
+          sb
+            .from('supplier_payments')
+            .select('drawer_session_id, created_at, payment_date, payment_method, amount')
+            .eq('shop_id', sId),
+          sb
+            .from('expenses')
+            .select('drawer_session_id, created_at, expense_date, deleted_at, payment_method, is_cash, amount')
+            .eq('shop_id', sId)
+            .is('deleted_at', null),
+          sb
+            .from('owner_withdrawals')
+            .select('drawer_session_id, created_at, withdrawal_date, deleted_at, payment_method, amount')
+            .eq('shop_id', sId)
+            .is('deleted_at', null),
+          sb
+            .from('employee_transactions')
+            .select('created_at, date, type, amount')
+            .eq('shop_id', sId),
+        ]);
+
+        const computed = computeDrawerSessionTotals({
+          session: {
+            id: sessionRow.id,
+            openedAt: sessionRow.opened_at,
+            closedAt: sessionRow.closed_at,
+            openingCash: Number(sessionRow.opening_cash || 0),
+            actualCash:
+              sessionRow.actual_cash !== null && sessionRow.actual_cash !== undefined
+                ? Number(sessionRow.actual_cash)
+                : null,
+          },
+          nextSessionOpenedAt: nextSess?.opened_at || null,
+          salesInvoices: (sInv.data || []).map((r: any) => ({
+            drawerSessionId: r.drawer_session_id,
+            createdAt: r.created_at,
+            status: r.status,
+            deletedAt: r.deleted_at,
+            paymentMethod: r.payment_method,
+            paidAmount: Number(r.paid_amount || 0),
+          })),
+          salesReturns: (sRet.data || []).map((r: any) => ({
+            drawerSessionId: r.drawer_session_id,
+            createdAt: r.created_at,
+            refundMethod: r.refund_method,
+            refundAmount: Number(r.refund_amount || 0),
+          })),
+          customerPayments: (cPay.data || []).map((r: any) => ({
+            paymentMethod: r.payment_method,
+            amount: Math.abs(Number(r.amount || 0)),
+            createdAt: r.created_at,
+          })),
+          supplierPayments: (spPay.data || []).map((r: any) => ({
+            drawerSessionId: r.drawer_session_id,
+            createdAt: r.created_at,
+            paymentDate: r.payment_date,
+            paymentMethod: r.payment_method,
+            amount: Number(r.amount || 0),
+          })),
+          expenses: (expR.data || []).map((r: any) => ({
+            drawerSessionId: r.drawer_session_id,
+            createdAt: r.created_at,
+            date: r.expense_date,
+            deletedAt: r.deleted_at,
+            paymentMethod: r.payment_method,
+            isCash: r.is_cash !== false,
+            amount: Number(r.amount || 0),
+          })),
+          ownerWithdrawals: (wthR.data || []).map((r: any) => ({
+            drawerSessionId: r.drawer_session_id,
+            createdAt: r.created_at,
+            date: r.withdrawal_date,
+            deletedAt: r.deleted_at,
+            paymentMethod: r.payment_method,
+            amount: Number(r.amount || 0),
+          })),
+          employeeTransactions: (empR.data || []).map((r: any) => ({
+            createdAt: r.created_at,
+            date: r.date,
+            type: r.type,
+            amount: Number(r.amount || 0),
+          })),
+        });
+
+        await sb
+          .from('drawer_sessions')
+          .update({
+            cash_sales: computed.cashSales,
+            wallet_total: computed.walletTotal,
+            instapay_total: computed.instapayTotal,
+            cash_returns: computed.cashReturns,
+            cash_customer_debt_payments: computed.cashDebtPayments,
+            cash_supplier_payments: computed.cashSupplierPayments,
+            cash_expenses: computed.cashExpenses,
+            cash_withdrawals: computed.cashWithdrawals,
+            cash_employee_payments: computed.cashEmployeePayments,
+            expected_cash: computed.expectedCash,
+            difference: computed.difference,
+          })
+          .eq('id', sessionId)
+          .eq('shop_id', sId);
+      } catch (e) {
+        console.warn('syncDrawerSessionTotalsOnServer failed:', e);
+      }
+    },
+    []
+  );
 
   const rolloverAttemptedDateRef = useRef<string | null>(null);
   useEffect(() => {
@@ -2456,6 +2626,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
               })
               .eq('id', stale.id)
               .eq('shop_id', shopId);
+            await syncDrawerSessionTotalsOnServer(supabase, shopId, stale.id);
           }
         }
       }
@@ -3043,15 +3214,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }),
         'تسجيل حركة العميل'
       );
-      if (activeDrawerId && updatedDrawerPayload) {
-        assertSupabaseOk(
-          await sb
-            .from('drawer_sessions')
-            .update(updatedDrawerPayload)
-            .eq('id', activeDrawerId)
-            .eq('shop_id', sId),
-          'تحديث الدرج'
-        );
+      if (activeDrawerId) {
+        await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
       }
       await insertAuditRow(
         sb,
@@ -3248,15 +3412,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }),
         'تسجيل سداد المورد'
       );
-      if (activeDrawerId && updatedSupCash) {
-        assertSupabaseOk(
-          await sb
-            .from('drawer_sessions')
-            .update(updatedSupCash)
-            .eq('id', activeDrawerId)
-            .eq('shop_id', sId),
-          'تحديث الدرج'
-        );
+      if (activeDrawerId) {
+        await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
       }
       await insertAuditRow(
         sb,
@@ -3575,24 +3732,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     const activeDrawerId = activeDrawer.id;
-    let serverAllocatedInvoiceNumber = invoiceNumber;
+    let serverAllocatedInvoiceNumber: string | null = null;
     const writeRes = await runSupabaseWrite('حفظ فاتورة البيع', async (sb, sId, uId) => {
-      // توليد رقم فاتورة ذري وفريد من قاعدة البيانات تحت قفل صف لمنع التكرار عند التزامن
-      const seqRes = assertSupabaseOk(
-        await sb.rpc('next_sales_invoice_number', {
-          p_shop_id: sId,
-          p_year: invoiceYear,
-        }),
-        'توليد رقم الفاتورة التسلسلي'
-      );
-      if (seqRes.data && String(seqRes.data).trim()) {
-        serverAllocatedInvoiceNumber = String(seqRes.data).trim();
-        invoiceNumber = serverAllocatedInvoiceNumber;
-        newInvoice.invoiceNumber = serverAllocatedInvoiceNumber;
-      }
-
-      // في حال تعدد الأصناف بالسلة نتحقق أولاً من الأرصدة الحية في القاعدة لتفادي الخصم الجزئي
-      if (sortedStockDeductions.length > 1) {
+      // 0. فحص الأرصدة الحية في القاعدة قبل تخصيص أي رقم فاتورة حتى لا يحدث أي فراغ تسلسلي عند الفشل
+      if (sortedStockDeductions.length > 0) {
         const liveRes = assertSupabaseOk(
           await sb
             .from('products')
@@ -3626,8 +3769,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       }
 
       const deductedSoFar: Array<{ id: string; quantity: number; unitCost: number }> = [];
+      let invoicePersisted = false;
       try {
-        // 1. خصم المخزون ذرياً وتسجيل حركة البيع عبر الدالة المشتركة الوحيدة apply_stock_movement قبل إدراج الفاتورة
+        // 1. خصم المخزون ذرياً وتسجيل حركة البيع قبل تخصيص رقم الفاتورة التسلسلي
         for (const ded of sortedStockDeductions) {
           const matchedLine = processedItems.find((it) => it.productId === ded.id);
           const itemCost = matchedLine ? matchedLine.unitCost : null;
@@ -3638,14 +3782,28 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             unitCost: itemCost,
             referenceType: 'sales_invoice',
             referenceId: invId,
-            note: `فاتورة بيع #${invoiceNumber} - ${newInvoice.customerName}`,
+            note: `فاتورة بيع - ${newInvoice.customerName}`,
             allowZeroBase: false,
             actionLabel: `خصم رصيد الصنف "${ded.name}"`,
           });
           deductedSoFar.push({ id: ded.id, quantity: ded.quantity, unitCost: itemCost ?? 0 });
         }
 
-        // 2. إدراج رأس وبنود فاتورة البيع بعد نجاح حجز/خصم المخزون
+        // 2. توليد رقم فاتورة ذري وفريد مباشرة قبل إدراج الفاتورة لمنع التكرار وتجنب الفراغات عند الفشل
+        const seqRes = assertSupabaseOk(
+          await sb.rpc('next_sales_invoice_number', {
+            p_shop_id: sId,
+            p_year: invoiceYear,
+          }),
+          'توليد رقم الفاتورة التسلسلي'
+        );
+        if (seqRes.data && String(seqRes.data).trim()) {
+          serverAllocatedInvoiceNumber = String(seqRes.data).trim();
+          invoiceNumber = serverAllocatedInvoiceNumber;
+          newInvoice.invoiceNumber = serverAllocatedInvoiceNumber;
+        }
+
+        // 3. إدراج رأس وبنود فاتورة البيع
         assertSupabaseOk(
           await sb.from('sales_invoices').insert({
             id: invId,
@@ -3669,6 +3827,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           }),
           'حفظ رأس فاتورة البيع'
         );
+        invoicePersisted = true;
 
         if (processedItems.length > 0) {
           assertSupabaseOk(
@@ -3694,6 +3853,17 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           );
         }
       } catch (err) {
+        // تحرير الرقم التسلسلي غير المستخدم إن فشل إدراج الفاتورة حتى لا يُترك فراغ
+        if (serverAllocatedInvoiceNumber && !invoicePersisted) {
+          try {
+            await sb.rpc('release_unused_sales_invoice_number', {
+              p_shop_id: sId,
+              p_invoice_number: serverAllocatedInvoiceNumber,
+            });
+          } catch {
+            // لا نغطي على الخطأ الأصلي إن لم تكن دالة الميجريشن 20 مفعلة بعد
+          }
+        }
         // استرداد أي كميات خُصمت قبل فشل العملية عبر نفس الدالة المشتركة لمنع ضياع مخزون بدون فاتورة
         for (const comp of [...deductedSoFar].reverse()) {
           await applyStockMovementOnServer(sb, {
@@ -3703,7 +3873,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             unitCost: comp.unitCost,
             referenceType: 'sales_invoice',
             referenceId: invId,
-            note: `استرداد تلقائي لفشل حفظ الفاتورة #${invoiceNumber}`,
+            note: `استرداد تلقائي لفشل حفظ الفاتورة`,
             allowZeroBase: true,
             actionLabel: 'استرداد رصيد المخزون',
           });
@@ -3730,46 +3900,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
-      // قراءة أرقام الدرج الحية من القاعدة لتفادي الكتابة الفوقية عند تزامن عمليتي بيع
-      const liveDrawerRes = assertSupabaseOk(
-        await sb
-          .from('drawer_sessions')
-          .select(
-            'opening_cash, cash_sales, cash_customer_debt_payments, cash_expenses, cash_supplier_payments, cash_returns, cash_withdrawals, wallet_total, instapay_total'
-          )
-          .eq('id', activeDrawerId)
-          .eq('shop_id', sId)
-          .single(),
-        'قراءة حالة الدرج الحية'
-      );
-      const ld = liveDrawerRes.data as any;
-      const liveNextCashSales = Number((Number(ld.cash_sales || 0) + cashAdd).toFixed(2));
-      const liveNextWallet = Number((Number(ld.wallet_total || 0) + walletAdd).toFixed(2));
-      const liveNextInstapay = Number((Number(ld.instapay_total || 0) + instapayAdd).toFixed(2));
-      const liveExpectedCash = calculateDrawerExpectedCash({
-        openingCash: Number(ld.opening_cash || 0),
-        cashSales: liveNextCashSales,
-        cashDebtPayments: Number(ld.cash_customer_debt_payments || 0),
-        cashExpenses: Number(ld.cash_expenses || 0),
-        cashSupplierPayments: Number(ld.cash_supplier_payments || 0),
-        cashReturns: Number(ld.cash_returns || 0),
-        cashWithdrawals: Number(ld.cash_withdrawals || 0),
-        cashEmployeePayments: Number(ld.cash_employee_payments || 0),
-      }).expectedCash;
-
-      assertSupabaseOk(
-        await sb
-          .from('drawer_sessions')
-          .update({
-            cash_sales: liveNextCashSales,
-            wallet_total: liveNextWallet,
-            instapay_total: liveNextInstapay,
-            expected_cash: liveExpectedCash,
-          })
-          .eq('id', activeDrawerId)
-          .eq('shop_id', sId),
-        'تحديث نقدية الدرج'
-      );
+      await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
 
       await insertAuditRow(
         sb,
@@ -3956,7 +4087,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     const activeDrawerId = activeDrawer?.id || null;
-    return runSupabaseWrite('تسجيل مرتجع مبيعات', async (sb) => {
+    return runSupabaseWrite('تسجيل مرتجع مبيعات', async (sb, sId) => {
       assertSupabaseOk(
         await sb.rpc('process_sale_return', {
           p_invoice_id: data.invoiceId,
@@ -3970,6 +4101,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }),
         'تنفيذ المرتجع على الخادم'
       );
+      if (activeDrawerId) {
+        await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
+      }
     });
   };
 
@@ -4337,15 +4471,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         );
       }
 
-      if (activeDrawerId && purDrawerUpdate) {
-        assertSupabaseOk(
-          await sb
-            .from('drawer_sessions')
-            .update(purDrawerUpdate)
-            .eq('id', activeDrawerId)
-            .eq('shop_id', sId),
-          'تحديث الدرج'
-        );
+      if (activeDrawerId) {
+        await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
       }
 
       await insertAuditRow(
@@ -4569,15 +4696,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }),
         'تسجيل المصروف'
       );
-      if (activeDrawerId && drawerExpUpdate) {
-        assertSupabaseOk(
-          await sb
-            .from('drawer_sessions')
-            .update(drawerExpUpdate)
-            .eq('id', activeDrawerId)
-            .eq('shop_id', sId),
-          'تحديث الدرج'
-        );
+      if (activeDrawerId) {
+        await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
       }
       await insertAuditRow(
         sb,
@@ -4920,15 +5040,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }),
         'تسجيل المسحوبات'
       );
-      if (activeDrawerId && drawerWthUpdate) {
-        assertSupabaseOk(
-          await sb
-            .from('drawer_sessions')
-            .update(drawerWthUpdate)
-            .eq('id', activeDrawerId)
-            .eq('shop_id', sId),
-          'تحديث الدرج'
-        );
+      if (activeDrawerId) {
+        await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
       }
       await insertAuditRow(
         sb,
@@ -5054,26 +5167,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             .eq('shop_id', sId),
           'تعديل قيد المسحوبات'
         );
-        if (existing.drawerSessionId && cashDelta !== 0) {
-          const targetDrawer = drawerSessions.find((d) => d.id === existing.drawerSessionId);
-          if (targetDrawer) {
-            const nw = round2(Math.max(0, targetDrawer.cashWithdrawals + cashDelta));
-            const exp = calculateDrawerExpectedCash({
-              openingCash: targetDrawer.openingCash,
-              cashSales: targetDrawer.cashSales,
-              cashDebtPayments: targetDrawer.cashDebtPayments,
-              cashExpenses: targetDrawer.cashExpenses,
-              cashSupplierPayments: targetDrawer.cashSupplierPayments,
-              cashReturns: targetDrawer.cashReturns,
-              cashWithdrawals: nw,
-              cashEmployeePayments: targetDrawer.cashEmployeePayments || 0,
-            }).expectedCash;
-            await sb
-              .from('drawer_sessions')
-              .update({ cash_withdrawals: nw, expected_cash: exp })
-              .eq('id', targetDrawer.id)
-              .eq('shop_id', sId);
-          }
+        if (existing.drawerSessionId) {
+          await syncDrawerSessionTotalsOnServer(sb, sId, existing.drawerSessionId);
         }
         await insertAuditRow(
           sb,
@@ -5143,26 +5238,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             .eq('shop_id', sId),
           'حذف قيد المسحوبات'
         );
-        if (existing.drawerSessionId && oldCash > 0) {
-          const targetDrawer = drawerSessions.find((d) => d.id === existing.drawerSessionId);
-          if (targetDrawer) {
-            const nw = round2(Math.max(0, targetDrawer.cashWithdrawals - oldCash));
-            const exp = calculateDrawerExpectedCash({
-              openingCash: targetDrawer.openingCash,
-              cashSales: targetDrawer.cashSales,
-              cashDebtPayments: targetDrawer.cashDebtPayments,
-              cashExpenses: targetDrawer.cashExpenses,
-              cashSupplierPayments: targetDrawer.cashSupplierPayments,
-              cashReturns: targetDrawer.cashReturns,
-              cashWithdrawals: nw,
-              cashEmployeePayments: targetDrawer.cashEmployeePayments || 0,
-            }).expectedCash;
-            await sb
-              .from('drawer_sessions')
-              .update({ cash_withdrawals: nw, expected_cash: exp })
-              .eq('id', targetDrawer.id)
-              .eq('shop_id', sId);
-          }
+        if (existing.drawerSessionId) {
+          await syncDrawerSessionTotalsOnServer(sb, sId, existing.drawerSessionId);
         }
         await insertAuditRow(
           sb,
@@ -5476,7 +5553,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     if (denied) return denied;
     const safeOpeningCash = Number(Number(openingCash).toFixed(2));
     if (!Number.isFinite(safeOpeningCash) || safeOpeningCash < 0) {
-      return { ok: false, error: 'يجب إدخال رصيد افتتاحي صالح (0 أو أكثر).' };
+      const msg = 'لا يمكن فتح وردية الدرج برصيد افتتاحي سالب. أدخل 0 أو أكثر.';
+      errorToast(msg);
+      return { ok: false, error: msg };
     }
     const todayKey = getTodayDateKey(shopTimezone);
     const existingOpen = drawerSessions.find((s) => s.status === 'open');
@@ -5552,31 +5631,45 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const closeDrawerSession = async (
     actualCash: number,
-    closingNotes?: string
+    closingNotes?: string,
+    opts?: { varianceConfirmed?: boolean; varianceReason?: string }
   ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('drawer.open_close');
     if (denied) return denied;
     if (!activeDrawer) return { ok: false, error: 'لا توجد وردية درج مفتوحة لإغلاقها' };
 
-    const drawerDate = toShopDateKey(activeDrawer.openedAt, shopTimezone);
-    const unified = computeDailyClosePreview({
-      closeDate: drawerDate,
-      timeZone: shopTimezone,
-      openingCash: activeDrawer.openingCash,
-      drawerSessions,
-      ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
+    const actual = Number(Number(actualCash).toFixed(2));
+    if (!Number.isFinite(actual) || actual < 0) {
+      const msg = 'لا يمكن إغلاق الدرج برصيد فعلي سالب. أدخل النقدية المعدودة (0 أو أكثر).';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const sessionTotals = computeDrawerSessionTotals({
+      session: { ...activeDrawer, actualCash: actual },
       salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
       salesReturns,
-      onlineOrders,
-      shippingSettlements,
-      expenses: expenses.filter((e) => !e.deletedAt),
+      customerPayments,
       supplierPayments,
+      expenses: expenses.filter((e) => !e.deletedAt),
+      ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
       employeeTransactions,
-      closingAdjustments,
     });
-    const unifiedExpected = unified.expectedCash;
-    const actual = Number(actualCash.toFixed(2));
+    const unifiedExpected = sessionTotals.expectedCash;
     const difference = Number((actual - unifiedExpected).toFixed(2));
+    const varianceGate = evaluateClosingVarianceGate({
+      cashDifference: difference,
+      threshold: closingVarianceThreshold,
+      varianceReason: opts?.varianceReason ?? closingNotes,
+      varianceConfirmed: opts?.varianceConfirmed,
+    });
+    if (!varianceGate.allowed) {
+      const msg =
+        varianceGate.error || 'يجب كتابة سبب الفارق وتأكيد المراجعة قبل إغلاق الدرج.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
     const closedAt = new Date().toISOString();
     const targetId = activeDrawer.id;
 
@@ -5588,8 +5681,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
               ...d,
               status: 'closed',
               closedAt,
+              cashSales: sessionTotals.cashSales,
+              walletTotal: sessionTotals.walletTotal,
+              instapayTotal: sessionTotals.instapayTotal,
+              cashReturns: sessionTotals.cashReturns,
+              cashDebtPayments: sessionTotals.cashDebtPayments,
+              cashSupplierPayments: sessionTotals.cashSupplierPayments,
+              cashExpenses: sessionTotals.cashExpenses,
+              cashWithdrawals: sessionTotals.cashWithdrawals,
+              cashEmployeePayments: sessionTotals.cashEmployeePayments,
               expectedCash: unifiedExpected,
-              cashEmployeePayments: unified.employeeAdvances,
               actualCash: actual,
               difference,
               closingNotes: closingNotes || '',
@@ -5610,8 +5711,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             ...d,
             status: 'closed',
             closedAt,
+            cashSales: sessionTotals.cashSales,
+            walletTotal: sessionTotals.walletTotal,
+            instapayTotal: sessionTotals.instapayTotal,
+            cashReturns: sessionTotals.cashReturns,
+            cashDebtPayments: sessionTotals.cashDebtPayments,
+            cashSupplierPayments: sessionTotals.cashSupplierPayments,
+            cashExpenses: sessionTotals.cashExpenses,
+            cashWithdrawals: sessionTotals.cashWithdrawals,
+            cashEmployeePayments: sessionTotals.cashEmployeePayments,
             expectedCash: unifiedExpected,
-            cashEmployeePayments: unified.employeeAdvances,
             actualCash: actual,
             difference,
             closingNotes: closingNotes || '',
@@ -5627,6 +5736,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           .update({
             status: 'closed',
             closed_at: closedAt,
+            cash_sales: sessionTotals.cashSales,
+            wallet_total: sessionTotals.walletTotal,
+            instapay_total: sessionTotals.instapayTotal,
+            cash_returns: sessionTotals.cashReturns,
+            cash_customer_debt_payments: sessionTotals.cashDebtPayments,
+            cash_supplier_payments: sessionTotals.cashSupplierPayments,
+            cash_expenses: sessionTotals.cashExpenses,
+            cash_withdrawals: sessionTotals.cashWithdrawals,
+            cash_employee_payments: sessionTotals.cashEmployeePayments,
             expected_cash: unifiedExpected,
             actual_cash: actual,
             difference,
@@ -5638,13 +5756,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           .eq('shop_id', sId),
         'تقفيل وإغلاق الدرج'
       );
+      await syncDrawerSessionTotalsOnServer(sb, sId, targetId);
       await insertAuditRow(
         sb,
         sId,
         uId,
         'CLOSE',
         'drawer_sessions',
-        `إغلاق الدرج: المتوقع ${unifiedExpected} ج.م، الفعلي ${actual} ج.م (الفارق: ${difference} ج.م)`,
+        `إغلاق الدرج: المتوقع ${unifiedExpected} ج.م، الفعلي ${actual} ج.م (الفارق: ${difference} ج.م)${closingNotes ? ` — ${closingNotes}` : ''}`,
         targetId
       );
     });
@@ -5756,6 +5875,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           .eq('shop_id', sId),
         'إعادة فتح الدرج'
       );
+      await syncDrawerSessionTotalsOnServer(sb, sId, targetId);
       await insertAuditRow(
         sb,
         sId,
@@ -6516,29 +6636,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }),
         'تسجيل حركة الموظف'
       );
-      if (activeDrawerId && shouldAffectActiveDrawer && nextEmpDrawerExpected !== null) {
-        const updRes = await sb
-          .from('drawer_sessions')
-          .update({
-            cash_employee_payments: nextEmpDrawerOut,
-            expected_cash: nextEmpDrawerExpected,
-            actual_cash: null,
-            difference: null,
-          })
-          .eq('id', activeDrawerId)
-          .eq('shop_id', sId);
-        // التراجع الآمن قبل تطبيق ميجريشن 13 إن لم يكن عمود cash_employee_payments قد أُضيف بعد
-        if (updRes.error && updRes.error.code === '42703') {
-          await sb
-            .from('drawer_sessions')
-            .update({
-              expected_cash: nextEmpDrawerExpected,
-              actual_cash: null,
-              difference: null,
-            })
-            .eq('id', activeDrawerId)
-            .eq('shop_id', sId);
-        }
+      if (activeDrawerId && shouldAffectActiveDrawer) {
+        await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
       }
       await insertAuditRow(
         sb,
@@ -6569,10 +6668,22 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setEmployeeTransactions((prev) => prev.filter((t) => t.id !== id));
 
     const res = await runSupabaseWrite('حذف حركة موظف', async (sb, sId, uId) => {
+      const deletedTx = employeeTransactions.find((t) => t.id === id);
       assertSupabaseOk(
         await sb.from('employee_transactions').delete().eq('id', id).eq('shop_id', sId),
         'حذف حركة الموظف'
       );
+      if (deletedTx?.createdAt) {
+        const txMs = new Date(deletedTx.createdAt).getTime();
+        const matchingDrawer = drawerSessions.find((d) => {
+          const openMs = new Date(d.openedAt).getTime();
+          const closeMs = d.closedAt ? new Date(d.closedAt).getTime() : Number.POSITIVE_INFINITY;
+          return txMs >= openMs && txMs < closeMs;
+        });
+        if (matchingDrawer) {
+          await syncDrawerSessionTotalsOnServer(sb, sId, matchingDrawer.id);
+        }
+      }
       await insertAuditRow(sb, sId, uId, 'DELETE', 'employee_transactions', `حذف حركة موظف معرف: ${id}`, id);
     });
     if (!res.ok) setEmployeeTransactions(prevTx);
@@ -6656,6 +6767,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         'تعديل المصروف'
       );
       await insertAuditRow(sb, sId, uId, 'UPDATE', 'expenses', `تعديل المصروف ${existing.category}`, id);
+      if (existing.drawerSessionId) {
+        await syncDrawerSessionTotalsOnServer(sb, sId, existing.drawerSessionId);
+      }
     });
     if (!res.ok) setExpenses(prevExpenses);
     return res;
@@ -7727,6 +7841,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         signOut,
         products: products.filter((p) => !p.deletedAt),
         customers: customers.filter((c) => !c.deletedAt),
+        customerPayments,
         suppliers: suppliers.filter((s) => !s.deletedAt),
         supplierPayments,
         damagedItems,

@@ -49,6 +49,7 @@ export default function ReportsPage() {
     monthlySalaryRuns,
     shopOwners,
     ownerWithdrawals,
+    drawerSessions = [],
     damagedItems,
     can,
     isInitialLoading,
@@ -251,6 +252,29 @@ export default function ReportsPage() {
     }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(salesExport), 'فواتير المبيعات');
 
+    if (drawerSessions.length > 0) {
+      const drawersExport = drawerSessions.map((d) => ({
+        'رقم الجلسة': d.sessionNumber,
+        'الحالة': d.status === 'open' ? 'مفتوحة' : 'مغلقة',
+        'تاريخ الفتح': d.openedAt,
+        'تاريخ الإغلاق': d.closedAt || '',
+        'رصيد الافتتاح': d.openingCash,
+        'المبيعات النقدية': d.cashSales,
+        'سداد ديون العملاء': d.cashDebtPayments,
+        'المرتجعات النقدية': d.cashReturns,
+        'مدفوعات الموردين': d.cashSupplierPayments,
+        'المصروفات النقدية': d.cashExpenses,
+        'مسحوبات المالك': d.cashWithdrawals,
+        'سلف ورواتب الموظفين': d.cashEmployeePayments || 0,
+        'النقدية المتوقعة': d.expectedCash,
+        'النقدية الفعلية': d.actualCash ?? '',
+        'الفارق': d.difference ?? '',
+        'المحافظ': d.walletTotal,
+        'إنستاباي': d.instapayTotal,
+      }));
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(drawersExport), 'جلسات الدرج');
+    }
+
     const res = triggerWorkbookDownload(
       XLSX,
       wb,
@@ -300,11 +324,10 @@ export default function ReportsPage() {
       {exportFeedback && (
         <div
           role={exportFeedback.ok ? 'status' : 'alert'}
-          className={`no-print p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
-            exportFeedback.ok
-              ? 'bg-success-bg border-success-border text-success'
-              : 'bg-danger-bg border-danger-border text-danger-text'
-          }`}
+          className={`no-print p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${exportFeedback.ok
+            ? 'bg-success-bg border-success-border text-success'
+            : 'bg-danger-bg border-danger-border text-danger-text'
+            }`}
         >
           <span>{exportFeedback.text}</span>
           <button

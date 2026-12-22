@@ -273,6 +273,15 @@ export async function DELETE(
       .eq('shop_id', shopId)
       .eq('user_id', targetUserId);
 
+    // 2b) حذف سجل الدعوة المرتبط بهذا المستخدم لمنع بقاء دعوات يتيمة في user_invitations
+    if (target.email) {
+      await adminSb
+        .from('user_invitations')
+        .delete()
+        .eq('shop_id', shopId)
+        .ilike('email', String(target.email).trim());
+    }
+
     // 3) حذف حساب المصادقة (يحذف جلساته وملفه الشخصي وتجاوزاته تلقائياً، ويفك ارتباط سجلاته التاريخية عبر ON DELETE SET NULL)
     const { error: authDelErr } = await adminSb.auth.admin.deleteUser(targetUserId);
     if (authDelErr) {

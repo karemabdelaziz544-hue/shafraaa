@@ -23,6 +23,7 @@ import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { useToast } from '@/components/motion/toast-provider';
 import { formatCurrency } from '@/lib/formatters';
+import { localizeAuthAndValidationError } from '@/lib/error-messages';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 interface StoreCategoryRow {
@@ -119,6 +120,17 @@ export default function StoreSettingsPage() {
   const [governorates, setGovernorates] = useState<GovernorateRow[]>([]);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [productSearch, setProductSearch] = useState('');
+  const [storeFeedback, setStoreFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const reportFeedback = useCallback(
+    (ok: boolean, rawText: string) => {
+      const text = ok ? rawText : localizeAuthAndValidationError(rawText, 'تعذر حفظ التغيير.');
+      setStoreFeedback({ ok, text });
+      if (ok) successToast(text);
+      else errorToast(text);
+    },
+    [successToast, errorToast]
+  );
 
   const loadStoreConfigData = useCallback(async () => {
     if (!supabase || !shopId || !isAdmin) {
@@ -211,56 +223,91 @@ export default function StoreSettingsPage() {
   }
 
   const handleSaveStoreStatus = async (nextOpen: boolean) => {
-    if (!supabase || !shopId) return;
+    if (!supabase || !shopId) {
+      reportFeedback(false, 'تعذر الاتصال بقاعدة البيانات حالياً.');
+      return;
+    }
     if (nextOpen && (activeGovsCount === 0 || unconfiguredActiveGovs > 0)) {
-      errorToast('يجب أولاً إدخال وتأكيد أسعار التوصيل لجميع المحافظات النشطة قبل فتح المتجر.');
+      reportFeedback(
+        false,
+        `يجب أولاً إدخال وتأكيد أسعار التوصيل لجميع المحافظات النشطة (${unconfiguredActiveGovs} غير مسعرة) قبل فتح المتجر.`
+      );
       return;
     }
     setIsBusy(true);
-    const { error } = await supabase.from('store_settings').upsert({
-      shop_id: shopId,
-      is_open: nextOpen,
-      closed_message: closedMessage.trim() || 'المتجر مغلق حالياً، نعود قريباً.',
-      updated_by: userId,
-    });
-    setIsBusy(false);
-    if (error) {
-      errorToast(error.message);
-      return;
+    try {
+      const { error } = await supabase
+        .from('store_settings')
+        .upsert(
+          {
+            shop_id: shopId,
+            is_open: nextOpen,
+            closed_message: closedMessage.trim() || 'المتجر مغلق حالياً، نعود قريباً.',
+            updated_by: userId,
+          },
+          { onConflict: 'shop_id' }
+        );
+      if (error) {
+        reportFeedback(false, error.message);
+        return;
+      }
+      setIsOpen(nextOpen);
+      void logStoreAudit(
+        'STORE_STATUS_UPDATE',
+        'store_settings',
+        shopId,
+        nextOpen ? 'فتح المتجر الإلكتروني للجمهور' : 'إغلاق المتجر الإلكتروني مؤقتاً',
+        { is_open: nextOpen, closed_message: closedMessage.trim() }
+      );
+      reportFeedback(
+        true,
+        nextOpen
+          ? 'تم فتح المتجر الإلكتروني للجمهور بنجاح.'
+          : isOpen === nextOpen
+          ? 'تم حفظ رسالة الإغلاق بنجاح.'
+          : 'تم إغلاق المتجر الإلكتروني مؤقتاً.'
+      );
+    } catch (err: any) {
+      reportFeedback(false, err?.message || 'حدث خطأ أثناء حفظ حالة المتجر.');
+    } finally {
+      setIsBusy(false);
     }
-    setIsOpen(nextOpen);
-    void logStoreAudit(
-      'STORE_STATUS_UPDATE',
-      'store_settings',
-      shopId,
-      nextOpen ? 'فتح المتجر الإلكتروني للجمهور' : 'إغلاق المتجر الإلكتروني مؤقتاً',
-      { is_open: nextOpen, closed_message: closedMessage.trim() }
-    );
-    successToast(nextOpen ? 'تم فتح المتجر الإلكتروني للجمهور' : 'تم إغلاق المتجر الإلكتروني مؤقتاً');
   };
 
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!supabase || !shopId || !newCategoryName.trim()) return;
-    setIsBusy(true);
-    const { error } = await supabase.from('categories').insert({
-      shop_id: shopId,
-      name: newCategoryName.trim(),
-      is_store_visible: false,
-      store_sort_order: 100,
-    });
-    setIsBusy(false);
-    if (error) {
-      errorToast(error.message);
+    if (!newCategoryName.trim()) {
+      reportFeedback(false, 'يرجى إدخال اسم القسم الجديد أولاً.');
       return;
     }
-    const addedName = newCategoryName.trim();
-    setNewCategoryName('');
-    void logStoreAudit('STORE_CATEGORY_CREATE', 'categories', shopId, `إضافة قسم جديد بالمتجر: ${addedName}`, {
-      name: addedName,
-    });
-    successToast('تمت إضافة القسم بنجاح');
-    await loadStoreConfigData();
+    if (!supabase || !shopId) {
+      reportFeedback(false, 'تعذر الاتصال بقاعدة البيانات حالياً.');
+      return;
+    }
+    setIsBusy(true);
+    try {
+      const addedName = newCategoryName.trim();
+      const { error } = await supabase.from('categories').insert({
+        shop_id: shopId,
+        name: addedName,
+        is_store_visible: false,
+        store_sort_order: 100,
+      });
+      if (error) {
+        reportFeedback(false, error.message);
+        return;
+      }
+      setNewCategoryName('');
+      void logStoreAudit('STORE_CATEGORY_CREATE', 'categories', shopId, `إضافة قسم جديد بالمتجر: ${addedName}`, {
+        name: addedName,
+      });
+      reportFeedback(true, `تمت إضافة القسم "${addedName}" بنجاح.`);
+      await loadStoreConfigData();
+    } catch (err: any) {
+      reportFeedback(false, err?.message || 'تعذر إضافة القسم الجديد.');
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   const handleUpdateCategory = async (cat: StoreCategoryRow, patch: Partial<StoreCategoryRow>) => {
@@ -269,36 +316,42 @@ export default function StoreSettingsPage() {
     const optimistic: StoreCategoryRow = { ...cat, ...patch };
     setSavingCategoryIds((prev) => ({ ...prev, [cat.id]: true }));
     setCategories((prev) => prev.map((c) => (c.id === cat.id ? optimistic : c)));
-    const { data, error } = await supabase
-      .from('categories')
-      .update(patch)
-      .eq('id', cat.id)
-      .eq('shop_id', shopId)
-      .select('id, name, is_store_locked, is_store_visible, store_sort_order')
-      .single();
-    setSavingCategoryIds((prev) => {
-      const next = { ...prev };
-      delete next[cat.id];
-      return next;
-    });
-    if (error) {
-      setCategories((prev) => prev.map((c) => (c.id === cat.id ? previous : c)));
-      errorToast(error.message);
-      return;
-    }
-    if (data) {
-      setCategories((prev) =>
-        prev.map((c) => (c.id === cat.id ? (data as StoreCategoryRow) : c))
+    try {
+      const { data, error } = await supabase
+        .from('categories')
+        .update(patch)
+        .eq('id', cat.id)
+        .eq('shop_id', shopId)
+        .select('id, name, is_store_locked, is_store_visible, store_sort_order')
+        .single();
+      if (error) {
+        setCategories((prev) => prev.map((c) => (c.id === cat.id ? previous : c)));
+        reportFeedback(false, error.message);
+        return;
+      }
+      if (data) {
+        setCategories((prev) =>
+          prev.map((c) => (c.id === cat.id ? (data as StoreCategoryRow) : c))
+        );
+      }
+      void logStoreAudit(
+        'STORE_CATEGORY_UPDATE',
+        'categories',
+        cat.id,
+        `تحديث إعداد قسم "${cat.name}" بالمتجر`,
+        patch as Record<string, any>
       );
+      reportFeedback(true, `تم تحديث القسم "${cat.name}" بنجاح.`);
+    } catch (err: any) {
+      setCategories((prev) => prev.map((c) => (c.id === cat.id ? previous : c)));
+      reportFeedback(false, err?.message || 'تعذر تحديث القسم.');
+    } finally {
+      setSavingCategoryIds((prev) => {
+        const next = { ...prev };
+        delete next[cat.id];
+        return next;
+      });
     }
-    void logStoreAudit(
-      'STORE_CATEGORY_UPDATE',
-      'categories',
-      cat.id,
-      `تحديث إعداد قسم "${cat.name}" بالمتجر`,
-      patch as Record<string, any>
-    );
-    successToast(`تم تحديث القسم "${cat.name}"`);
   };
 
   const handleBulkShowCategoryProducts = async (cat: StoreCategoryRow) => {
@@ -307,51 +360,57 @@ export default function StoreSettingsPage() {
       (p) => p.category.trim().toLowerCase() === cat.name.trim().toLowerCase()
     );
     if (matchingProducts.length === 0) {
-      errorToast(`لا توجد منتجات مسجلة حالياً تحت قسم "${cat.name}"`);
+      reportFeedback(false, `لا توجد منتجات مسجلة حالياً تحت قسم "${cat.name}".`);
       return;
     }
     setIsBusy(true);
-    const { error: catErr } = await supabase
-      .from('categories')
-      .update({ is_store_visible: true })
-      .eq('id', cat.id)
-      .eq('shop_id', shopId);
-    if (catErr) {
+    try {
+      const { error: catErr } = await supabase
+        .from('categories')
+        .update({ is_store_visible: true })
+        .eq('id', cat.id)
+        .eq('shop_id', shopId);
+      if (catErr) {
+        reportFeedback(false, catErr.message);
+        return;
+      }
+
+      const rows = matchingProducts.map((p) => {
+        const existing = productSettingsMap[p.id];
+        return {
+          product_id: p.id,
+          shop_id: shopId,
+          is_visible: true,
+          is_featured: existing?.is_featured ?? false,
+          is_best_seller: existing?.is_best_seller ?? false,
+          store_description: existing?.store_description ?? '',
+          image_urls: existing?.image_urls ?? [],
+          sort_order: existing?.sort_order ?? 100,
+          updated_by: userId,
+        };
+      });
+
+      const { error: prodErr } = await supabase
+        .from('store_product_settings')
+        .upsert(rows, { onConflict: 'product_id' });
+      if (prodErr) {
+        reportFeedback(false, prodErr.message);
+        return;
+      }
+      void logStoreAudit(
+        'STORE_BULK_SHOW_CATEGORY',
+        'store_product_settings',
+        cat.id,
+        `إظهار جميع منتجات قسم "${cat.name}" (${rows.length} صنف) بالمتجر`,
+        { category_id: cat.id, count: rows.length }
+      );
+      reportFeedback(true, `تم إظهار جميع منتجات قسم "${cat.name}" (${rows.length} صنف) بالمتجر.`);
+      await loadStoreConfigData();
+    } catch (err: any) {
+      reportFeedback(false, err?.message || 'تعذر تحديث منتجات القسم.');
+    } finally {
       setIsBusy(false);
-      errorToast(catErr.message);
-      return;
     }
-
-    const rows = matchingProducts.map((p) => {
-      const existing = productSettingsMap[p.id];
-      return {
-        product_id: p.id,
-        shop_id: shopId,
-        is_visible: true,
-        is_featured: existing?.is_featured ?? false,
-        is_best_seller: existing?.is_best_seller ?? false,
-        store_description: existing?.store_description ?? '',
-        image_urls: existing?.image_urls ?? [],
-        sort_order: existing?.sort_order ?? 100,
-        updated_by: userId,
-      };
-    });
-
-    const { error: prodErr } = await supabase.from('store_product_settings').upsert(rows);
-    setIsBusy(false);
-    if (prodErr) {
-      errorToast(prodErr.message);
-      return;
-    }
-    void logStoreAudit(
-      'STORE_BULK_SHOW_CATEGORY',
-      'store_product_settings',
-      cat.id,
-      `إظهار جميع منتجات قسم "${cat.name}" (${rows.length} صنف) بالمتجر`,
-      { category_id: cat.id, count: rows.length }
-    );
-    successToast(`تم إظهار جميع منتجات قسم "${cat.name}" (${rows.length} صنف) بالمتجر`);
-    await loadStoreConfigData();
   };
 
   const handleSaveProductSetting = async (productId: string, next: StoreProductSettingRow) => {
@@ -362,77 +421,81 @@ export default function StoreSettingsPage() {
     }
     const previous = productSettingsMap[productId];
     setSavingProductIds((prev) => ({ ...prev, [productId]: true }));
-    // تحديث متفائل فوري حتى ينعكس التغيير على مربع الاختيار من النقرة الأولى دون ارتداد
     setProductSettingsMap((prev) => ({ ...prev, [productId]: next }));
+    try {
+      const { data, error } = await supabase
+        .from('store_product_settings')
+        .upsert(
+          {
+            product_id: productId,
+            shop_id: shopId,
+            is_visible: next.is_visible,
+            is_featured: next.is_featured,
+            is_best_seller: next.is_best_seller,
+            store_description: next.store_description,
+            image_urls: next.image_urls,
+            sort_order: next.sort_order,
+            updated_by: userId,
+          },
+          { onConflict: 'product_id' }
+        )
+        .select('product_id, is_visible, is_featured, is_best_seller, store_description, image_urls, sort_order')
+        .single();
 
-    const { data, error } = await supabase
-      .from('store_product_settings')
-      .upsert(
+      if (error) {
+        setProductSettingsMap((prev) => {
+          const copy = { ...prev };
+          if (previous) copy[productId] = previous;
+          else delete copy[productId];
+          return copy;
+        });
+        reportFeedback(false, error.message);
+        return;
+      }
+
+      if (data) {
+        setProductSettingsMap((prev) => ({
+          ...prev,
+          [productId]: {
+            product_id: data.product_id,
+            is_visible: Boolean(data.is_visible),
+            is_featured: Boolean(data.is_featured),
+            is_best_seller: Boolean(data.is_best_seller),
+            store_description: data.store_description || '',
+            image_urls: Array.isArray(data.image_urls) ? data.image_urls : [],
+            sort_order: Number(data.sort_order ?? 100),
+          },
+        }));
+      }
+      void logStoreAudit(
+        'STORE_PRODUCT_UPDATE',
+        'store_product_settings',
+        productId,
+        `تحديث إعداد عرض المنتج بالمتجر (ظاهر: ${next.is_visible ? 'نعم' : 'لا'}، مميز: ${next.is_featured ? 'نعم' : 'لا'}، الأكثر مبيعاً: ${next.is_best_seller ? 'نعم' : 'لا'})`,
         {
           product_id: productId,
-          shop_id: shopId,
           is_visible: next.is_visible,
           is_featured: next.is_featured,
           is_best_seller: next.is_best_seller,
-          store_description: next.store_description,
-          image_urls: next.image_urls,
-          sort_order: next.sort_order,
-          updated_by: userId,
-        },
-        { onConflict: 'product_id' }
-      )
-      .select('product_id, is_visible, is_featured, is_best_seller, store_description, image_urls, sort_order')
-      .single();
-
-    setSavingProductIds((prev) => {
-      const copy = { ...prev };
-      delete copy[productId];
-      return copy;
-    });
-
-    if (error) {
-      // استرجاع الحالة السابقة بدقة عند فشل الحفظ في قاعدة البيانات
+          images_count: next.image_urls.length,
+        }
+      );
+      reportFeedback(true, 'تم حفظ إعداد عرض المنتج بالمتجر بنجاح.');
+    } catch (err: any) {
       setProductSettingsMap((prev) => {
         const copy = { ...prev };
-        if (previous) {
-          copy[productId] = previous;
-        } else {
-          delete copy[productId];
-        }
+        if (previous) copy[productId] = previous;
+        else delete copy[productId];
         return copy;
       });
-      errorToast(error.message);
-      return;
+      reportFeedback(false, err?.message || 'تعذر حفظ إعداد عرض المنتج.');
+    } finally {
+      setSavingProductIds((prev) => {
+        const copy = { ...prev };
+        delete copy[productId];
+        return copy;
+      });
     }
-
-    if (data) {
-      setProductSettingsMap((prev) => ({
-        ...prev,
-        [productId]: {
-          product_id: data.product_id,
-          is_visible: Boolean(data.is_visible),
-          is_featured: Boolean(data.is_featured),
-          is_best_seller: Boolean(data.is_best_seller),
-          store_description: data.store_description || '',
-          image_urls: Array.isArray(data.image_urls) ? data.image_urls : [],
-          sort_order: Number(data.sort_order ?? 100),
-        },
-      }));
-    }
-    void logStoreAudit(
-      'STORE_PRODUCT_UPDATE',
-      'store_product_settings',
-      productId,
-      `تحديث إعداد عرض المنتج بالمتجر (ظاهر: ${next.is_visible ? 'نعم' : 'لا'}، مميز: ${next.is_featured ? 'نعم' : 'لا'}، الأكثر مبيعاً: ${next.is_best_seller ? 'نعم' : 'لا'})`,
-      {
-        product_id: productId,
-        is_visible: next.is_visible,
-        is_featured: next.is_featured,
-        is_best_seller: next.is_best_seller,
-        images_count: next.image_urls.length,
-      }
-    );
-    successToast('تم حفظ إعداد عرض المنتج بالمتجر');
   };
 
   const handleUploadProductImage = async (productId: string, file: File) => {
@@ -461,58 +524,67 @@ export default function StoreSettingsPage() {
     const objectPath = `${cleanShopId}/${cleanProdId}/img_${Date.now()}.${ext}`;
 
     setIsBusy(true);
-    const { error: upErr } = await supabase.storage
-      .from('store-product-images')
-      .upload(objectPath, file, { upsert: false, contentType: file.type });
-    setIsBusy(false);
-
-    if (upErr) {
-      errorToast(`فشل رفع الصورة: ${upErr.message}`);
-      return;
+    try {
+      const { error: upErr } = await supabase.storage
+        .from('store-product-images')
+        .upload(objectPath, file, { upsert: false, contentType: file.type });
+      if (upErr) {
+        reportFeedback(false, `فشل رفع الصورة: ${upErr.message}`);
+        return;
+      }
+      const relativePublicUrl = `${STORAGE_PUBLIC_PREFIX}${objectPath}`;
+      await handleSaveProductSetting(productId, {
+        ...existing,
+        image_urls: [...existing.image_urls, relativePublicUrl],
+      });
+    } catch (err: any) {
+      reportFeedback(false, err?.message || 'حدث خطأ أثناء رفع الصورة.');
+    } finally {
+      setIsBusy(false);
     }
-
-    const relativePublicUrl = `${STORAGE_PUBLIC_PREFIX}${objectPath}`;
-    await handleSaveProductSetting(productId, {
-      ...existing,
-      image_urls: [...existing.image_urls, relativePublicUrl],
-    });
   };
 
   const handleSaveAllGovernorates = async () => {
-    if (!supabase || !shopId) return;
-    setIsBusy(true);
-    for (const g of governorates) {
-      if (g.delivery_fee < 0) {
-        setIsBusy(false);
-        errorToast(`سعر التوصيل للمحافظة ${g.name_ar} لا يمكن أن يكون سالباً`);
-        return;
-      }
-      const { error } = await supabase
-        .from('delivery_governorates')
-        .update({
-          delivery_fee: Number(g.delivery_fee.toFixed(2)),
-          is_active: g.is_active,
-          is_fee_configured: true,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', g.id)
-        .eq('shop_id', shopId);
-      if (error) {
-        setIsBusy(false);
-        errorToast(error.message);
-        return;
-      }
+    if (!supabase || !shopId) {
+      reportFeedback(false, 'تعذر الاتصال بقاعدة البيانات حالياً.');
+      return;
     }
-    setIsBusy(false);
-    void logStoreAudit(
-      'STORE_GOVERNORATES_UPDATE',
-      'delivery_governorates',
-      shopId,
-      `تحديث وتأكيد أسعار التوصيل لعدد ${governorates.length} محافظة بالمتجر`,
-      { governorates_count: governorates.length }
-    );
-    successToast('تم حفظ وتأكيد أسعار التوصيل لجميع المحافظات بنجاح');
-    await loadStoreConfigData();
+    setIsBusy(true);
+    try {
+      for (const g of governorates) {
+        if (g.delivery_fee < 0) {
+          reportFeedback(false, `سعر التوصيل للمحافظة ${g.name_ar} لا يمكن أن يكون سالباً.`);
+          return;
+        }
+        const { error } = await supabase
+          .from('delivery_governorates')
+          .update({
+            delivery_fee: Number(g.delivery_fee.toFixed(2)),
+            is_active: g.is_active,
+            is_fee_configured: true,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', g.id)
+          .eq('shop_id', shopId);
+        if (error) {
+          reportFeedback(false, error.message);
+          return;
+        }
+      }
+      void logStoreAudit(
+        'STORE_GOVERNORATES_UPDATE',
+        'delivery_governorates',
+        shopId,
+        `تحديث وتأكيد أسعار التوصيل لعدد ${governorates.length} محافظة بالمتجر`,
+        { governorates_count: governorates.length }
+      );
+      reportFeedback(true, 'تم حفظ وتأكيد أسعار التوصيل لجميع المحافظات بنجاح.');
+      await loadStoreConfigData();
+    } catch (err: any) {
+      reportFeedback(false, err?.message || 'تعذر حفظ أسعار التوصيل.');
+    } finally {
+      setIsBusy(false);
+    }
   };
 
   const supabaseOrigin = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/$/, '');
@@ -561,6 +633,33 @@ export default function StoreSettingsPage() {
         })}
       </div>
 
+      {storeFeedback && (
+        <div
+          role={storeFeedback.ok ? 'status' : 'alert'}
+          className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+            storeFeedback.ok
+              ? 'bg-success-bg border-success-border text-success'
+              : 'bg-danger-bg border-danger-border text-danger-text'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {storeFeedback.ok ? (
+              <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+            ) : (
+              <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+            )}
+            <span>{storeFeedback.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setStoreFeedback(null)}
+            className="underline underline-offset-2 shrink-0"
+          >
+            إخفاء
+          </button>
+        </div>
+      )}
+
       {isLoading ? (
         <div className="p-8 text-center text-sm text-ink-muted">جاري تحميل إعدادات المتجر...</div>
       ) : activeTab === 'status' ? (
@@ -570,11 +669,22 @@ export default function StoreSettingsPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             {unconfiguredActiveGovs > 0 && (
-              <div className="p-3.5 rounded-xl bg-warning-bg border border-warning-border text-xs text-warning font-bold flex items-center gap-2">
-                <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
-                <span>
-                  يوجد {unconfiguredActiveGovs} محافظة نشطة لم يتم تأكيد سعر توصيلها بعد. يجب حفظ وتأكيد أسعار التوصيل أولاً قبل فتح المتجر.
+              <div className="p-3.5 rounded-xl bg-warning-bg border border-warning-border text-xs text-warning font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="flex items-center gap-2">
+                  <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                  <span>
+                    يوجد {unconfiguredActiveGovs} محافظة نشطة لم يتم تأكيد سعر توصيلها بعد. يجب حفظ وتأكيد أسعار التوصيل أولاً قبل فتح المتجر.
+                  </span>
                 </span>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setActiveTab('governorates')}
+                  className="shrink-0"
+                >
+                  الانتقال إلى أسعار التوصيل
+                </Button>
               </div>
             )}
 
@@ -595,7 +705,7 @@ export default function StoreSettingsPage() {
                 type="button"
                 variant={isOpen ? 'danger' : 'primary'}
                 size="lg"
-                disabled={isBusy || (!isOpen && (activeGovsCount === 0 || unconfiguredActiveGovs > 0))}
+                disabled={isBusy}
                 onClick={() => void handleSaveStoreStatus(!isOpen)}
                 className="font-bold"
               >
@@ -720,7 +830,7 @@ export default function StoreSettingsPage() {
         </Card>
       ) : activeTab === 'categories' ? (
         <div className="space-y-4">
-          <form onSubmit={handleAddCategory} className="flex gap-2">
+          <form onSubmit={handleAddCategory} noValidate className="flex gap-2">
             <Input
               type="text"
               placeholder="اسم قسم جديد (أقسام المفاتيح تُقفل وتُخفى تلقائياً)..."
@@ -751,47 +861,52 @@ export default function StoreSettingsPage() {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <label className="text-xs text-ink-muted flex items-center gap-1">
-                      <span>الترتيب:</span>
-                      <input
-                        type="number"
-                        disabled={cat.is_store_locked}
-                        defaultValue={cat.store_sort_order}
-                        onBlur={(e) => {
-                          const v = parseInt(e.target.value, 10) || 100;
-                          if (v !== cat.store_sort_order) {
-                            void handleUpdateCategory(cat, { store_sort_order: v });
-                          }
-                        }}
-                        className="w-16 h-8 px-2 rounded-lg border border-line bg-surface text-xs font-mono"
-                      />
-                    </label>
+                  {cat.is_store_locked ? (
+                    <span className="text-xs font-semibold text-ink-muted">
+                      محظور من الظهور بالمتجر تلقائياً
+                    </span>
+                  ) : (
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <label className="text-xs text-ink-muted flex items-center gap-1">
+                        <span>الترتيب:</span>
+                        <input
+                          type="number"
+                          defaultValue={cat.store_sort_order}
+                          onBlur={(e) => {
+                            const v = parseInt(e.target.value, 10) || 100;
+                            if (v !== cat.store_sort_order) {
+                              void handleUpdateCategory(cat, { store_sort_order: v });
+                            }
+                          }}
+                          className="w-16 h-8 px-2 rounded-lg border border-line bg-surface text-xs font-mono"
+                        />
+                      </label>
 
-                    <Button
-                      type="button"
-                      variant={cat.is_store_visible ? 'outline' : 'secondary'}
-                      size="sm"
-                      disabled={cat.is_store_locked || isBusy || Boolean(savingCategoryIds[cat.id])}
-                      onClick={() =>
-                        void handleUpdateCategory(cat, { is_store_visible: !cat.is_store_visible })
-                      }
-                    >
-                      {cat.is_store_visible ? 'إخفاء القسم' : 'إظهار القسم'}
-                    </Button>
+                      <Button
+                        type="button"
+                        variant={cat.is_store_visible ? 'outline' : 'secondary'}
+                        size="sm"
+                        disabled={isBusy || Boolean(savingCategoryIds[cat.id])}
+                        onClick={() =>
+                          void handleUpdateCategory(cat, { is_store_visible: !cat.is_store_visible })
+                        }
+                      >
+                        {cat.is_store_visible ? 'إخفاء القسم' : 'إظهار القسم'}
+                      </Button>
 
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="sm"
-                      disabled={cat.is_store_locked || isBusy}
-                      onClick={() => void handleBulkShowCategoryProducts(cat)}
-                      className="text-xs font-bold"
-                    >
-                      <Sparkles strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 ml-1" />
-                      <span>إظهار كل منتجات القسم &laquo;{cat.name}&raquo; بالمتجر</span>
-                    </Button>
-                  </div>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        disabled={isBusy}
+                        onClick={() => void handleBulkShowCategoryProducts(cat)}
+                        className="text-xs font-bold"
+                      >
+                        <Sparkles strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 ml-1" />
+                        <span>إظهار كل منتجات القسم &laquo;{cat.name}&raquo; بالمتجر</span>
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ))}
             </CardContent>

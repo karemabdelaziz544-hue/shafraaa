@@ -275,17 +275,16 @@ test('5-9) التحقق من إشارة الهالك، تفصيل بنود ال�
   assert.strictEqual(damagedSrc.includes('-{formatCurrency(item.totalLoss)}'), false);
   assert.ok(damagedSrc.includes('formatCurrency(Math.abs(item.totalLoss))'));
 
-  // 6) شاشة الدرج: عرض قيمة مستقلة لكل بند وارد ومنصرف
+  // 6) شاشة الدرج: عرض قيمة مستقلة لكل بند وارد ومنصرف للجلسة الحالية فقط (دون تكرار بين جلستين بنفس اليوم)
   const drawerSrc = fs.readFileSync(path.join(process.cwd(), 'src/app/drawer/page.tsx'), 'utf8');
   for (const field of [
-    'directCashCollected',
+    'cashSales',
     'cashDebtPayments',
-    'shippingSettlementsCash',
-    'expensesPaidCash',
-    'supplierPaymentsCash',
+    'cashExpenses',
+    'cashSupplierPayments',
     'cashReturns',
     'cashWithdrawals',
-    'employeeAdvances',
+    'cashEmployeePayments',
   ]) {
     assert.ok(drawerSrc.includes(field), `drawer/page.tsx must display bucket: ${field}`);
   }

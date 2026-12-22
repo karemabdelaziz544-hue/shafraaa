@@ -875,3 +875,228 @@ export function computeNetInvoiceGrossProfit(
     hasReturns: false,
   };
 }
+
+export interface DrawerSessionMovementTotals {
+  openingCash: number;
+  cashSales: number;
+  walletTotal: number;
+  instapayTotal: number;
+  cashReturns: number;
+  cashDebtPayments: number;
+  cashSupplierPayments: number;
+  cashExpenses: number;
+  cashWithdrawals: number;
+  cashEmployeePayments: number;
+  totalCashIn: number;
+  totalCashOut: number;
+  expectedCash: number;
+  difference: number | null;
+}
+
+/**
+ * حساب إجماليات جلسة درج واحدة فقط من الحركات الفعلية دون أي تداخل أو تكرار
+ * عند فتح أكثر من جلسة درج في نفس اليوم.
+ */
+export function computeDrawerSessionTotals(params: {
+  session: {
+    id: string;
+    openedAt: string;
+    closedAt?: string | null;
+    openingCash: number;
+    actualCash?: number | null;
+  };
+  nextSessionOpenedAt?: string | null;
+  salesInvoices?: Array<{
+    drawerSessionId?: string | null;
+    createdAt: string;
+    status?: string;
+    deletedAt?: string | null;
+    paymentMethod: string;
+    paidAmount: number;
+  }>;
+  salesReturns?: Array<{
+    drawerSessionId?: string | null;
+    createdAt: string;
+    refundMethod: string;
+    refundAmount: number;
+  }>;
+  customerPayments?: Array<{
+    paymentMethod: string;
+    amount: number;
+    createdAt: string;
+  }>;
+  supplierPayments?: Array<{
+    drawerSessionId?: string | null;
+    createdAt?: string;
+    paymentDate?: string;
+    paymentMethod: string;
+    amount: number;
+  }>;
+  expenses?: Array<{
+    drawerSessionId?: string | null;
+    createdAt?: string;
+    date?: string;
+    deletedAt?: string | null;
+    paymentMethod: string;
+    isCash?: boolean;
+    amount: number;
+  }>;
+  ownerWithdrawals?: Array<{
+    drawerSessionId?: string | null;
+    createdAt?: string;
+    date?: string;
+    deletedAt?: string | null;
+    paymentMethod: string;
+    amount: number;
+  }>;
+  employeeTransactions?: Array<{
+    createdAt?: string;
+    date?: string;
+    type: string;
+    amount: number;
+  }>;
+}): DrawerSessionMovementTotals {
+  const { session } = params;
+  const openMs = new Date(session.openedAt).getTime();
+  const closeMs = session.closedAt
+    ? new Date(session.closedAt).getTime()
+    : params.nextSessionOpenedAt
+    ? new Date(params.nextSessionOpenedAt).getTime()
+    : Number.POSITIVE_INFINITY;
+
+  const inSessionWindow = (ts?: string | null) => {
+    if (!ts) return false;
+    const ms = new Date(ts).getTime();
+    if (!Number.isFinite(ms)) return false;
+    return ms >= openMs && ms < closeMs;
+  };
+
+  const belongsToSession = (m: {
+    drawerSessionId?: string | null;
+    createdAt?: string | null;
+    fallbackDate?: string | null;
+  }) => {
+    if (m.drawerSessionId) {
+      return m.drawerSessionId === session.id;
+    }
+    return inSessionWindow(m.createdAt || m.fallbackDate);
+  };
+
+  let cashSales = 0;
+  let walletTotal = 0;
+  let instapayTotal = 0;
+  for (const inv of params.salesInvoices || []) {
+    if (inv.deletedAt || inv.status === 'cancelled') continue;
+    if (!belongsToSession({ drawerSessionId: inv.drawerSessionId, createdAt: inv.createdAt })) continue;
+    const paid = Number(inv.paidAmount || 0);
+    if (inv.paymentMethod === 'cash') cashSales += paid;
+    else if (inv.paymentMethod === 'wallet') walletTotal += paid;
+    else if (inv.paymentMethod === 'instapay') instapayTotal += paid;
+  }
+
+  let cashReturns = 0;
+  for (const ret of params.salesReturns || []) {
+    if (ret.refundMethod !== 'cash') continue;
+    if (!belongsToSession({ drawerSessionId: ret.drawerSessionId, createdAt: ret.createdAt })) continue;
+    cashReturns += Number(ret.refundAmount || 0);
+  }
+
+  let cashDebtPayments = 0;
+  for (const cp of params.customerPayments || []) {
+    if (cp.paymentMethod !== 'cash') continue;
+    if (!inSessionWindow(cp.createdAt)) continue;
+    cashDebtPayments += Math.abs(Number(cp.amount || 0));
+  }
+
+  let cashSupplierPayments = 0;
+  for (const sp of params.supplierPayments || []) {
+    if (sp.paymentMethod !== 'cash') continue;
+    if (
+      !belongsToSession({
+        drawerSessionId: sp.drawerSessionId,
+        createdAt: sp.createdAt,
+        fallbackDate: sp.paymentDate,
+      })
+    ) {
+      continue;
+    }
+    cashSupplierPayments += Number(sp.amount || 0);
+  }
+
+  let cashExpenses = 0;
+  for (const exp of params.expenses || []) {
+    if (exp.deletedAt) continue;
+    if (exp.paymentMethod !== 'cash' || exp.isCash === false) continue;
+    if (
+      !belongsToSession({
+        drawerSessionId: exp.drawerSessionId,
+        createdAt: exp.createdAt,
+        fallbackDate: exp.date,
+      })
+    ) {
+      continue;
+    }
+    cashExpenses += Number(exp.amount || 0);
+  }
+
+  let cashWithdrawals = 0;
+  for (const w of params.ownerWithdrawals || []) {
+    if (w.deletedAt) continue;
+    if (w.paymentMethod !== 'cash') continue;
+    if (
+      !belongsToSession({
+        drawerSessionId: w.drawerSessionId,
+        createdAt: w.createdAt,
+        fallbackDate: w.date,
+      })
+    ) {
+      continue;
+    }
+    cashWithdrawals += Number(w.amount || 0);
+  }
+
+  let cashEmployeePayments = 0;
+  for (const tx of params.employeeTransactions || []) {
+    if (tx.type !== 'advance' && tx.type !== 'salary_payment' && tx.type !== 'expense') continue;
+    if (!inSessionWindow(tx.createdAt || tx.date)) continue;
+    cashEmployeePayments += Number(tx.amount || 0);
+  }
+
+  const openingCash = roundMoney2(Number(session.openingCash || 0));
+  const rCashSales = roundMoney2(cashSales);
+  const rWalletTotal = roundMoney2(walletTotal);
+  const rInstapayTotal = roundMoney2(instapayTotal);
+  const rCashReturns = roundMoney2(cashReturns);
+  const rCashDebt = roundMoney2(cashDebtPayments);
+  const rCashSup = roundMoney2(cashSupplierPayments);
+  const rCashExp = roundMoney2(cashExpenses);
+  const rCashWth = roundMoney2(cashWithdrawals);
+  const rCashEmp = roundMoney2(cashEmployeePayments);
+
+  const totalCashIn = roundMoney2(rCashSales + rCashDebt);
+  const totalCashOut = roundMoney2(
+    rCashReturns + rCashSup + rCashExp + rCashWth + rCashEmp
+  );
+  const expectedCash = roundMoney2(openingCash + totalCashIn - totalCashOut);
+  const difference =
+    session.actualCash !== null && session.actualCash !== undefined && Number.isFinite(Number(session.actualCash))
+      ? roundMoney2(Number(session.actualCash) - expectedCash)
+      : null;
+
+  return {
+    openingCash,
+    cashSales: rCashSales,
+    walletTotal: rWalletTotal,
+    instapayTotal: rInstapayTotal,
+    cashReturns: rCashReturns,
+    cashDebtPayments: rCashDebt,
+    cashSupplierPayments: rCashSup,
+    cashExpenses: rCashExp,
+    cashWithdrawals: rCashWth,
+    cashEmployeePayments: rCashEmp,
+    totalCashIn,
+    totalCashOut,
+    expectedCash,
+    difference,
+  };
+}

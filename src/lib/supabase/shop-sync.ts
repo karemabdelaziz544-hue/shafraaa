@@ -103,6 +103,13 @@ export interface LoadedShopPayload {
   sessionTimeoutMinutes: number;
   products: Product[];
   customers: Customer[];
+  customerPayments?: Array<{
+    id: string;
+    customerId?: string | null;
+    amount: number;
+    paymentMethod: 'cash' | 'wallet' | 'instapay';
+    createdAt: string;
+  }>;
   suppliers: Supplier[];
   supplierPayments: SupplierPayment[];
   damagedItems: DamagedItem[];
@@ -331,6 +338,7 @@ export async function loadShopDataFromSupabase(
     closingAdjRes,
     salaryRunsRes,
     shopOwnersRes,
+    customerPaymentsRes,
   ] = await Promise.all([
     canReadProducts
       ? supabase
@@ -535,6 +543,15 @@ export async function loadShopDataFromSupabase(
         .eq('shop_id', shopId)
         .is('deleted_at', null)
         .order('created_at', { ascending: true })
+      : Promise.resolve(okEmpty),
+    canReadDrawer || canReadCustomers
+      ? supabase
+        .from('customer_transactions')
+        .select('id, customer_id, amount, payment_method, created_at')
+        .eq('shop_id', shopId)
+        .eq('transaction_type', 'payment')
+        .order('created_at', { ascending: false })
+        .limit(1000)
       : Promise.resolve(okEmpty),
   ]);
 
@@ -1142,6 +1159,15 @@ export async function loadShopDataFromSupabase(
       sessionTimeoutMinutes,
       products,
       customers,
+      customerPayments: (customerPaymentsRes.data || []).map((cp: any) => ({
+        id: cp.id,
+        customerId: cp.customer_id || null,
+        amount: Math.abs(Number(cp.amount || 0)),
+        paymentMethod: (cp.payment_method === 'wallet' || cp.payment_method === 'instapay'
+          ? cp.payment_method
+          : 'cash') as 'cash' | 'wallet' | 'instapay',
+        createdAt: cp.created_at,
+      })),
       suppliers,
       supplierPayments,
       damagedItems,
