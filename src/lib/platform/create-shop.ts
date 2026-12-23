@@ -162,6 +162,26 @@ export async function createShopWithOwner(
   let createdAuthUserId: string | null = null;
 
   const rollback = async () => {
+    try {
+      if (typeof adminSb.rpc === 'function' && (createdShopId || createdAuthUserId)) {
+        const rpcRes = await adminSb.rpc('platform_rollback_shop', {
+          p_shop_id: createdShopId,
+          p_user_id: createdAuthUserId,
+        });
+        if (!rpcRes?.error) {
+          return;
+        }
+      }
+    } catch {
+      // fallback below when migration 21 isn't applied yet
+    }
+    if (createdShopId) {
+      try {
+        await adminSb.from('user_invitations').delete().eq('shop_id', createdShopId);
+      } catch (rbErr) {
+        console.error('Rollback delete invitations failed:', rbErr);
+      }
+    }
     if (createdAuthUserId) {
       try {
         await adminSb.auth.admin.deleteUser(createdAuthUserId);
@@ -282,16 +302,29 @@ export async function createShopWithOwner(
 
     // 4. إنشاء ملف المالك وصلاحيات الأدوار الثلاثة كاملة (42 صلاحية كاملة للمالك)
     markStep('create_profile_and_permissions', 'running');
-    const { error: profErr } = await adminSb.from('profiles').upsert({
+    const baseProfileRow = {
       id: createdAuthUserId,
       shop_id: createdShopId,
       full_name: ownerName,
       email: ownerEmail,
       role: 'admin',
       is_active: true,
-      is_platform_admin: false,
       created_by: input.actorUserId || null,
+    };
+    let profErr: any = null;
+    const primaryProf = await adminSb.from('profiles').upsert({
+      ...baseProfileRow,
+      is_platform_admin: false,
     });
+    if (
+      primaryProf.error &&
+      (primaryProf.error.code === '42703' || primaryProf.error.code === 'PGRST204')
+    ) {
+      const fallbackProf = await adminSb.from('profiles').upsert(baseProfileRow);
+      profErr = fallbackProf.error;
+    } else {
+      profErr = primaryProf.error;
+    }
     if (profErr) {
       throw new StepError(
         'create_profile_and_permissions',

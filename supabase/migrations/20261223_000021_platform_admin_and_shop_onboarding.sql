@@ -189,3 +189,108 @@ END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.finalize_user_login(TEXT, TEXT) TO authenticated;
+
+-- 6. Allow service_role atomic rollback of a half-created shop without bypassing
+--    last-admin protection for real shops or authenticated users
+CREATE OR REPLACE FUNCTION public.protect_profile_security()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+    v_other_admins INTEGER;
+    v_is_admin_caller BOOLEAN;
+    v_old_role TEXT;
+    v_new_role TEXT;
+BEGIN
+    IF TG_OP = 'DELETE'
+       AND auth.uid() IS NULL
+       AND COALESCE(current_setting('app.platform_rollback', true), 'false') = 'true'
+    THEN
+        RETURN OLD;
+    END IF;
+
+    v_is_admin_caller := (auth.uid() IS NULL) OR public.has_permission('users.manage');
+
+    IF TG_OP = 'DELETE' THEN
+        v_old_role := CASE WHEN OLD.role = 'owner' THEN 'admin' ELSE OLD.role END;
+        IF v_old_role = 'admin' AND OLD.is_active THEN
+            SELECT COUNT(*) INTO v_other_admins
+            FROM public.profiles
+            WHERE shop_id = OLD.shop_id
+              AND id <> OLD.id
+              AND (role = 'admin' OR role = 'owner')
+              AND is_active = true;
+            IF v_other_admins = 0 THEN
+                RAISE EXCEPTION 'لا يمكن حذف آخر مدير نشط في النظام';
+            END IF;
+        END IF;
+        RETURN OLD;
+    END IF;
+
+    IF TG_OP = 'UPDATE' THEN
+        v_old_role := CASE WHEN OLD.role = 'owner' THEN 'admin' ELSE OLD.role END;
+        v_new_role := CASE WHEN NEW.role = 'owner' THEN 'admin' ELSE NEW.role END;
+
+        IF NOT v_is_admin_caller THEN
+            IF v_new_role IS DISTINCT FROM v_old_role OR NEW.is_active IS DISTINCT FROM OLD.is_active OR NEW.shop_id IS DISTINCT FROM OLD.shop_id THEN
+                RAISE EXCEPTION 'غير مصرح لك بتغيير الدور الوظيفي أو حالة التفعيل';
+            END IF;
+        END IF;
+
+        IF v_old_role = 'admin' AND OLD.is_active AND (v_new_role <> 'admin' OR NEW.is_active = false) THEN
+            SELECT COUNT(*) INTO v_other_admins
+            FROM public.profiles
+            WHERE shop_id = OLD.shop_id
+              AND id <> OLD.id
+              AND (role = 'admin' OR role = 'owner')
+              AND is_active = true;
+            IF v_other_admins = 0 THEN
+                RAISE EXCEPTION 'لا يمكن إيقاف أو تخفيض صلاحية آخر مدير نشط في النظام';
+            END IF;
+        END IF;
+
+        RETURN NEW;
+    END IF;
+
+    RETURN NEW;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.platform_rollback_shop(
+    p_shop_id UUID,
+    p_user_id UUID DEFAULT NULL
+)
+RETURNS BOOLEAN
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, auth, pg_temp
+AS $$
+BEGIN
+    IF auth.uid() IS NOT NULL THEN
+        RAISE EXCEPTION 'غير مصرح بتنفيذ التراجع عن إنشاء المتجر' USING ERRCODE = '42501';
+    END IF;
+
+    PERFORM set_config('app.platform_rollback', 'true', true);
+
+    IF p_shop_id IS NOT NULL THEN
+        DELETE FROM public.user_invitations WHERE shop_id = p_shop_id;
+    END IF;
+
+    IF p_user_id IS NOT NULL THEN
+        DELETE FROM public.profiles WHERE id = p_user_id AND (p_shop_id IS NULL OR shop_id = p_shop_id);
+        DELETE FROM auth.users WHERE id = p_user_id;
+    END IF;
+
+    IF p_shop_id IS NOT NULL THEN
+        DELETE FROM public.profiles WHERE shop_id = p_shop_id;
+        DELETE FROM public.shops WHERE id = p_shop_id;
+    END IF;
+
+    RETURN true;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.platform_rollback_shop(UUID, UUID) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.platform_rollback_shop(UUID, UUID) TO service_role;
