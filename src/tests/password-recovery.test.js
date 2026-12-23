@@ -141,88 +141,77 @@ function loadTsModule(relPath, extraMocks = {}) {
   return mod.exports;
 }
 
-function loadCallbackRoute(verifyOtpHandler, exchangeCodeHandler) {
-  const cookieJar = new Map();
-  const prevUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const prevAnon = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://example.supabase.co';
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = 'anon-test-key';
+function createMockCallbackClient(overrides = {}) {
+  const calls = {
+    exchangeCodeForSession: [],
+    getSession: 0,
+    verifyOtp: [],
+    setSession: [],
+    signOut: 0,
+    profileQueries: [],
+  };
 
-  class MockNextResponse {
-    constructor(status, headers) {
-      this.status = status;
-      this.headers = headers;
-      const setMap = new Map();
-      this.cookies = {
-        set(name, value, options) {
-          setMap.set(name, { value, options });
-        },
-        get(name) {
-          return setMap.get(name);
-        },
-        getAll() {
-          return [...setMap.entries()].map(([name, v]) => ({ name, ...v }));
-        },
-      };
-    }
-
-    static redirect(url) {
-      return new MockNextResponse(307, {
-        location: url instanceof URL ? url.toString() : String(url),
-      });
-    }
-  }
-
-  const routeMod = loadTsModule('app/auth/callback/route.ts', {
-    'next/server': { NextResponse: MockNextResponse },
-    'next/headers': {
-      cookies: () => ({
-        getAll: () => [...cookieJar.entries()].map(([name, value]) => ({ name, value })),
-        set: (name, value) => cookieJar.set(name, value),
-      }),
+  const client = {
+    auth: {
+      async exchangeCodeForSession(code) {
+        calls.exchangeCodeForSession.push(code);
+        if (overrides.exchangeCodeForSession) {
+          return overrides.exchangeCodeForSession(code);
+        }
+        return { data: { user: { id: 'u1' } }, error: null };
+      },
+      async getSession() {
+        calls.getSession += 1;
+        if (overrides.getSession) {
+          return overrides.getSession();
+        }
+        return { data: { session: null }, error: null };
+      },
+      async verifyOtp(params) {
+        calls.verifyOtp.push(params);
+        if (overrides.verifyOtp) {
+          return overrides.verifyOtp(params);
+        }
+        return { data: { user: { id: 'u1' } }, error: null };
+      },
+      async setSession(params) {
+        calls.setSession.push(params);
+        if (overrides.setSession) {
+          return overrides.setSession(params);
+        }
+        return { data: { user: { id: 'u1' }, session: { access_token: params.access_token } }, error: null };
+      },
+      async signOut() {
+        calls.signOut += 1;
+        return { error: null };
+      },
     },
-    '@supabase/ssr': {
-      createServerClient: (_url, _key, options) => ({
-        auth: {
-          async verifyOtp(params) {
-            return verifyOtpHandler(params, options.cookies);
-          },
-          async exchangeCodeForSession(code) {
-            if (exchangeCodeHandler) return exchangeCodeHandler(code, options.cookies);
-            return { data: { user: null }, error: { message: 'unused' } };
-          },
-          async signOut() {
-            return { error: null };
-          },
-        },
-        from() {
+    from(table) {
+      return {
+        select(columns) {
           return {
-            select() {
+            eq(col, val) {
               return {
-                eq() {
-                  return {
-                    async maybeSingle() {
-                      return { data: { id: 'u1', is_active: true }, error: null };
-                    },
-                  };
+                async maybeSingle() {
+                  calls.profileQueries.push({ table, columns, col, val });
+                  if (overrides.profileResult) {
+                    return overrides.profileResult({ table, columns, col, val });
+                  }
+                  return { data: { id: val, is_active: true }, error: null };
                 },
               };
             },
           };
         },
-      }),
-    },
-  });
-
-  return {
-    GET: routeMod.GET,
-    restoreEnv() {
-      if (prevUrl === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_URL;
-      else process.env.NEXT_PUBLIC_SUPABASE_URL = prevUrl;
-      if (prevAnon === undefined) delete process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-      else process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = prevAnon;
+      };
     },
   };
+
+  return { client, calls };
+}
+
+function loadAuthCallbackLib() {
+  return loadTsModule('lib/auth-callback.ts');
 }
 
 function createAuthUiMocks(ReactMock, supabaseClient) {
@@ -270,80 +259,255 @@ function createAuthUiMocks(ReactMock, supabaseClient) {
   };
 }
 
-test('1) مسار /auth/callback يتحقق من token_hash الصالح للاستعادة، يكتب الكوكيز، ويعيد التوجيه إلى /reset-password', async () => {
-  const calls = [];
-  const { GET, restoreEnv } = loadCallbackRoute(async (params, cookieAdapter) => {
-    calls.push(params);
-    cookieAdapter.setAll([
-      { name: 'sb-access-token', value: 'recovery-jwt', options: { path: '/', httpOnly: true } },
-    ]);
-    return { data: { user: { id: 'user-1' } }, error: null };
-  });
+test('1) معالج /auth/callback يدعم ?code= (PKCE) مع التحقق من الملف النشط، ومعالجة سباق detectSessionInUrl، وتوجيه next', async () => {
+  const { processAuthCallback } = loadAuthCallbackLib();
 
-  try {
-    const res = await GET({
-      url: 'https://app.example.com/auth/callback?token_hash=valid-hash-123&type=recovery&next=%2Freset-password',
-    });
-    assert.strictEqual(calls.length, 1);
-    assert.deepStrictEqual(calls[0], { type: 'recovery', token_hash: 'valid-hash-123' });
-    assert.strictEqual(res.headers.location, 'https://app.example.com/reset-password');
-    assert.strictEqual(res.cookies.get('sb-access-token')?.value, 'recovery-jwt');
-  } finally {
-    restoreEnv();
-  }
+  // أ) مستخدم نشط مع ?next=/reset-password
+  const active = createMockCallbackClient();
+  const resActive = await processAuthCallback({
+    supabase: active.client,
+    search: '?code=pkce-code-1&next=%2Freset-password',
+    hash: '',
+  });
+  assert.strictEqual(resActive.ok, true);
+  assert.strictEqual(resActive.flow, 'code');
+  assert.strictEqual(resActive.destination, '/reset-password');
+  assert.deepStrictEqual(active.calls.exchangeCodeForSession, ['pkce-code-1']);
+  assert.strictEqual(active.calls.profileQueries.length, 1);
+
+  // ب) مستخدم غير نشط -> signOut وإعادة توجيه إلى /login?error=signup_disabled
+  const inactive = createMockCallbackClient({
+    profileResult: async () => ({ data: { id: 'u2', is_active: false }, error: null }),
+  });
+  const resInactive = await processAuthCallback({
+    supabase: inactive.client,
+    search: '?code=pkce-code-2',
+    hash: '',
+  });
+  assert.strictEqual(resInactive.ok, false);
+  assert.strictEqual(resInactive.flow, 'code');
+  assert.strictEqual(resInactive.destination, '/login?error=signup_disabled');
+  assert.strictEqual(inactive.calls.signOut, 1);
+
+  // ج) إذا قام GoTrueClient._initialize() باستبدال الكود وإزالته من search قبلنا
+  const race = createMockCallbackClient({
+    exchangeCodeForSession: async () => ({
+      data: { user: null },
+      error: { message: 'code verifier not found' },
+    }),
+    getSession: async () => ({
+      data: { session: { user: { id: 'u-race' } } },
+      error: null,
+    }),
+  });
+  const resRace = await processAuthCallback({
+    supabase: race.client,
+    search: '?code=already-used-by-init&next=%2Fsales',
+    hash: '',
+    getCurrentSearch: () => '?next=%2Fsales',
+  });
+  assert.strictEqual(resRace.ok, true);
+  assert.strictEqual(resRace.flow, 'code');
+  assert.strictEqual(resRace.destination, '/sales');
+  assert.strictEqual(race.calls.getSession, 1);
+  assert.strictEqual(race.calls.profileQueries[0].val, 'u-race');
 });
 
-test('2) مسار /auth/callback عند انتهاء صلاحية الرابط أو عدم صلاحيته/إعادة استخدامه يوجّه إلى /login بالرسالة العربية الصحيحة', async () => {
-  // أ) منتهي الصلاحية
-  const expiredHarness = loadCallbackRoute(async () => ({
-    data: { user: null },
-    error: { message: 'Email link is invalid or has expired' },
-  }));
-  try {
-    const resExpired = await expiredHarness.GET({
-      url: 'https://app.example.com/auth/callback?token_hash=old-hash&type=recovery&next=%2Freset-password',
-    });
-    const loc = new URL(resExpired.headers.location);
-    assert.strictEqual(loc.pathname, '/login');
-    assert.strictEqual(
-      loc.searchParams.get('error_message'),
-      'رابط التأكيد منتهي الصلاحية، يرجى طلب رابط جديد.'
-    );
-  } finally {
-    expiredHarness.restoreEnv();
-  }
+test('2) معالج /auth/callback يدعم ?token_hash=&type= (recovery/invite/magiclink) ويعيد رسائل خطأ عربية دقيقة عند الانتهاء أو عدم الصلاحية', async () => {
+  const { processAuthCallback, CALLBACK_EXPIRED_MESSAGE, CALLBACK_INVALID_MESSAGE } =
+    loadAuthCallbackLib();
 
-  // ب) غير صالح أو مستخدم مسبقاً
-  const invalidHarness = loadCallbackRoute(async () => ({
-    data: { user: null },
-    error: { message: 'Token has already been used or is invalid' },
-  }));
-  try {
-    const resInvalid = await invalidHarness.GET({
-      url: 'https://app.example.com/auth/callback?token_hash=used-hash&type=recovery',
-    });
-    const loc = new URL(resInvalid.headers.location);
-    assert.strictEqual(loc.pathname, '/login');
-    assert.strictEqual(
-      loc.searchParams.get('error_message'),
-      'رابط التأكيد غير صالح أو تم استخدامه مسبقًا.'
-    );
-  } finally {
-    invalidHarness.restoreEnv();
-  }
+  // أ) recovery صالح -> /reset-password
+  const rec = createMockCallbackClient();
+  const resRec = await processAuthCallback({
+    supabase: rec.client,
+    search: '?token_hash=valid-hash-123&type=recovery&next=%2F',
+    hash: '',
+  });
+  assert.strictEqual(resRec.ok, true);
+  assert.strictEqual(resRec.flow, 'token_hash');
+  assert.strictEqual(resRec.destination, '/reset-password');
+  assert.deepStrictEqual(rec.calls.verifyOtp, [{ token_hash: 'valid-hash-123', type: 'recovery' }]);
+
+  // ب) invite صالح -> /reset-password
+  const inv = createMockCallbackClient();
+  const resInv = await processAuthCallback({
+    supabase: inv.client,
+    search: '?token_hash=inv-hash-456&type=invite',
+    hash: '',
+  });
+  assert.strictEqual(resInv.ok, true);
+  assert.strictEqual(resInv.destination, '/reset-password');
+  assert.deepStrictEqual(inv.calls.verifyOtp, [{ token_hash: 'inv-hash-456', type: 'invite' }]);
+
+  // ج) magiclink صالح -> /
+  const magic = createMockCallbackClient();
+  const resMagic = await processAuthCallback({
+    supabase: magic.client,
+    search: '?token_hash=magic-789&type=magiclink&next=%2Freset-password',
+    hash: '',
+  });
+  assert.strictEqual(resMagic.ok, true);
+  assert.strictEqual(resMagic.destination, '/');
+
+  // د) منتهي الصلاحية
+  const expired = createMockCallbackClient({
+    verifyOtp: async () => ({
+      data: { user: null },
+      error: { message: 'Email link is invalid or has expired' },
+    }),
+  });
+  const resExpired = await processAuthCallback({
+    supabase: expired.client,
+    search: '?token_hash=old-hash&type=recovery',
+    hash: '',
+  });
+  const locExp = new URL(`https://app.example.com${resExpired.destination}`);
+  assert.strictEqual(locExp.pathname, '/login');
+  assert.strictEqual(locExp.searchParams.get('error'), 'auth_callback_failed');
+  assert.strictEqual(locExp.searchParams.get('error_message'), CALLBACK_EXPIRED_MESSAGE);
+
+  // هـ) غير صالح أو مستخدم مسبقاً
+  const invalid = createMockCallbackClient({
+    verifyOtp: async () => ({
+      data: { user: null },
+      error: { message: 'Token has already been used or is invalid' },
+    }),
+  });
+  const resInvalid = await processAuthCallback({
+    supabase: invalid.client,
+    search: '?token_hash=used-hash&type=recovery',
+    hash: '',
+  });
+  const locInv = new URL(`https://app.example.com${resInvalid.destination}`);
+  assert.strictEqual(locInv.pathname, '/login');
+  assert.strictEqual(locInv.searchParams.get('error'), 'auth_callback_failed');
+  assert.strictEqual(locInv.searchParams.get('error_message'), CALLBACK_INVALID_MESSAGE);
 });
 
-test('3) مسار /auth/callback بدون code أو token_hash يحتفظ بالتوجيه القديم إلى ?error=auth_callback_failed', async () => {
-  const { GET, restoreEnv } = loadCallbackRoute(async () => {
-    throw new Error('verifyOtp should not be called');
-  });
+test('3) معالج /auth/callback يدعم fragment الضمني (#access_token=&refresh_token=)، يمسح الـ hash، ويحترم ترتيب الأولوية والحالات المفقودة', async () => {
+  const { processAuthCallback, CALLBACK_EXPIRED_MESSAGE, CALLBACK_MISSING_MESSAGE } =
+    loadAuthCallbackLib();
 
-  try {
-    const res = await GET({ url: 'https://app.example.com/auth/callback' });
-    assert.strictEqual(res.headers.location, 'https://app.example.com/login?error=auth_callback_failed');
-  } finally {
-    restoreEnv();
-  }
+  // أ) invite في fragment -> setSession + clearFragment + /reset-password
+  let clearedInvite = 0;
+  const invFrag = createMockCallbackClient();
+  const resInvFrag = await processAuthCallback({
+    supabase: invFrag.client,
+    search: '',
+    hash: '#access_token=at-inv&refresh_token=rt-inv&type=invite',
+    clearFragment: () => {
+      clearedInvite += 1;
+    },
+  });
+  assert.strictEqual(resInvFrag.ok, true);
+  assert.strictEqual(resInvFrag.flow, 'fragment');
+  assert.strictEqual(resInvFrag.destination, '/reset-password');
+  assert.deepStrictEqual(invFrag.calls.setSession, [
+    { access_token: 'at-inv', refresh_token: 'rt-inv' },
+  ]);
+  assert.strictEqual(clearedInvite, 1);
+
+  // ب) recovery في fragment -> /reset-password
+  let clearedRec = 0;
+  const recFrag = createMockCallbackClient();
+  const resRecFrag = await processAuthCallback({
+    supabase: recFrag.client,
+    search: '',
+    hash: '#access_token=at-rec&refresh_token=rt-rec&type=recovery',
+    clearFragment: () => {
+      clearedRec += 1;
+    },
+  });
+  assert.strictEqual(resRecFrag.ok, true);
+  assert.strictEqual(resRecFrag.destination, '/reset-password');
+  assert.strictEqual(clearedRec, 1);
+
+  // ج) نوع آخر (signup أو بدون type) -> /
+  const signupFrag = createMockCallbackClient();
+  const resSignupFrag = await processAuthCallback({
+    supabase: signupFrag.client,
+    search: '',
+    hash: '#access_token=at-up&refresh_token=rt-up&type=signup',
+  });
+  assert.strictEqual(resSignupFrag.ok, true);
+  assert.strictEqual(resSignupFrag.destination, '/');
+
+  // د) خطأ داخل fragment (مثل otp_expired) -> يمسح hash ويوجه لـ /login برسالة عربية
+  let clearedErr = 0;
+  const errFrag = createMockCallbackClient();
+  const resErrFrag = await processAuthCallback({
+    supabase: errFrag.client,
+    search: '',
+    hash: '#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired',
+    clearFragment: () => {
+      clearedErr += 1;
+    },
+  });
+  assert.strictEqual(resErrFrag.ok, false);
+  assert.strictEqual(resErrFrag.flow, 'error');
+  assert.strictEqual(clearedErr, 1);
+  const locErrFrag = new URL(`https://app.example.com${resErrFrag.destination}`);
+  assert.strictEqual(locErrFrag.pathname, '/login');
+  assert.strictEqual(locErrFrag.searchParams.get('error'), 'auth_callback_failed');
+  assert.strictEqual(locErrFrag.searchParams.get('error_message'), CALLBACK_EXPIRED_MESSAGE);
+
+  // هـ) ترتيب الأولوية: code > token_hash > fragment
+  const prec1 = createMockCallbackClient();
+  const r1 = await processAuthCallback({
+    supabase: prec1.client,
+    search: '?code=c1&token_hash=t1&type=recovery',
+    hash: '#access_token=a1&refresh_token=r1&type=invite',
+  });
+  assert.strictEqual(r1.flow, 'code');
+  assert.strictEqual(prec1.calls.verifyOtp.length, 0);
+  assert.strictEqual(prec1.calls.setSession.length, 0);
+
+  const prec2 = createMockCallbackClient();
+  const r2 = await processAuthCallback({
+    supabase: prec2.client,
+    search: '?token_hash=t1&type=recovery',
+    hash: '#access_token=a1&refresh_token=r1&type=signup',
+  });
+  assert.strictEqual(r2.flow, 'token_hash');
+  assert.strictEqual(prec2.calls.setSession.length, 0);
+
+  // و) غياب جميع الأشكال الثلاثة -> /login?error=auth_callback_failed&error_message=...
+  const empty = createMockCallbackClient();
+  const resEmpty = await processAuthCallback({
+    supabase: empty.client,
+    search: '',
+    hash: '',
+  });
+  assert.strictEqual(resEmpty.ok, false);
+  assert.strictEqual(resEmpty.flow, 'missing');
+  const locEmpty = new URL(`https://app.example.com${resEmpty.destination}`);
+  assert.strictEqual(locEmpty.pathname, '/login');
+  assert.strictEqual(locEmpty.searchParams.get('error'), 'auth_callback_failed');
+  assert.strictEqual(locEmpty.searchParams.get('error_message'), CALLBACK_MISSING_MESSAGE);
+});
+
+test('3b) التحقق من إعفاء /auth/callback في كل حراس التوجيه وإزالة route.ts واستخدام history.replaceState في page.tsx', () => {
+  const root = path.resolve(__dirname, '..');
+  assert.strictEqual(
+    fs.existsSync(path.join(root, 'app/auth/callback/route.ts')),
+    false,
+    'يجب حذف route.ts عند التحويل إلى page.tsx'
+  );
+
+  const callbackPageSrc = fs.readFileSync(path.join(root, 'app/auth/callback/page.tsx'), 'utf8');
+  assert.ok(callbackPageSrc.includes('history.replaceState'), 'يجب مسح الـ fragment عبر history.replaceState');
+  assert.ok(callbackPageSrc.includes('processAuthCallback'));
+
+  const middlewareSrc = fs.readFileSync(path.join(root, 'middleware.ts'), 'utf8');
+  const rbacSrc = fs.readFileSync(path.join(root, 'lib/rbac.ts'), 'utf8');
+  const storeSrc = fs.readFileSync(path.join(root, 'lib/store/shop-store.tsx'), 'utf8');
+  const shellSrc = fs.readFileSync(path.join(root, 'components/layout/app-shell.tsx'), 'utf8');
+
+  assert.ok(middlewareSrc.includes("'/auth/callback'"));
+  assert.ok(rbacSrc.includes("'/auth/callback'"));
+  assert.ok(storeSrc.includes("pathname === '/auth/callback'"));
+  assert.ok(shellSrc.includes("pathname === '/auth/callback'"));
 });
 
 test('4) نموذج /reset-password يعرض «تعيين كلمة المرور الجديدة»، يستدعي updateUser، ولا يتحقق من التوكن داخل Server Component', async () => {
@@ -405,7 +569,10 @@ test('5) شاشة الدخول تضم رابط «هل نسيت كلمة المر
     'next/navigation': {
       useRouter: () => ({ replace: () => {} }),
       useSearchParams: () =>
-        new URLSearchParams('error_message=' + encodeURIComponent('رابط التأكيد منتهي الصلاحية، يرجى طلب رابط جديد.')),
+        new URLSearchParams(
+          'error=auth_callback_failed&error_message=' +
+            encodeURIComponent('رابط التأكيد منتهي الصلاحية، يرجى طلب رابط جديد.')
+        ),
     },
   });
 
@@ -414,9 +581,14 @@ test('5) شاشة الدخول تضم رابط «هل نسيت كلمة المر
   const forgotLink = findAll(
     loginTree,
     (el) => el.type === 'a' && el.props.href === '/forgot-password'
-  )[0];
+  ).find((el) => getText(el).trim() === 'هل نسيت كلمة المرور؟');
   assert.ok(forgotLink, 'يجب وجود رابط إلى /forgot-password في شاشة الدخول');
   assert.strictEqual(getText(forgotLink).trim(), 'هل نسيت كلمة المرور؟');
+  const retryLink = findAll(
+    loginTree,
+    (el) => el.type === 'a' && el.props.href === '/forgot-password'
+  ).find((el) => getText(el).trim() === 'طلب رابط جديد');
+  assert.ok(retryLink, 'يجب وجود رابط «طلب رابط جديد» عند فشل رابط الدخول');
   assert.ok(
     getText(loginTree).includes('رابط التأكيد منتهي الصلاحية، يرجى طلب رابط جديد.'),
     'يجب عرض error_message القادمة من callback في شاشة الدخول'

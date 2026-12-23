@@ -99,7 +99,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [isAuthChecking, isAuthenticated, isSupabaseConfigured, routeAllowed, router]);
 
   const isAuthStandaloneRoute =
-    pathname === '/login' || pathname === '/forgot-password' || pathname === '/reset-password';
+    pathname === '/login' ||
+    pathname === '/forgot-password' ||
+    pathname === '/reset-password' ||
+    pathname === '/auth/callback';
 
   // تحميل استباقي خفيف للمسارات المصرح للمستخدم بفتحها فقط
   useEffect(() => {

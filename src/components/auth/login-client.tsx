@@ -95,6 +95,7 @@ function LoginFormContent({
   const [mode, setMode] = useState<'login' | 'reset'>('login');
   const [isLoading, setIsLoading] = useState(false);
   const [fallbackRedirectUrl, setFallbackRedirectUrl] = useState<string | null>(null);
+  const [showRequestNewLink, setShowRequestNewLink] = useState(false);
   const [message, setMessage] = useState<{ type: 'info' | 'error'; text: string } | null>(null);
   const [tracker] = useState<RedirectTracker>(() => ({
     startedFor: null,
@@ -153,31 +154,37 @@ function LoginFormContent({
   }, [tracker]);
 
   useEffect(() => {
+    const errorCode = searchParams.get('error');
     const errorMessage = searchParams.get('error_message');
-    if (errorMessage) {
+    if (errorCode === 'auth_callback_failed') {
+      setShowRequestNewLink(true);
+      setMessage({
+        type: 'error',
+        text: errorMessage || 'تعذر التحقق من رابط الدخول أو انتهت صلاحيته. يرجى المحاولة مرة أخرى.',
+      });
+    } else if (errorMessage) {
+      setShowRequestNewLink(false);
       setMessage({
         type: 'error',
         text: errorMessage,
       });
     } else if (searchParams.get('deactivated') === '1') {
+      setShowRequestNewLink(false);
       setMessage({
         type: 'error',
         text: 'تم إيقاف هذا الحساب من قِبل مدير النظام ولا يمكنه الدخول.',
       });
     } else if (searchParams.get('timeout') === '1') {
+      setShowRequestNewLink(false);
       setMessage({
         type: 'error',
         text: 'انتهت مهلة الجلسة بسبب عدم النشاط. يرجى تسجيل الدخول مرة أخرى.',
       });
     } else if (searchParams.get('error') === 'signup_disabled') {
+      setShowRequestNewLink(false);
       setMessage({
         type: 'error',
         text: 'التسجيل العام معطّل. الحسابات يتم إنشاؤها من قِبل مدير النظام فقط.',
-      });
-    } else if (searchParams.get('error') === 'auth_callback_failed') {
-      setMessage({
-        type: 'error',
-        text: 'تعذر التحقق من رابط الدخول أو انتهت صلاحيته. يرجى المحاولة مرة أخرى.',
       });
     }
   }, [searchParams]);
@@ -322,6 +329,14 @@ function LoginFormContent({
                   )}
                   <span>{message.text}</span>
                 </div>
+                {showRequestNewLink && message.type === 'error' && (
+                  <Link
+                    href="/forgot-password"
+                    className="underline font-bold self-start"
+                  >
+                    طلب رابط جديد
+                  </Link>
+                )}
                 {fallbackRedirectUrl && (
                   <a
                     href={fallbackRedirectUrl}
