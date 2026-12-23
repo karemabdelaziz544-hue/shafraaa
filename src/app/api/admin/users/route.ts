@@ -15,6 +15,7 @@ import {
   isDuplicateEmailError,
   localizeAuthAndValidationError,
 } from '@/lib/error-messages';
+import { buildAuthCallbackUrl } from '@/lib/site-url';
 
 export async function GET() {
   const auth = await requireServerAuth('users.manage');
@@ -185,7 +186,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const origin = new URL(request.url).origin;
+    const callbackRedirectTo = buildAuthCallbackUrl('/login', request);
     const adminSb = createAdminSupabaseClient();
     let createdUserId: string | null = null;
     let statusMessage = '';
@@ -193,7 +194,7 @@ export async function POST(request: Request) {
     if (adminSb) {
       if (mode === 'invite') {
         const { data: invData, error: inviteErr } = await adminSb.auth.admin.inviteUserByEmail(email, {
-          redirectTo: `${origin}/auth/callback?next=/login`,
+          redirectTo: callbackRedirectTo,
           data: { full_name: fullName, role },
         });
         if (inviteErr) {
@@ -261,7 +262,7 @@ export async function POST(request: Request) {
         email,
         password: passwordToUse,
         options: {
-          emailRedirectTo: `${origin}/auth/callback?next=/login`,
+          emailRedirectTo: callbackRedirectTo,
           data: { full_name: fullName, role },
         },
       });

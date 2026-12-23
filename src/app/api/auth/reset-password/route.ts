@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createServerSupabaseClient, getClientIp } from '@/lib/supabase/server';
 import { LoginRateLimiter } from '@/lib/auth-security';
+import { buildAuthCallbackUrl } from '@/lib/site-url';
 
 const resetLimiter = new LoginRateLimiter();
 
@@ -31,9 +32,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: false, error: 'إعدادات Supabase غير متوفرة' }, { status: 503 });
     }
 
-    const origin = new URL(request.url).origin;
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo: `${origin}/auth/callback?next=/reset-password`,
+      redirectTo: buildAuthCallbackUrl('/reset-password', request),
     });
 
     if (error) {

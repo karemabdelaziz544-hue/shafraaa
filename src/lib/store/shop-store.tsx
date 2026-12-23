@@ -397,6 +397,7 @@ interface ShopContextType {
   currentUserName: string;
   userEmail: string | null;
   userRole: RoleKey;
+  isPlatformAdmin?: boolean;
   permissions: Record<PermissionKey, boolean>;
   can: (permission: PermissionKey) => boolean;
   sessionTimeoutMinutes: number;
@@ -411,6 +412,7 @@ interface ShopContextType {
       ownerName: string;
       fullName: string;
       role: RoleKey;
+      isPlatformAdmin?: boolean;
       sessionTimeoutMinutes: number;
       permissions: Record<PermissionKey, boolean>;
     };
@@ -1528,6 +1530,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [userId, setUserId] = useState<string | null>(null);
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [userRole, setUserRole] = useState<RoleKey>('admin');
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState<boolean>(false);
   const [permissions, setPermissions] = useState<Record<PermissionKey, boolean>>(() =>
     resolveEffectivePermissions({ role: 'admin' })
   );
@@ -1651,6 +1654,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     clearShopState();
     setUserId(null);
     setUserEmail(null);
+    setIsPlatformAdmin(false);
     setCurrentUserName(supabase ? '' : 'كريم');
     setIsAuthenticated(false);
     const target =
@@ -1679,6 +1683,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setOwnerName(p.ownerName);
       setCurrentUserName(p.currentUserName);
       setUserRole(p.userRole);
+      setIsPlatformAdmin(Boolean(p.isPlatformAdmin));
       setPermissions(p.permissions);
       setSessionTimeoutMinutes(p.sessionTimeoutMinutes || 120);
       setUserEmail(email || null);
@@ -1841,6 +1846,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         ownerName: string;
         fullName: string;
         role: RoleKey;
+        isPlatformAdmin?: boolean;
         sessionTimeoutMinutes: number;
         permissions: Record<PermissionKey, boolean>;
       };
@@ -1854,6 +1860,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setOwnerName(bootstrap.ownerName);
       setCurrentUserName(bootstrap.fullName);
       setUserRole(bootstrap.role);
+      setIsPlatformAdmin(Boolean(bootstrap.isPlatformAdmin));
       setPermissions(bootstrap.permissions);
       setSessionTimeoutMinutes(bootstrap.sessionTimeoutMinutes || 120);
       setCloudError(null);
@@ -7820,6 +7827,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         currentUserName,
         userEmail,
         userRole,
+        isPlatformAdmin,
         permissions,
         can,
         sessionTimeoutMinutes,

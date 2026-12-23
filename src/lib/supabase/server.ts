@@ -69,6 +69,7 @@ export interface ServerAuthContext {
   fullName: string;
   shopId: string;
   role: RoleKey;
+  isPlatformAdmin: boolean;
   isActive: boolean;
   permissions: Record<PermissionKey, boolean>;
   sessionTimeoutMinutes: number;
@@ -90,15 +91,32 @@ export async function requireServerAuth(requiredPermission?: PermissionKey): Pro
     return { ok: false, status: 401, error: 'يجب تسجيل الدخول أولاً' };
   }
 
-  const { data: profile, error: profErr } = await supabase
+  let profile: any = null;
+  let profErr: any = null;
+  const primaryProfRes = await supabase
     .from('profiles')
-    .select('id, shop_id, full_name, role, is_active, shops(session_timeout_minutes)')
+    .select('id, shop_id, full_name, role, is_active, is_platform_admin, shops(session_timeout_minutes)')
     .eq('id', user.id)
     .maybeSingle();
+
+  if (primaryProfRes.error && primaryProfRes.error.code === '42703') {
+    const fallbackProfRes = await supabase
+      .from('profiles')
+      .select('id, shop_id, full_name, role, is_active, shops(session_timeout_minutes)')
+      .eq('id', user.id)
+      .maybeSingle();
+    profile = fallbackProfRes.data;
+    profErr = fallbackProfRes.error;
+  } else {
+    profile = primaryProfRes.data;
+    profErr = primaryProfRes.error;
+  }
 
   if (profErr || !profile) {
     return { ok: false, status: 403, error: 'تعذر التحقق من ملف المستخدم' };
   }
+
+  const isPlatformAdmin = Boolean(profile.is_platform_admin);
 
   if (!profile.is_active) {
     await supabase.auth.signOut();
@@ -164,11 +182,29 @@ export async function requireServerAuth(requiredPermission?: PermissionKey): Pro
       fullName: profile.full_name || 'المستخدم',
       shopId: profile.shop_id,
       role,
+      isPlatformAdmin,
       isActive: Boolean(profile.is_active),
       permissions,
       sessionTimeoutMinutes,
     },
   };
+}
+
+/**
+ * تحقق خادمي صارم من صلاحية مدير المنصة (is_platform_admin).
+ * لا يكتفي بدور admin داخل متجر واحد.
+ */
+export async function requirePlatformAdmin(): Promise<ServerAuthResult> {
+  const auth = await requireServerAuth();
+  if (!auth.ok) return auth;
+  if (!auth.ctx.isPlatformAdmin) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'غير مصرح لك بتنفيذ هذا الإجراء حسب صلاحيات حسابك',
+    };
+  }
+  return auth;
 }
 
 export function getClientIp(request: Request): string {

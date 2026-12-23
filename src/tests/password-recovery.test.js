@@ -126,6 +126,13 @@ function loadTsModule(relPath, extraMocks = {}) {
     if (Object.prototype.hasOwnProperty.call(extraMocks, req)) {
       return extraMocks[req];
     }
+    if (req.startsWith('@/lib/')) {
+      const sub = req.replace(/^@\//, '');
+      const tsPath = path.resolve(__dirname, '..', `${sub}.ts`);
+      if (fs.existsSync(tsPath)) {
+        return loadTsModule(`${sub}.ts`, extraMocks);
+      }
+    }
     return require(req);
   };
 

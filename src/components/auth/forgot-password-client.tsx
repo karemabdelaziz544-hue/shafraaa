@@ -6,6 +6,7 @@ import { Mail, KeyRound, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { createClient } from '@/lib/supabase/client';
+import { buildAuthCallbackUrl } from '@/lib/site-url';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 function mapResetEmailError(rawMessage: string | undefined): string {
@@ -45,8 +46,7 @@ export function ForgotPasswordClient({ initialShopName }: { initialShopName: str
 
     setIsLoading(true);
     try {
-      const origin = typeof window !== 'undefined' ? window.location.origin : '';
-      const redirectTo = `${origin}/auth/callback?next=/reset-password`;
+      const redirectTo = buildAuthCallbackUrl('/reset-password');
       const { error } = await supabase.auth.resetPasswordForEmail(trimmedEmail, {
         redirectTo,
       });

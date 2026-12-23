@@ -7,6 +7,7 @@ import {
   type PermissionKey,
 } from '@/lib/rbac';
 import { localizeAuthAndValidationError } from '@/lib/error-messages';
+import { buildAuthCallbackUrl } from '@/lib/site-url';
 
 export async function PATCH(
   request: Request,
@@ -139,16 +140,14 @@ export async function PATCH(
         }
         passwordMessage = 'تم تحديث كلمة المرور بنجاح.';
       } else if (target.email) {
-        const origin = new URL(request.url).origin;
         await supabase.auth.resetPasswordForEmail(target.email, {
-          redirectTo: `${origin}/auth/callback?next=/login`,
+          redirectTo: buildAuthCallbackUrl('/reset-password', request),
         });
         passwordMessage = `تم إرسال رابط إعادة تعيين كلمة المرور إلى ${target.email} (لعدم تفعيل SUPABASE_SERVICE_ROLE_KEY على الخادم).`;
       }
     } else if (body.sendResetEmail && target.email) {
-      const origin = new URL(request.url).origin;
       const { error: resetErr } = await supabase.auth.resetPasswordForEmail(target.email, {
-        redirectTo: `${origin}/auth/callback?next=/login`,
+        redirectTo: buildAuthCallbackUrl('/reset-password', request),
       });
       if (resetErr) {
         return NextResponse.json(

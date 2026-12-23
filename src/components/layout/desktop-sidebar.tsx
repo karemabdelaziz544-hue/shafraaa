@@ -29,6 +29,7 @@ import {
   LogOut,
   PanelRightClose,
   PanelRightOpen,
+  Building2,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/components/ui/button';
@@ -103,6 +104,7 @@ export function DesktopSidebar() {
     shopName,
     currentUserName,
     userRole,
+    isPlatformAdmin = false,
     can,
     isSupabaseConfigured,
     isAuthenticated,
@@ -157,6 +159,24 @@ export function DesktopSidebar() {
 
       {/* Navigation items */}
       <nav className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-1">
+        {isPlatformAdmin && (
+          <Link
+            href="/platform/shops"
+            prefetch={true}
+            title="المتاجر"
+            aria-label="المتاجر"
+            className={cn(
+              'relative flex items-center h-10 rounded-control text-sm font-bold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 border border-primary/25 mb-1.5',
+              collapsed ? 'justify-center px-0' : 'gap-3 px-3',
+              pathname === '/platform' || pathname.startsWith('/platform/')
+                ? 'bg-primary text-primary-fg'
+                : 'bg-primary-tint/60 text-primary hover:bg-primary-tint'
+            )}
+          >
+            <Building2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 shrink-0" />
+            {!collapsed && <span className="shafra-rail-label flex-1 truncate">المتاجر</span>}
+          </Link>
+        )}
         {visibleItems.map((item) => {
           const isActive =
             pathname === item.href ||

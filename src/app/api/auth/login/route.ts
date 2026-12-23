@@ -132,6 +132,7 @@ export async function POST(request: Request) {
       ownerName: string;
       fullName: string;
       role: ReturnType<typeof normalizeRoleKey>;
+      isPlatformAdmin: boolean;
       sessionTimeoutMinutes: number;
       permissions: Record<PermissionKey, boolean>;
     } | null = null;
@@ -172,6 +173,7 @@ export async function POST(request: Request) {
             : fin.ownerName || fin.fullName || 'كريم',
         fullName: fin.fullName || 'المستخدم',
         role,
+        isPlatformAdmin: Boolean(fin.isPlatformAdmin),
         sessionTimeoutMinutes: Number(fin.sessionTimeoutMinutes || 120),
         permissions,
       };
@@ -235,6 +237,7 @@ export async function POST(request: Request) {
             : (shopRow as any)?.owner_name || profile.full_name || 'كريم',
         fullName: profile.full_name || 'المستخدم',
         role,
+        isPlatformAdmin: Boolean((profile as any).is_platform_admin),
         sessionTimeoutMinutes: Number((shopRow as any)?.session_timeout_minutes || 120),
         permissions: resolveEffectivePermissions({
           role,

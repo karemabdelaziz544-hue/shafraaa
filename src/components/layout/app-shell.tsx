@@ -32,6 +32,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     reopenClosedDay,
     can,
     userRole,
+    isPlatformAdmin = false,
     refreshFromCloud,
   } = useShop();
 
@@ -39,7 +40,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [isReopeningToday, setIsReopeningToday] = useState(false);
   const canReopenToday = userRole === 'admin' || can('closing.manage');
 
-  const routeAllowed = canAccessRoute(pathname, permissions);
+  const isPlatformRoute = pathname === '/platform' || pathname.startsWith('/platform/');
+  const routeAllowed = isPlatformRoute
+    ? Boolean(isPlatformAdmin)
+    : canAccessRoute(pathname, permissions);
 
   // تحديث عنوان المتصفح تلقائياً عند تغيير اسم المحل من الإعدادات
   useEffect(() => {

@@ -85,11 +85,13 @@ export async function middleware(request: NextRequest) {
   }
 
   // استعلام سريع موحد لبيانات الدور والصلاحيات في جولة واحدة بدلاً من 3 جولات
+  const isPlatformRoute = pathname === '/platform' || pathname.startsWith('/platform/');
   let ctxData: {
     found?: boolean;
     shopId?: string;
     role?: string;
     isActive?: boolean;
+    isPlatformAdmin?: boolean;
     rolePermissions?: Record<string, boolean>;
     userOverrides?: Record<string, boolean>;
   } | null = null;
@@ -105,6 +107,9 @@ export async function middleware(request: NextRequest) {
 
   if (ctxData) {
     if (!ctxData.found) {
+      if (isPlatformRoute) {
+        return NextResponse.redirect(new URL('/no-permission', request.url));
+      }
       return response;
     }
 
@@ -112,6 +117,23 @@ export async function middleware(request: NextRequest) {
       await supabase.auth.signOut();
       const loginUrl = new URL('/login?deactivated=1', request.url);
       return NextResponse.redirect(loginUrl);
+    }
+
+    // حماية صارمة لمسارات المنصة /platform/* قبل الخروج المبكر لدور admin
+    if (isPlatformRoute) {
+      let allowedPlatform = Boolean(ctxData.isPlatformAdmin);
+      if (!allowedPlatform && typeof ctxData.isPlatformAdmin === 'undefined') {
+        const { data: paRow, error: paErr } = await supabase
+          .from('profiles')
+          .select('is_platform_admin')
+          .eq('id', user.id)
+          .maybeSingle();
+        allowedPlatform = !paErr && Boolean(paRow?.is_platform_admin);
+      }
+      if (!allowedPlatform) {
+        return NextResponse.redirect(new URL('/no-permission', request.url));
+      }
+      return response;
     }
 
     const role = normalizeRoleKey(ctxData.role);
@@ -134,13 +156,27 @@ export async function middleware(request: NextRequest) {
   }
 
   // مسار احتياطي في حال عدم تشغيل Migration 7 بعد
-  const { data: profile } = await supabase
+  let profile: any = null;
+  const primaryProfRes = await supabase
     .from('profiles')
-    .select('shop_id, role, is_active')
+    .select('shop_id, role, is_active, is_platform_admin')
     .eq('id', user.id)
     .maybeSingle();
+  if (primaryProfRes.error && primaryProfRes.error.code === '42703') {
+    const fallbackProfRes = await supabase
+      .from('profiles')
+      .select('shop_id, role, is_active')
+      .eq('id', user.id)
+      .maybeSingle();
+    profile = fallbackProfRes.data;
+  } else {
+    profile = primaryProfRes.data;
+  }
 
   if (!profile) {
+    if (isPlatformRoute) {
+      return NextResponse.redirect(new URL('/no-permission', request.url));
+    }
     return response;
   }
 
@@ -148,6 +184,13 @@ export async function middleware(request: NextRequest) {
     await supabase.auth.signOut();
     const loginUrl = new URL('/login?deactivated=1', request.url);
     return NextResponse.redirect(loginUrl);
+  }
+
+  if (isPlatformRoute) {
+    if (!Boolean(profile.is_platform_admin)) {
+      return NextResponse.redirect(new URL('/no-permission', request.url));
+    }
+    return response;
   }
 
   const role = normalizeRoleKey(profile.role);

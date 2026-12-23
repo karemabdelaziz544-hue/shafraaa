@@ -99,6 +99,7 @@ export interface LoadedShopPayload {
   ownerName: string;
   currentUserName: string;
   userRole: RoleKey;
+  isPlatformAdmin?: boolean;
   permissions: Record<PermissionKey, boolean>;
   sessionTimeoutMinutes: number;
   products: Product[];
@@ -145,11 +146,25 @@ export async function loadShopDataFromSupabase(
   supabase: SupabaseClient,
   userId: string
 ): Promise<LoadShopResult> {
-  const { data: profile, error: profError } = await supabase
+  let profile: any = null;
+  let profError: any = null;
+  const primaryProfRes = await supabase
     .from('profiles')
-    .select('id, shop_id, full_name, role, is_active, shops(*)')
+    .select('id, shop_id, full_name, role, is_active, is_platform_admin, shops(*)')
     .eq('id', userId)
     .maybeSingle();
+  if (primaryProfRes.error && primaryProfRes.error.code === '42703') {
+    const fallbackProfRes = await supabase
+      .from('profiles')
+      .select('id, shop_id, full_name, role, is_active, shops(*)')
+      .eq('id', userId)
+      .maybeSingle();
+    profile = fallbackProfRes.data;
+    profError = fallbackProfRes.error;
+  } else {
+    profile = primaryProfRes.data;
+    profError = primaryProfRes.error;
+  }
 
   if (profError) {
     const code = profError.code ? ` (${profError.code})` : '';
@@ -1155,6 +1170,7 @@ export async function loadShopDataFromSupabase(
       ownerName,
       currentUserName,
       userRole,
+      isPlatformAdmin: Boolean(profile.is_platform_admin),
       permissions,
       sessionTimeoutMinutes,
       products,

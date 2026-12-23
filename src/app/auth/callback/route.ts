@@ -78,11 +78,11 @@ export async function GET(request: Request) {
     }
   }
 
-  if (type === 'recovery' && tokenHash) {
+  if ((type === 'recovery' || type === 'invite') && tokenHash) {
     if (supabaseUrl && supabaseAnonKey) {
       const { supabase, redirectWithCookies } = createCallbackClient();
       const { error } = await supabase.auth.verifyOtp({
-        type: 'recovery',
+        type: type === 'invite' ? 'invite' : 'recovery',
         token_hash: tokenHash,
       });
 
