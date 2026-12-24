@@ -90,7 +90,7 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
       if (!res.ok || !json.ok) {
         setFeedback({
           ok: false,
-          text: localizeAuthAndValidationError(json.error, 'تعذر تحميل بيانات المتجر.'),
+          text: localizeAuthAndValidationError(json.error, 'تعذر تحميل بيانات الداشبورد.'),
         });
         return;
       }
@@ -124,14 +124,14 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
       if (!res.ok || !json.ok) {
         setFeedback({
           ok: false,
-          text: localizeAuthAndValidationError(json.error, 'تعذر تغيير حالة المتجر.'),
+          text: localizeAuthAndValidationError(json.error, 'تعذر تغيير حالة الداشبورد.'),
         });
         return;
       }
       setData((prev) =>
         prev ? { ...prev, shop: { ...prev.shop, isOpen: nextOpen } } : prev
       );
-      setFeedback({ ok: true, text: json.message || 'تم تحديث حالة المتجر.' });
+      setFeedback({ ok: true, text: json.message || 'تم تحديث حالة الداشبورد.' });
     } catch (err: any) {
       setFeedback({
         ok: false,
@@ -152,14 +152,14 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
           className="inline-flex items-center gap-1.5 text-xs font-bold text-primary hover:underline"
         >
           <ArrowRight strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-          <span>العودة إلى قائمة المتاجر</span>
+          <span>العودة إلى قائمة الداشبوردات</span>
         </Link>
         <div
           role="alert"
           className="p-4 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-sm font-bold flex items-center gap-2"
         >
           <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 shrink-0" />
-          <span>{feedback?.text || 'المتجر غير موجود.'}</span>
+          <span>{feedback?.text || 'الداشبورد غير موجود.'}</span>
         </div>
       </div>
     );
@@ -170,11 +170,11 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
       <div className="p-3 rounded-xl bg-primary-tint border border-primary/25 text-xs font-bold text-primary flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <span className="flex items-center gap-2">
           <Building2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
-          <span>عرض لوحة المتجر بصلاحية مدير المنصة (للمتابعة والإدارة دون تغيير متجرك الحالي)</span>
+          <span>عرض الداشبورد بصلاحية مدير المنصة (للمتابعة والإدارة دون تغيير الداشبورد الحالي)</span>
         </span>
         <Link href="/platform/shops" className="inline-flex items-center gap-1 underline underline-offset-2 shrink-0">
           <ArrowRight strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-          <span>العودة إلى المتاجر</span>
+          <span>العودة إلى الداشبوردات</span>
         </Link>
       </div>
 
@@ -199,7 +199,7 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
           onClick={() => void handleToggle()}
         >
           <Power strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-          <span>{data.shop.isOpen ? 'إيقاف المتجر' : 'تفعيل المتجر'}</span>
+          <span>{data.shop.isOpen ? 'إيقاف الداشبورد' : 'تفعيل الداشبورد'}</span>
         </Button>
       </div>
 
@@ -275,7 +275,7 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <Card>
           <CardHeader>
-            <CardTitle className="text-sm font-bold">مستخدمو المتجر ({data.users.length})</CardTitle>
+            <CardTitle className="text-sm font-bold">مستخدمو الداشبورد ({data.users.length})</CardTitle>
           </CardHeader>
           <CardContent className="p-0 overflow-x-auto">
             <table className="w-full text-right text-xs">
@@ -313,7 +313,7 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
           </CardHeader>
           <CardContent className="p-0 overflow-x-auto">
             {data.sales.length === 0 ? (
-              <div className="p-6 text-center text-xs text-ink-muted">لا توجد فواتير مسجلة بهذا المتجر بعد.</div>
+              <div className="p-6 text-center text-xs text-ink-muted">لا توجد فواتير مسجلة بهذا الداشبورد بعد.</div>
             ) : (
               <table className="w-full text-right text-xs">
                 <thead className="bg-surface-alt border-b border-line font-bold text-ink">

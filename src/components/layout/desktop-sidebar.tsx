@@ -163,8 +163,8 @@ export function DesktopSidebar() {
           <Link
             href="/platform/shops"
             prefetch={true}
-            title="المتاجر"
-            aria-label="المتاجر"
+            title="الداشبوردات"
+            aria-label="الداشبوردات"
             className={cn(
               'relative flex items-center h-10 rounded-control text-sm font-bold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 border border-primary/25 mb-1.5',
               collapsed ? 'justify-center px-0' : 'gap-3 px-3',
@@ -174,7 +174,7 @@ export function DesktopSidebar() {
             )}
           >
             <Building2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 shrink-0" />
-            {!collapsed && <span className="shafra-rail-label flex-1 truncate">المتاجر</span>}
+            {!collapsed && <span className="shafra-rail-label flex-1 truncate">الداشبوردات</span>}
           </Link>
         )}
         {visibleItems.map((item) => {

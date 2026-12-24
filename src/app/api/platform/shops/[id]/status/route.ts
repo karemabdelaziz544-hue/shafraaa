@@ -36,7 +36,7 @@ export async function PATCH(
     .maybeSingle();
 
   if (!shop) {
-    return NextResponse.json({ ok: false, error: 'المتجر غير موجود.' }, { status: 404 });
+    return NextResponse.json({ ok: false, error: 'الداشبورد غير موجود.' }, { status: 404 });
   }
 
   const { error } = await adminSb
@@ -53,7 +53,7 @@ export async function PATCH(
 
   if (error) {
     return NextResponse.json(
-      { ok: false, error: localizeAuthAndValidationError(error.message, 'تعذر تحديث حالة المتجر') },
+      { ok: false, error: localizeAuthAndValidationError(error.message, 'تعذر تحديث حالة الداشبورد') },
       { status: 500 }
     );
   }
@@ -69,8 +69,8 @@ export async function PATCH(
     new_data: {
       is_open: body.isOpen,
       details: body.isOpen
-        ? `تفعيل المتجر "${shop.name}" من لوحة المنصة`
-        : `إيقاف المتجر "${shop.name}" من لوحة المنصة`,
+        ? `تفعيل الداشبورد "${shop.name}" من لوحة المنصة`
+        : `إيقاف الداشبورد "${shop.name}" من لوحة المنصة`,
     },
   });
 
@@ -79,7 +79,7 @@ export async function PATCH(
     shopId,
     isOpen: body.isOpen,
     message: body.isOpen
-      ? `تم تفعيل المتجر "${shop.name}" بنجاح.`
-      : `تم إيقاف المتجر "${shop.name}" بنجاح.`,
+      ? `تم تفعيل الداشبورد "${shop.name}" بنجاح.`
+      : `تم إيقاف الداشبورد "${shop.name}" بنجاح.`,
   });
 }

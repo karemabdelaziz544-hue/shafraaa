@@ -48,7 +48,7 @@ export interface CreateShopStepDefinition {
 }
 
 export const PLATFORM_CREATE_SHOP_STEPS: CreateShopStepDefinition[] = [
-  { key: 'create_shop', label: 'إنشاء المتجر وإعداداته الافتراضية' },
+  { key: 'create_shop', label: 'إنشاء الداشبورد وإعداداته الافتراضية' },
   { key: 'create_shop_owner', label: 'إنشاء سجل المالك في جدول الملاك' },
   { key: 'create_auth_and_invite', label: 'إنشاء حساب المالك وإرسال دعوة تعيين كلمة المرور' },
   { key: 'create_profile_and_permissions', label: 'إنشاء ملف المالك وصلاحيات النظام' },

@@ -55,7 +55,7 @@ export function PlatformShopsClient() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  // نافذة إنشاء متجر جديد
+  // نافذة إنشاء داشبورد جديد
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [shopName, setShopName] = useState('');
   const [ownerName, setOwnerName] = useState('');
@@ -71,7 +71,7 @@ export function PlatformShopsClient() {
       const res = await fetch('/api/platform/shops', { cache: 'no-store' });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        const msg = localizeAuthAndValidationError(data.error, 'تعذر تحميل قائمة المتاجر.');
+        const msg = localizeAuthAndValidationError(data.error, 'تعذر تحميل قائمة الداشبوردات.');
         setFeedback({ ok: false, text: msg });
         return;
       }
@@ -79,7 +79,7 @@ export function PlatformShopsClient() {
     } catch (err: any) {
       setFeedback({
         ok: false,
-        text: localizeAuthAndValidationError(err?.message, 'تعذر الاتصال بالخادم لجلب المتاجر.'),
+        text: localizeAuthAndValidationError(err?.message, 'تعذر الاتصال بالخادم لجلب الداشبوردات.'),
       });
     } finally {
       setIsLoading(false);
@@ -123,7 +123,7 @@ export function PlatformShopsClient() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.ok) {
-        const msg = localizeAuthAndValidationError(data.error, 'تعذر تحديث حالة المتجر.');
+        const msg = localizeAuthAndValidationError(data.error, 'تعذر تحديث حالة الداشبورد.');
         setFeedback({ ok: false, text: msg });
         errorToast(msg);
         return;
@@ -134,12 +134,12 @@ export function PlatformShopsClient() {
       const okMsg =
         data.message ||
         (nextOpen
-          ? `تم تفعيل المتجر "${shop.name}" بنجاح.`
-          : `تم إيقاف المتجر "${shop.name}" بنجاح.`);
+          ? `تم تفعيل الداشبورد "${shop.name}" بنجاح.`
+          : `تم إيقاف الداشبورد "${shop.name}" بنجاح.`);
       setFeedback({ ok: true, text: okMsg });
       successToast(okMsg);
     } catch (err: any) {
-      const msg = localizeAuthAndValidationError(err?.message, 'تعذر الاتصال لتحديث حالة المتجر.');
+      const msg = localizeAuthAndValidationError(err?.message, 'تعذر الاتصال لتحديث حالة الداشبورد.');
       setFeedback({ ok: false, text: msg });
       errorToast(msg);
     } finally {
@@ -153,7 +153,7 @@ export function PlatformShopsClient() {
     setCreateError(null);
 
     if (shopName.trim().length < 2) {
-      setCreateError('يرجى إدخال اسم المتجر (حرفان على الأقل).');
+      setCreateError('يرجى إدخال اسم المحل (حرفان على الأقل).');
       return;
     }
     if (ownerName.trim().length < 2) {
@@ -193,13 +193,13 @@ export function PlatformShopsClient() {
       if (!res.ok || !data?.ok) {
         const errMsg = data?.error
           ? String(data.error)
-          : localizeAuthAndValidationError(null, 'تعذر إنشاء المتجر. تم التراجع عن التغييرات.');
+          : localizeAuthAndValidationError(null, 'تعذر إنشاء الداشبورد. تم التراجع عن التغييرات.');
         setCreateError(errMsg);
         errorToast(errMsg);
         return;
       }
 
-      const okMsg = `تم إنشاء المتجر "${data.shopName}" وإرسال رابط تعيين كلمة المرور إلى ${data.ownerEmail} بنجاح.`;
+      const okMsg = `تم إنشاء الداشبورد "${data.shopName}" وإرسال رابط تعيين كلمة المرور إلى ${data.ownerEmail} بنجاح.`;
       setFeedback({ ok: true, text: okMsg });
       successToast(okMsg);
       setIsCreateOpen(false);
@@ -207,7 +207,7 @@ export function PlatformShopsClient() {
     } catch (err: any) {
       const msg = localizeAuthAndValidationError(
         err?.message,
-        'تعذر الاتصال بالخادم أثناء إنشاء المتجر.'
+        'تعذر الاتصال بالخادم أثناء إنشاء الداشبورد.'
       );
       setCreateError(msg);
       errorToast(msg);
@@ -222,10 +222,10 @@ export function PlatformShopsClient() {
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-ink-strong flex items-center gap-2">
             <Building2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-primary" />
-            <span>المتاجر وإدارة المنصة</span>
+            <span>إدارة الداشبوردات</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            استعراض جميع المتاجر المسجلة، تفعيلها أو إيقافها، وإنشاء متجر جديد معزول بالكامل مع دعوة مالكه.
+            استعراض جميع الداشبوردات المسجلة، تفعيلها أو إيقافها، وإنشاء داشبورد جديد معزول بالكامل مع دعوة مالكه.
           </p>
         </div>
 
@@ -242,7 +242,7 @@ export function PlatformShopsClient() {
           </Button>
           <Button type="button" variant="primary" size="md" onClick={openCreateDialog}>
             <Plus strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-            <span>متجر جديد</span>
+            <span>داشبورد جديد</span>
           </Button>
         </div>
       </div>
@@ -283,8 +283,8 @@ export function PlatformShopsClient() {
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="ابحث باسم المتجر أو اسم المالك أو بريده..."
-          aria-label="بحث في المتاجر"
+          placeholder="ابحث باسم المحل أو اسم المالك أو بريده..."
+          aria-label="بحث في الداشبوردات"
           className="shafra-input w-full pr-10 pl-3"
         />
       </div>
@@ -298,15 +298,15 @@ export function PlatformShopsClient() {
           ) : filteredShops.length === 0 ? (
             <div className="p-10 text-center text-sm text-ink-muted">
               {searchQuery.trim()
-                ? 'لا توجد متاجر مطابقة لعبارة البحث.'
-                : 'لا توجد متاجر مسجلة حتى الآن.'}
+                ? 'لا توجد داشبوردات مطابقة لعبارة البحث.'
+                : 'لا توجد داشبوردات مسجلة حتى الآن.'}
             </div>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-right text-xs sm:text-sm">
                 <thead className="bg-surface-alt border-b border-line text-ink font-bold">
                   <tr>
-                    <th className="p-3.5">اسم المتجر</th>
+                    <th className="p-3.5">اسم المحل</th>
                     <th className="p-3.5">اسم المالك</th>
                     <th className="p-3.5">إيميل المالك</th>
                     <th className="p-3.5 text-center">تاريخ الإنشاء</th>
@@ -353,7 +353,7 @@ export function PlatformShopsClient() {
                             className="inline-flex items-center gap-1.5 h-9 px-3 rounded-control border border-line bg-surface hover:bg-surface-alt text-xs font-bold text-primary transition-colors"
                           >
                             <ExternalLink strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                            <span>فتح لوحة المتجر</span>
+                            <span>فتح الداشبورد</span>
                           </Link>
                         </div>
                       </td>
@@ -366,14 +366,14 @@ export function PlatformShopsClient() {
         </CardContent>
       </Card>
 
-      {/* نافذة إنشاء متجر جديد */}
+      {/* نافذة إنشاء داشبورد جديد */}
       <Dialog
         isOpen={isCreateOpen}
         onClose={() => {
           if (!isCreating) setIsCreateOpen(false);
         }}
-        title="إنشاء متجر جديد"
-        description="إنشاء متجر معزول تماماً مع مالكه وصلاحياته وبيانات التأسيس الأساسية (عملة EGP، توقيت القاهرة)."
+        title="إنشاء داشبورد جديد"
+        description="إنشاء داشبورد معزول تماماً مع مالكه وصلاحياته وبيانات التأسيس الأساسية (عملة EGP، توقيت القاهرة)."
         maxWidth="lg"
         isDirty={Boolean(shopName || ownerName || ownerEmail || ownerPhone) && !isCreating}
       >
@@ -390,8 +390,8 @@ export function PlatformShopsClient() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <Input
-              label="اسم المتجر *"
-              placeholder="مثال: متجر النور"
+              label="اسم المحل *"
+              placeholder="مثال: محل النور"
               value={shopName}
               disabled={isCreating}
               onChange={(e) => setShopName(e.target.value)}
@@ -435,7 +435,7 @@ export function PlatformShopsClient() {
 
           {/* تقدم الخطوات (كل شيء أو لا شيء) */}
           <div className="border border-line rounded-xl p-3 bg-surface-alt/50 space-y-2">
-            <p className="text-xs font-bold text-ink-strong">مراحل تأسيس المتجر:</p>
+            <p className="text-xs font-bold text-ink-strong">مراحل تأسيس الداشبورد:</p>
             <ol className="space-y-1.5 text-xs">
               {steps.map((step, idx) => (
                 <li
@@ -484,7 +484,7 @@ export function PlatformShopsClient() {
               إلغاء
             </Button>
             <Button type="submit" variant="primary" isLoading={isCreating}>
-              إنشاء المتجر وإرسال الدعوة
+              إنشاء الداشبورد وإرسال الدعوة
             </Button>
           </div>
         </form>

@@ -113,7 +113,7 @@ export async function createShopWithOwner(
     return {
       ok: false,
       status: 400,
-      error: 'يرجى إدخال اسم المتجر (حرفان على الأقل).',
+      error: 'يرجى إدخال اسم المحل (حرفان على الأقل).',
       failedStep: 'validation',
       failedStepLabel: 'التحقق من البيانات',
       steps,
@@ -199,7 +199,7 @@ export async function createShopWithOwner(
   };
 
   try {
-    // 1. إنشاء المتجر وإعداداته الافتراضية (توقيت القاهرة، جنيه مصري، مغلق)
+    // 1. إنشاء الداشبورد وإعداداته الافتراضية (توقيت القاهرة، جنيه مصري، مغلق)
     markStep('create_shop', 'running');
     const { data: insertedShop, error: shopErr } = await adminSb
       .from('shops')
@@ -216,7 +216,7 @@ export async function createShopWithOwner(
     if (shopErr || !insertedShop?.id) {
       throw new StepError(
         'create_shop',
-        `فشل في خطوة "${stepLabel('create_shop')}": ${localizeAuthAndValidationError(shopErr?.message, 'تعذر إنشاء المتجر')}`,
+        `فشل في خطوة "${stepLabel('create_shop')}": ${localizeAuthAndValidationError(shopErr?.message, 'تعذر إنشاء الداشبورد')}`,
         500
       );
     }
@@ -349,7 +349,7 @@ export async function createShopWithOwner(
     if (rolesErr) {
       throw new StepError(
         'create_profile_and_permissions',
-        `فشل في خطوة "${stepLabel('create_profile_and_permissions')}": ${localizeAuthAndValidationError(rolesErr.message, 'تعذر إنشاء أدوار المتجر')}`,
+        `فشل في خطوة "${stepLabel('create_profile_and_permissions')}": ${localizeAuthAndValidationError(rolesErr.message, 'تعذر إنشاء أدوار الداشبورد')}`,
         500
       );
     }
@@ -378,7 +378,7 @@ export async function createShopWithOwner(
     if (rpErr) {
       throw new StepError(
         'create_profile_and_permissions',
-        `فشل في خطوة "${stepLabel('create_profile_and_permissions')}": ${localizeAuthAndValidationError(rpErr.message, 'تعذر تهيئة صلاحيات المتجر')}`,
+        `فشل في خطوة "${stepLabel('create_profile_and_permissions')}": ${localizeAuthAndValidationError(rpErr.message, 'تعذر تهيئة صلاحيات الداشبورد')}`,
         500
       );
     }

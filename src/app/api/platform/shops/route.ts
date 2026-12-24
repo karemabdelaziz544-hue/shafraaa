@@ -33,7 +33,7 @@ export async function GET() {
 
     if (shopsRes.error) {
       return NextResponse.json(
-        { ok: false, error: localizeAuthAndValidationError(shopsRes.error.message, 'تعذر تحميل المتاجر') },
+        { ok: false, error: localizeAuthAndValidationError(shopsRes.error.message, 'تعذر تحميل الداشبوردات') },
         { status: 500 }
       );
     }
@@ -74,7 +74,7 @@ export async function GET() {
     return NextResponse.json({ ok: true, shops });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: localizeAuthAndValidationError(err?.message, 'حدث خطأ أثناء جلب قائمة المتاجر') },
+      { ok: false, error: localizeAuthAndValidationError(err?.message, 'حدث خطأ أثناء جلب قائمة الداشبوردات') },
       { status: 500 }
     );
   }
@@ -122,7 +122,7 @@ export async function POST(request: Request) {
       shop_name: result.shopName,
       owner_name: result.ownerName,
       owner_email: result.ownerEmail,
-      details: `إنشاء متجر جديد من شاشة المنصة: ${result.shopName} (المالك: ${result.ownerName})`,
+      details: `إنشاء داشبورد جديد من شاشة المنصة: ${result.shopName} (المالك: ${result.ownerName})`,
     },
   });
 

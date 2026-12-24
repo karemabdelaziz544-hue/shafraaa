@@ -215,10 +215,20 @@ test('2) Server-side enforcement covers /platform layout, middleware (before adm
     assert.ok(src.includes('requirePlatformAdmin()'), `${rel} must call requirePlatformAdmin()`);
   }
 
-  // Sidebar shows المتاجر only for platform admins
+  // Sidebar shows الداشبوردات only for platform admins
   assert.ok(sidebarSrc.includes('{isPlatformAdmin && ('));
   assert.ok(sidebarSrc.includes('/platform/shops'));
-  assert.ok(sidebarSrc.includes('المتاجر'));
+  assert.ok(sidebarSrc.includes('الداشبوردات'));
+
+  const shopsClientSrc = readRepo('src/components/platform/platform-shops-client.tsx');
+  assert.ok(shopsClientSrc.includes('إدارة الداشبوردات'));
+  assert.ok(shopsClientSrc.includes('داشبورد جديد'));
+  assert.ok(shopsClientSrc.includes('اسم المحل'));
+  assert.ok(shopsClientSrc.includes('فتح الداشبورد'));
+
+  const shopDetailSrc = readRepo('src/components/platform/platform-shop-dashboard-client.tsx');
+  assert.ok(shopDetailSrc.includes('إيقاف الداشبورد'));
+  assert.ok(shopDetailSrc.includes('تفعيل الداشبورد'));
 });
 
 test('3) getSiteOrigin uses NEXT_PUBLIC_SITE_URL or request origin, and shafraaa-healix5 never appears', () => {

@@ -66,13 +66,13 @@ export async function GET(
 
     if (shopRes.error) {
       return NextResponse.json(
-        { ok: false, error: localizeAuthAndValidationError(shopRes.error.message, 'تعذر قراءة بيانات المتجر') },
+        { ok: false, error: localizeAuthAndValidationError(shopRes.error.message, 'تعذر قراءة بيانات الداشبورد') },
         { status: 500 }
       );
     }
 
     if (!shopRes.data) {
-      return NextResponse.json({ ok: false, error: 'المتجر غير موجود.' }, { status: 404 });
+      return NextResponse.json({ ok: false, error: 'الداشبورد غير موجود.' }, { status: 404 });
     }
 
     const sales = salesRes.data || [];
@@ -101,7 +101,7 @@ export async function GET(
     });
   } catch (err: any) {
     return NextResponse.json(
-      { ok: false, error: localizeAuthAndValidationError(err?.message, 'حدث خطأ أثناء تحميل لوحة المتجر') },
+      { ok: false, error: localizeAuthAndValidationError(err?.message, 'حدث خطأ أثناء تحميل الداشبورد') },
       { status: 500 }
     );
   }
