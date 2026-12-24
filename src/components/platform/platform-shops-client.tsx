@@ -28,6 +28,13 @@ import {
   type CreateShopStepState,
 } from '@/lib/platform/constants';
 import { localizeAuthAndValidationError } from '@/lib/error-messages';
+import {
+  PLATFORM_STORE_STATE_LABELS,
+  STORE_NOT_READY_ACTIVATION_MESSAGE,
+  getPlatformStoreBadgeVariant,
+  resolvePlatformStoreState,
+  type PlatformStoreState,
+} from '@/lib/platform/store-readiness';
 
 interface PlatformShopRow {
   id: string;
@@ -39,6 +46,10 @@ interface PlatformShopRow {
   timezone: string;
   createdAt: string;
   isOpen: boolean;
+  storeReady?: boolean;
+  storeState?: PlatformStoreState;
+  activeGovernoratesCount?: number;
+  unconfiguredGovernoratesCount?: number;
   userCount: number;
 }
 
@@ -113,6 +124,13 @@ export function PlatformShopsClient() {
 
   const handleToggleShopStatus = async (shop: PlatformShopRow) => {
     const nextOpen = !shop.isOpen;
+    const currentState =
+      shop.storeState ?? resolvePlatformStoreState(shop.isOpen, shop.storeReady ?? true);
+    if (nextOpen && currentState === 'not_ready') {
+      setFeedback({ ok: false, text: STORE_NOT_READY_ACTIVATION_MESSAGE });
+      errorToast(STORE_NOT_READY_ACTIVATION_MESSAGE);
+      return;
+    }
     setTogglingId(shop.id);
     setFeedback(null);
     try {
@@ -129,7 +147,15 @@ export function PlatformShopsClient() {
         return;
       }
       setShops((prev) =>
-        prev.map((s) => (s.id === shop.id ? { ...s, isOpen: nextOpen } : s))
+        prev.map((s) =>
+          s.id === shop.id
+            ? {
+                ...s,
+                isOpen: nextOpen,
+                storeState: resolvePlatformStoreState(nextOpen, s.storeReady ?? true),
+              }
+            : s
+        )
       );
       const okMsg =
         data.message ||
@@ -329,9 +355,16 @@ export function PlatformShopsClient() {
                         {formatArabicDate(shop.createdAt)}
                       </td>
                       <td className="p-3.5 text-center whitespace-nowrap">
-                        <Badge variant={shop.isOpen ? 'success' : 'warning'}>
-                          {shop.isOpen ? 'مفتوح' : 'مقفول'}
-                        </Badge>
+                        {(() => {
+                          const storeState =
+                            shop.storeState ??
+                            resolvePlatformStoreState(shop.isOpen, shop.storeReady ?? true);
+                          return (
+                            <Badge variant={getPlatformStoreBadgeVariant(storeState)}>
+                              {PLATFORM_STORE_STATE_LABELS[storeState]}
+                            </Badge>
+                          );
+                        })()}
                       </td>
                       <td className="p-3.5 text-center font-mono font-bold text-ink-strong">
                         {shop.userCount}

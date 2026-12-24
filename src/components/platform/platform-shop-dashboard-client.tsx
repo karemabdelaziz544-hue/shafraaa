@@ -21,6 +21,13 @@ import { formatArabicDateTime, formatCurrency } from '@/lib/formatters';
 import { ROLE_LABELS, normalizeRoleKey } from '@/lib/rbac';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { localizeAuthAndValidationError } from '@/lib/error-messages';
+import {
+  PLATFORM_STORE_STATE_LABELS,
+  STORE_NOT_READY_ACTIVATION_MESSAGE,
+  getPlatformStoreBadgeVariant,
+  resolvePlatformStoreState,
+  type PlatformStoreState,
+} from '@/lib/platform/store-readiness';
 
 interface ShopDetailData {
   shop: {
@@ -32,6 +39,10 @@ interface ShopDetailData {
     timezone: string;
     created_at: string;
     isOpen: boolean;
+    storeReady?: boolean;
+    storeState?: PlatformStoreState;
+    activeGovernoratesCount?: number;
+    unconfiguredGovernoratesCount?: number;
     closedMessage: string;
   };
   summary: {
@@ -112,6 +123,13 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
   const handleToggle = async () => {
     if (!data) return;
     const nextOpen = !data.shop.isOpen;
+    const currentState =
+      data.shop.storeState ??
+      resolvePlatformStoreState(data.shop.isOpen, data.shop.storeReady ?? true);
+    if (nextOpen && currentState === 'not_ready') {
+      setFeedback({ ok: false, text: STORE_NOT_READY_ACTIVATION_MESSAGE });
+      return;
+    }
     setIsToggling(true);
     setFeedback(null);
     try {
@@ -129,7 +147,16 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
         return;
       }
       setData((prev) =>
-        prev ? { ...prev, shop: { ...prev.shop, isOpen: nextOpen } } : prev
+        prev
+          ? {
+              ...prev,
+              shop: {
+                ...prev.shop,
+                isOpen: nextOpen,
+                storeState: resolvePlatformStoreState(nextOpen, prev.shop.storeReady ?? true),
+              },
+            }
+          : prev
       );
       setFeedback({ ok: true, text: json.message || 'تم تحديث حالة الداشبورد.' });
     } catch (err: any) {
@@ -182,9 +209,16 @@ export function PlatformShopDashboardClient({ shopId }: { shopId: string }) {
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-ink-strong flex items-center gap-2">
             <span>{data.shop.name}</span>
-            <Badge variant={data.shop.isOpen ? 'success' : 'warning'}>
-              {data.shop.isOpen ? 'مفتوح' : 'مقفول'}
-            </Badge>
+            {(() => {
+              const storeState =
+                data.shop.storeState ??
+                resolvePlatformStoreState(data.shop.isOpen, data.shop.storeReady ?? true);
+              return (
+                <Badge variant={getPlatformStoreBadgeVariant(storeState)}>
+                  {PLATFORM_STORE_STATE_LABELS[storeState]}
+                </Badge>
+              );
+            })()}
           </h1>
           <p className="text-xs text-ink-muted">
             المالك: {data.shop.owner_name} • العملة: {data.shop.currency} • المنطقة الزمنية: {data.shop.timezone}

@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { createAdminSupabaseClient, requirePlatformAdmin } from '@/lib/supabase/server';
 import { localizeAuthAndValidationError } from '@/lib/error-messages';
+import {
+  computeStoreReadiness,
+  resolvePlatformStoreState,
+} from '@/lib/platform/store-readiness';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +27,7 @@ export async function GET(
 
   const shopId = context.params.id;
   try {
-    const [shopRes, settingsRes, usersRes, productsRes, customersRes, salesRes, drawersRes] =
+    const [shopRes, settingsRes, usersRes, productsRes, customersRes, salesRes, drawersRes, govsRes] =
       await Promise.all([
         adminSb
           .from('shops')
@@ -62,6 +66,10 @@ export async function GET(
           .eq('shop_id', shopId)
           .order('opened_at', { ascending: false })
           .limit(1),
+        adminSb
+          .from('delivery_governorates')
+          .select('is_active, is_fee_configured')
+          .eq('shop_id', shopId),
       ]);
 
     if (shopRes.error) {
@@ -80,11 +88,19 @@ export async function GET(
       .filter((s: any) => s.status !== 'cancelled')
       .reduce((sum: number, s: any) => sum + Number(s.total_amount || 0), 0);
 
+    const isOpen = Boolean(settingsRes.data?.is_open ?? false);
+    const readiness = computeStoreReadiness(govsRes.data || []);
+    const storeState = resolvePlatformStoreState(isOpen, readiness.isReady);
+
     return NextResponse.json({
       ok: true,
       shop: {
         ...shopRes.data,
-        isOpen: Boolean(settingsRes.data?.is_open ?? false),
+        isOpen,
+        storeReady: readiness.isReady,
+        storeState,
+        activeGovernoratesCount: readiness.activeCount,
+        unconfiguredGovernoratesCount: readiness.unconfiguredCount,
         closedMessage: settingsRes.data?.closed_message || '',
       },
       summary: {

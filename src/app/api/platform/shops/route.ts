@@ -3,6 +3,10 @@ import { createAdminSupabaseClient, requirePlatformAdmin } from '@/lib/supabase/
 import { getSiteOrigin } from '@/lib/site-url';
 import { createShopWithOwner } from '@/lib/platform/create-shop';
 import { localizeAuthAndValidationError } from '@/lib/error-messages';
+import {
+  computeStoreReadiness,
+  resolvePlatformStoreState,
+} from '@/lib/platform/store-readiness';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +25,7 @@ export async function GET() {
   }
 
   try {
-    const [shopsRes, settingsRes, profilesRes] = await Promise.all([
+    const [shopsRes, settingsRes, profilesRes, govsRes] = await Promise.all([
       adminSb
         .from('shops')
         .select('id, name, owner_name, phone, currency, timezone, created_at')
@@ -29,6 +33,9 @@ export async function GET() {
         .order('created_at', { ascending: false }),
       adminSb.from('store_settings').select('shop_id, is_open'),
       adminSb.from('profiles').select('id, shop_id, email, full_name, role, is_active'),
+      adminSb
+        .from('delivery_governorates')
+        .select('shop_id, is_active, is_fee_configured'),
     ]);
 
     if (shopsRes.error) {
@@ -50,12 +57,22 @@ export async function GET() {
       usersByShop.set(p.shop_id, list);
     }
 
+    const govsByShop = new Map<string, any[]>();
+    for (const g of govsRes.data || []) {
+      const list = govsByShop.get(g.shop_id) || [];
+      list.push(g);
+      govsByShop.set(g.shop_id, list);
+    }
+
     const shops = (shopsRes.data || []).map((shop: any) => {
       const shopUsers = usersByShop.get(shop.id) || [];
       const ownerProfile =
         shopUsers.find((u) => (u.role === 'admin' || u.role === 'owner') && u.is_active) ||
         shopUsers.find((u) => u.role === 'admin' || u.role === 'owner') ||
         null;
+      const isOpen = Boolean(openMap.get(shop.id) ?? false);
+      const readiness = computeStoreReadiness(govsByShop.get(shop.id) || []);
+      const storeState = resolvePlatformStoreState(isOpen, readiness.isReady);
 
       return {
         id: shop.id,
@@ -66,7 +83,11 @@ export async function GET() {
         currency: shop.currency || 'EGP',
         timezone: shop.timezone || 'Africa/Cairo',
         createdAt: shop.created_at,
-        isOpen: Boolean(openMap.get(shop.id) ?? false),
+        isOpen,
+        storeReady: readiness.isReady,
+        storeState,
+        activeGovernoratesCount: readiness.activeCount,
+        unconfiguredGovernoratesCount: readiness.unconfiguredCount,
         userCount: shopUsers.length,
       };
     });
