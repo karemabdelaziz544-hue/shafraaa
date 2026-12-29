@@ -27,13 +27,14 @@ export const BUSINESS_TYPES: BusinessTypeDefinition[] = [
 export interface BusinessFeatures {
   preparations: boolean;
   returns: boolean;
+  delivery: boolean;
 }
 
 export const BUSINESS_FEATURES: Record<BusinessType, BusinessFeatures> = {
-  general: { preparations: false, returns: true },
-  restaurant: { preparations: true, returns: false },
-  clothes: { preparations: false, returns: true },
-  grocery: { preparations: false, returns: true },
+  general: { preparations: false, returns: true, delivery: false },
+  restaurant: { preparations: true, returns: false, delivery: true },
+  clothes: { preparations: false, returns: true, delivery: false },
+  grocery: { preparations: false, returns: true, delivery: false },
 };
 
 const VALID_BUSINESS_TYPE_SET = new Set<string>(BUSINESS_TYPES.map((t) => t.key));

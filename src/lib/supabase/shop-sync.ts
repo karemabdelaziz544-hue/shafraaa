@@ -20,6 +20,12 @@ import { normalizeMovementType, type StockMovement } from '@/lib/stock-ledger';
 import type { Employee, EmployeeTransaction } from '@/lib/payroll';
 import type { ShopOwner } from '@/lib/owners';
 import type { Category } from '@/lib/categories-tree';
+import type {
+  DeliveryOrder,
+  DeliveryOrderEvent,
+  DeliveryPaymentMode,
+  DeliveryStatus,
+} from '@/lib/delivery';
 import {
   DEFAULT_EXPENSE_CATEGORIES,
   type ExpenseCategory,
@@ -135,6 +141,8 @@ export interface LoadedShopPayload {
   drawerSessions: DrawerSession[];
   auditLogs: AuditLog[];
   onlineOrders: OnlineOrder[];
+  deliveryOrders: DeliveryOrder[];
+  deliveryOrderEvents: DeliveryOrderEvent[];
   stockMovements: StockMovement[];
   employees: Employee[];
   employeeTransactions: EmployeeTransaction[];
@@ -299,11 +307,13 @@ export async function loadShopDataFromSupabase(
     permissions['reports.view'] ||
     permissions['dashboard.view'];
   const canReadInventory = permissions['inventory.view'] || permissions['reports.view'];
+  const businessFeatures = getBusinessFeatures(businessType);
   const canReadSales =
     permissions['sales.view'] ||
     permissions['sales.view_all'] ||
     permissions['reports.view'] ||
-    permissions['dashboard.view'];
+    permissions['dashboard.view'] ||
+    Boolean(businessFeatures.delivery && permissions['delivery.view']);
   const canReadExpenses =
     permissions['expenses.view'] || permissions['reports.view'] || permissions['dashboard.view'];
   const canReadWithdrawals = permissions['withdrawals.view'] || permissions['reports.view'];
@@ -336,12 +346,18 @@ export async function loadShopDataFromSupabase(
     permissions['products.view'] || permissions['categories.view'] || permissions['pos.view']
   );
 
-  const businessFeatures = getBusinessFeatures(businessType);
   const canReadPreparations = Boolean(
     businessFeatures.preparations &&
       (permissions['preparations.manage'] ||
         permissions['products.view'] ||
         permissions['pos.view'])
+  );
+  const canReadDelivery = Boolean(
+    businessFeatures.delivery &&
+      (permissions['delivery.view'] ||
+        permissions['pos.view'] ||
+        permissions['sales.view'] ||
+        permissions['dashboard.view'])
   );
 
   const productSelectCols = canSeeCostProfit
@@ -386,6 +402,8 @@ export async function loadShopDataFromSupabase(
     categoriesRes,
     preparationsRes,
     productPreparationsRes,
+    deliveryOrdersRes,
+    deliveryOrderEventsRes,
   ] = await Promise.all([
     canReadProducts
       ? supabase
@@ -651,6 +669,22 @@ export async function loadShopDataFromSupabase(
         .select('product_id, preparation_id')
         .eq('shop_id', shopId)
       : Promise.resolve(okEmpty),
+    canReadDelivery
+      ? supabase
+        .from('delivery_orders')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: true })
+        .limit(500)
+      : Promise.resolve(okEmpty),
+    canReadDelivery
+      ? supabase
+        .from('delivery_order_events')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: true })
+        .limit(1000)
+      : Promise.resolve(okEmpty),
   ]);
 
   const isMissingTableErr = (err: any) =>
@@ -660,6 +694,8 @@ export async function loadShopDataFromSupabase(
 
   const ignoreMissingPreparations = isMissingPrepErr(preparationsRes.error);
   const ignoreMissingProductPreps = isMissingPrepErr(productPreparationsRes.error);
+  const ignoreMissingDeliveryOrders = isMissingPrepErr(deliveryOrdersRes.error);
+  const ignoreMissingDeliveryEvents = isMissingPrepErr(deliveryOrderEventsRes.error);
 
   const ignoreMissingOnlineTable = isMissingTableErr(onlineOrdersRes.error);
   const ignoreMissingStockMovements = isMissingTableErr(stockMovementsRes.error);
@@ -1288,6 +1324,42 @@ export async function loadShopDataFromSupabase(
     sortOrder: Number.isFinite(Number(c.sort_order)) ? Number(c.sort_order) : 100,
   }));
 
+  const deliveryOrders: DeliveryOrder[] = ignoreMissingDeliveryOrders
+    ? []
+    : (deliveryOrdersRes.data || []).map((d: any) => ({
+        id: d.id,
+        invoiceId: d.invoice_id,
+        customerId: d.customer_id,
+        customerName: d.customer_name || '',
+        customerPhone: d.customer_phone || '',
+        customerAddress: d.customer_address || '',
+        notes: d.notes || '',
+        driverName: d.driver_name || '',
+        paymentMode: (d.payment_mode === 'now' ? 'now' : 'on_delivery') as DeliveryPaymentMode,
+        status: (d.status || 'received') as DeliveryStatus,
+        receivedAt: d.received_at || d.created_at,
+        readyAt: d.ready_at || null,
+        dispatchedAt: d.dispatched_at || null,
+        deliveredAt: d.delivered_at || null,
+        cancelledAt: d.cancelled_at || null,
+        cancelledReason: d.cancelled_reason || null,
+        createdBy: d.created_by || null,
+        createdAt: d.created_at,
+        updatedAt: d.updated_at || d.created_at,
+      }));
+
+  const deliveryOrderEvents: DeliveryOrderEvent[] = ignoreMissingDeliveryEvents
+    ? []
+    : (deliveryOrderEventsRes.data || []).map((ev: any) => ({
+        id: ev.id,
+        deliveryId: ev.delivery_id,
+        fromStatus: (ev.from_status || null) as DeliveryStatus | null,
+        toStatus: (ev.to_status || 'received') as DeliveryStatus,
+        note: ev.note || null,
+        changedBy: ev.changed_by || null,
+        createdAt: ev.created_at,
+      }));
+
   return {
     payload: {
       shopId,
@@ -1328,6 +1400,8 @@ export async function loadShopDataFromSupabase(
       drawerSessions,
       auditLogs,
       onlineOrders,
+      deliveryOrders,
+      deliveryOrderEvents,
       stockMovements,
       employees,
       employeeTransactions,

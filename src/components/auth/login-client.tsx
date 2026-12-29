@@ -40,6 +40,7 @@ function resolveDefaultRouteFromPermissions(
     { href: '/inventory', key: 'inventory.view' },
     { href: '/drawer', key: 'drawer.view' },
     { href: '/products', key: 'products.view' },
+    { href: '/delivery', key: 'delivery.view' },
   ];
   const found = order.find((item) => Boolean(permissions[item.key]));
   return found ? found.href : '/no-permission';

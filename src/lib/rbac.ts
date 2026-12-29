@@ -52,6 +52,8 @@ export type PermissionKey =
   | 'audit.view'
   | 'online_orders.view'
   | 'online_orders.manage'
+  | 'delivery.view'
+  | 'delivery.update_status'
   | 'store_settings.manage'
   | 'employees.view'
   | 'employees.manage'
@@ -133,6 +135,10 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'online_orders.manage', label: 'تأكيد وشحن وإلغاء الطلبات الأونلاين', group: 'المتجر الإلكتروني', description: 'تغيير حالة الطلبات الأونلاين أو إلغاؤها (حصراً لمدير النظام Admin)' },
   { key: 'store_settings.manage', label: 'إدارة إعدادات المتجر الإلكتروني', group: 'المتجر الإلكتروني', description: 'فتح/غلق المتجر وإدارة الأقسام والمنتجات المعروضة وأسعار التوصيل (حصراً لمدير النظام Admin)' },
 
+  // الدليفري والتوصيل
+  { key: 'delivery.view', label: 'عرض طلبات الدليفري', group: 'الدليفري والتوصيل', description: 'عرض قائمة طلبات الدليفري وتفاصيلها وحالاتها' },
+  { key: 'delivery.update_status', label: 'تحديث حالة طلبات الدليفري', group: 'الدليفري والتوصيل', description: 'نقل طلب الدليفري بين التجهيز والطريق والتسليم أو إلغاؤه قبل الخروج' },
+
   // الموظفون والرواتب
   { key: 'employees.view', label: 'عرض الموظفين وكشف الرواتب', group: 'الموظفون والرواتب', description: 'الاطلاع على قائمة الموظفين وحركاتهم وكشف الرواتب الشهري' },
   { key: 'employees.manage', label: 'إدارة الموظفين وصرف الرواتب', group: 'الموظفون والرواتب', description: 'إضافة وتعديل الموظفين وتسجيل السلف والمكافآت والخصومات وصرف الرواتب' },
@@ -154,6 +160,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
     'customers.view',
     'customers.create',
     'online_orders.view',
+    'delivery.view',
+    'delivery.update_status',
   ],
   accountant: [
     'expenses.view',
@@ -251,6 +259,7 @@ export const ROUTE_PERMISSION_MAP: Array<{ prefix: string; exact?: boolean; perm
   { prefix: '/users', permission: 'users.manage' },
   { prefix: '/audit-log', permission: 'audit.view' },
   { prefix: '/online-orders', permission: 'online_orders.view' },
+  { prefix: '/delivery', permission: 'delivery.view' },
   { prefix: '/store-settings', permission: 'store_settings.manage' },
   { prefix: '/employees', permission: 'employees.view' },
   { prefix: '/closing', permission: 'closing.view' },
@@ -291,6 +300,7 @@ export function getDefaultHomeRoute(
     { href: '/inventory', permission: 'inventory.view' },
     { href: '/drawer', permission: 'drawer.view' },
     { href: '/products', permission: 'products.view' },
+    { href: '/delivery', permission: 'delivery.view' },
   ];
   const found = order.find((item) => hasPermission(permissions, item.permission));
   return found ? found.href : '/no-permission';

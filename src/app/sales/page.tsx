@@ -15,8 +15,17 @@ import {
   XCircle,
   Edit,
   Trash2,
+  Bike,
+  Banknote,
 } from 'lucide-react';
 import { useShop, SaleInvoice, SaleInvoiceItem } from '@/lib/store/shop-store';
+import {
+  DELIVERY_PAYMENT_METHOD_LABELS,
+  validateDeliveryOrderInput,
+  type DeliveryCollectMethod,
+  type DeliveryPaymentMode,
+} from '@/lib/delivery';
+import { findDuplicatePhone } from '@/lib/validation';
 import {
   validateSaleReturnRequest,
   calculateReturnableLineState,
@@ -58,16 +67,166 @@ export default function SalesHistoryPage() {
     ownerName,
     shopName,
     liveExpectedCash,
-    features = { preparations: false, returns: true },
+    features = { preparations: false, returns: true, delivery: false },
     getProductPreparations,
+    deliveryOrders = [],
+    customers = [],
+    addCustomer,
     createSaleReturn,
     cancelSaleInvoice,
     editSaleInvoice,
+    createDeliveryOrder,
+    collectInvoicePayment,
     can,
     isInitialLoading,
   } = useShop();
 
   const returnsEnabled = features?.returns !== false;
+
+  const deliveryByInvoiceId = React.useMemo(() => {
+    const map = new Map<string, (typeof deliveryOrders)[number]>();
+    for (const d of deliveryOrders) {
+      map.set(d.invoiceId, d);
+    }
+    return map;
+  }, [deliveryOrders]);
+
+  const [collectTarget, setCollectTarget] = useState<SaleInvoice | null>(null);
+  const [collectMethod, setCollectMethod] = useState<DeliveryCollectMethod>('cash');
+  const [collectAmountInput, setCollectAmountInput] = useState('');
+  const [collectNotes, setCollectNotes] = useState('');
+  const [collectError, setCollectError] = useState<string | null>(null);
+  const [collectSaveState, setCollectSaveState] = useState<SaveButtonState>('idle');
+  const collectLockRef = useRef(false);
+
+  const [createDeliveryInvoice, setCreateDeliveryInvoice] = useState<SaleInvoice | null>(null);
+  const [delName, setDelName] = useState('');
+  const [delPhone, setDelPhone] = useState('');
+  const [delAddress, setDelAddress] = useState('');
+  const [delNotes, setDelNotes] = useState('');
+  const [delPaymentMode, setDelPaymentMode] = useState<DeliveryPaymentMode>('on_delivery');
+  const [delDriver, setDelDriver] = useState('');
+  const [delError, setDelError] = useState<string | null>(null);
+  const [delSaveState, setDelSaveState] = useState<SaveButtonState>('idle');
+  const delLockRef = useRef(false);
+
+  const handleOpenCollect = (inv: SaleInvoice) => {
+    setCollectTarget(inv);
+    setCollectMethod('cash');
+    setCollectAmountInput(String(inv.remainingAmount));
+    setCollectNotes('');
+    setCollectError(null);
+    setCollectSaveState('idle');
+  };
+
+  const handleConfirmCollect = async () => {
+    if (!collectTarget || collectLockRef.current || typeof collectInvoicePayment !== 'function') return;
+    const parsed = parseFloat(collectAmountInput);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > collectTarget.remainingAmount) {
+      setCollectError(
+        `أدخل مبلغاً أكبر من صفر ولا يتجاوز المتبقي (${formatCurrency(collectTarget.remainingAmount)}).`
+      );
+      return;
+    }
+    collectLockRef.current = true;
+    setCollectSaveState('saving');
+    setCollectError(null);
+    const res = await collectInvoicePayment({
+      invoiceId: collectTarget.id,
+      amount: parsed,
+      method: collectMethod,
+      notes: collectNotes.trim() || undefined,
+    });
+    if (!res.ok) {
+      setCollectSaveState('idle');
+      collectLockRef.current = false;
+      setCollectError(res.error || 'تعذر تسجيل التحصيل.');
+      return;
+    }
+    setCollectSaveState('saved');
+    setReturnSuccess(`تم تحصيل ${formatCurrency(parsed)} من الفاتورة ${collectTarget.invoiceNumber}.`);
+    setTimeout(() => {
+      setCollectSaveState('idle');
+      collectLockRef.current = false;
+      setCollectTarget(null);
+    }, 300);
+  };
+
+  const handleOpenCreateDelivery = (inv: SaleInvoice) => {
+    const existingCust = inv.customerId ? customers.find((c) => c.id === inv.customerId) : null;
+    setCreateDeliveryInvoice(inv);
+    setDelName(existingCust?.name || (inv.customerName !== 'عميل نقدي' ? inv.customerName : ''));
+    setDelPhone(existingCust?.phone || '');
+    setDelAddress('');
+    setDelNotes('');
+    setDelPaymentMode(inv.remainingAmount > 0 ? 'on_delivery' : 'now');
+    setDelDriver('');
+    setDelError(null);
+    setDelSaveState('idle');
+  };
+
+  const handleConfirmCreateDelivery = async () => {
+    if (!createDeliveryInvoice || delLockRef.current || typeof createDeliveryOrder !== 'function') return;
+    const check = validateDeliveryOrderInput({
+      name: delName,
+      phone: delPhone,
+      address: delAddress,
+      paymentMode: delPaymentMode,
+    });
+    if (!check.ok || !check.normalized) {
+      setDelError(check.error || 'بيانات طلب الدليفري غير صالحة.');
+      return;
+    }
+    delLockRef.current = true;
+    setDelSaveState('saving');
+    setDelError(null);
+
+    let customerId = createDeliveryInvoice.customerId || '';
+    if (!customerId) {
+      const existingCust = findDuplicatePhone(check.normalized.phone, customers);
+      if (existingCust) {
+        customerId = existingCust.id;
+      } else if (typeof addCustomer === 'function') {
+        const custRes = await addCustomer({
+          name: check.normalized.name,
+          phone: check.normalized.phone,
+          creditLimit: 0,
+          notes: check.normalized.address,
+        });
+        if (!custRes.ok || !custRes.customer) {
+          setDelSaveState('idle');
+          delLockRef.current = false;
+          setDelError(custRes.error || 'تعذر تسجيل عميل طلب الدليفري.');
+          return;
+        }
+        customerId = custRes.customer.id;
+      }
+    }
+
+    const res = await createDeliveryOrder({
+      invoiceId: createDeliveryInvoice.id,
+      customerId,
+      name: check.normalized.name,
+      phone: check.normalized.phone,
+      address: check.normalized.address,
+      notes: delNotes,
+      paymentMode: check.normalized.paymentMode,
+      driverName: delDriver,
+    });
+    if (!res.ok) {
+      setDelSaveState('idle');
+      delLockRef.current = false;
+      setDelError(res.error || 'تعذر إنشاء طلب الدليفري.');
+      return;
+    }
+    setDelSaveState('saved');
+    setReturnSuccess(`تم إنشاء طلب دليفري للفاتورة ${createDeliveryInvoice.invoiceNumber}.`);
+    setTimeout(() => {
+      setDelSaveState('idle');
+      delLockRef.current = false;
+      setCreateDeliveryInvoice(null);
+    }, 300);
+  };
 
   const getProductUnit = (productId: string) =>
     products.find((p) => p.id === productId)?.unit?.trim() || 'قطعة';
@@ -529,6 +688,14 @@ export default function SalesHistoryPage() {
                       </div>
                       <div className="flex flex-col items-end gap-1.5 shrink-0">
                         {getInvoiceStatusBadge(inv.status)}
+                        {deliveryByInvoiceId.has(inv.id) && (
+                          <>
+                            <Badge variant="info" className="text-[10px]">دليفري</Badge>
+                            {inv.remainingAmount > 0 && inv.status !== 'cancelled' && (
+                              <Badge variant="warning" className="text-[10px]">معلقة</Badge>
+                            )}
+                          </>
+                        )}
                         <Badge
                           variant={
                             inv.paymentMethod === 'cash'
@@ -593,6 +760,20 @@ export default function SalesHistoryPage() {
                     </div>
 
                     <div className="flex items-center justify-end gap-2">
+                      {deliveryByInvoiceId.has(inv.id) &&
+                        inv.remainingAmount > 0 &&
+                        inv.status !== 'cancelled' &&
+                        can('customers.collect_payment') && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            onClick={() => handleOpenCollect(inv)}
+                            className="text-xs gap-1"
+                          >
+                            <Banknote strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                            <span>تحصيل</span>
+                          </Button>
+                        )}
                       <Button
                         variant="outline"
                         size="sm"
@@ -641,7 +822,19 @@ export default function SalesHistoryPage() {
                           </p>
                         </td>
                         <td className="p-3 sm:p-4 font-bold text-ink-strong">{inv.customerName}</td>
-                        <td className="p-3 sm:p-4">{getInvoiceStatusBadge(inv.status)}</td>
+                        <td className="p-3 sm:p-4">
+                          <div className="flex flex-wrap items-center gap-1">
+                            {getInvoiceStatusBadge(inv.status)}
+                            {deliveryByInvoiceId.has(inv.id) && (
+                              <>
+                                <Badge variant="info" className="text-[10px]">دليفري</Badge>
+                                {inv.remainingAmount > 0 && inv.status !== 'cancelled' && (
+                                  <Badge variant="warning" className="text-[10px]">معلقة</Badge>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </td>
                         <td className="p-3 sm:p-4">
                           <Badge
                             variant={
@@ -698,6 +891,20 @@ export default function SalesHistoryPage() {
                         </td>
                         <td className="p-3 sm:p-4 text-center">
                           <div className="flex items-center justify-center gap-1.5">
+                            {deliveryByInvoiceId.has(inv.id) &&
+                              inv.remainingAmount > 0 &&
+                              inv.status !== 'cancelled' &&
+                              can('customers.collect_payment') && (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => handleOpenCollect(inv)}
+                                  className="text-xs gap-1"
+                                >
+                                  <Banknote strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                                  <span>تحصيل</span>
+                                </Button>
+                              )}
                             <Button
                               variant="outline"
                               size="sm"
@@ -899,8 +1106,42 @@ export default function SalesHistoryPage() {
               </div>
             )}
 
-            {(can('sales.edit') || can('sales.cancel')) && selectedInvoice.status !== 'cancelled' && (
+            {selectedInvoice.status !== 'cancelled' &&
+              (can('sales.edit') ||
+                can('sales.cancel') ||
+                (features?.delivery && can('pos.create') && !deliveryByInvoiceId.has(selectedInvoice.id)) ||
+                (deliveryByInvoiceId.has(selectedInvoice.id) &&
+                  selectedInvoice.remainingAmount > 0 &&
+                  can('customers.collect_payment'))) && (
               <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-divider">
+                {deliveryByInvoiceId.has(selectedInvoice.id) &&
+                  selectedInvoice.remainingAmount > 0 &&
+                  can('customers.collect_payment') && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => handleOpenCollect(selectedInvoice)}
+                      className="text-xs font-bold gap-1.5"
+                    >
+                      <Banknote strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                      <span>تحصيل</span>
+                    </Button>
+                  )}
+                {features?.delivery &&
+                  can('pos.create') &&
+                  !deliveryByInvoiceId.has(selectedInvoice.id) && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => handleOpenCreateDelivery(selectedInvoice)}
+                      className="text-xs font-bold gap-1.5"
+                    >
+                      <Bike strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                      <span>إنشاء طلب دليفري</span>
+                    </Button>
+                  )}
                 {can('sales.edit') && (
                   <Button
                     type="button"
@@ -927,6 +1168,229 @@ export default function SalesHistoryPage() {
                 )}
               </div>
             )}
+          </div>
+        </Dialog>
+      )}
+
+      {/* حوار تحصيل فاتورة دليفري */}
+      {collectTarget && (
+        <Dialog
+          isOpen={true}
+          onClose={() => {
+            if (collectSaveState !== 'saving') setCollectTarget(null);
+          }}
+          title={`تحصيل الفاتورة #${collectTarget.invoiceNumber}`}
+          maxWidth="sm"
+          isDirty={false}
+        >
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-surface-alt border border-line text-xs flex justify-between">
+              <span className="text-ink-muted">المتبقي على الفاتورة:</span>
+              <strong className="font-mono text-danger-text">
+                {formatCurrency(collectTarget.remainingAmount)}
+              </strong>
+            </div>
+            {collectError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-xs text-danger-text font-bold"
+              >
+                {collectError}
+              </div>
+            )}
+            <div>
+              <span className="text-xs font-bold text-ink block mb-1.5">طريقة التحصيل</span>
+              <div className="grid grid-cols-3 gap-2">
+                {(['cash', 'instapay', 'wallet'] as DeliveryCollectMethod[]).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setCollectMethod(m)}
+                    className={`h-9 rounded-xl text-xs font-bold border transition-colors ${
+                      collectMethod === m
+                        ? 'bg-primary border-primary text-primary-fg'
+                        : 'bg-surface border-line text-ink hover:bg-surface-alt'
+                    }`}
+                  >
+                    {DELIVERY_PAYMENT_METHOD_LABELS[m]}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label htmlFor="sales-collect-amount" className="text-xs font-bold text-ink block mb-1">
+                المبلغ المحصّل
+              </label>
+              <input
+                id="sales-collect-amount"
+                type="number"
+                step="0.01"
+                min="0.01"
+                value={collectAmountInput}
+                onChange={(e) => {
+                  setCollectError(null);
+                  setCollectAmountInput(e.target.value);
+                }}
+                className="w-full h-10 px-3 text-sm font-mono font-bold border border-line bg-surface text-ink-strong rounded-xl focus:outline-none focus:border-flame"
+              />
+            </div>
+            <div>
+              <label htmlFor="sales-collect-notes" className="text-xs font-bold text-ink block mb-1">
+                ملاحظات (اختياري)
+              </label>
+              <input
+                id="sales-collect-notes"
+                type="text"
+                value={collectNotes}
+                onChange={(e) => setCollectNotes(e.target.value)}
+                placeholder="مثال: تم التحصيل عن طريق المندوب"
+                className="w-full h-10 px-3 text-xs border border-line bg-surface text-ink-strong rounded-xl focus:outline-none focus:border-flame"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={collectSaveState === 'saving'}
+                onClick={() => setCollectTarget(null)}
+              >
+                رجوع
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                saveState={collectSaveState}
+                disabled={collectSaveState === 'saving'}
+                onClick={handleConfirmCollect}
+              >
+                تأكيد التحصيل
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {/* حوار إنشاء طلب دليفري لفاتورة قائمة */}
+      {createDeliveryInvoice && (
+        <Dialog
+          isOpen={true}
+          onClose={() => {
+            if (delSaveState !== 'saving') setCreateDeliveryInvoice(null);
+          }}
+          title={`إنشاء طلب دليفري — #${createDeliveryInvoice.invoiceNumber}`}
+          maxWidth="md"
+          isDirty={false}
+        >
+          <div className="space-y-3 text-xs">
+            {delError && (
+              <div
+                role="alert"
+                className="p-2.5 rounded-xl bg-danger-bg border border-danger-border text-xs text-danger-text font-bold"
+              >
+                {delError}
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="text-[11px] font-bold text-ink block mb-1">اسم العميل *</label>
+                <input
+                  type="text"
+                  value={delName}
+                  onChange={(e) => setDelName(e.target.value)}
+                  className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-ink block mb-1">رقم الهاتف *</label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={delPhone}
+                  onChange={(e) => setDelPhone(e.target.value)}
+                  placeholder="010xxxxxxxx"
+                  className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg font-mono focus:outline-none focus:border-flame"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-ink block mb-1">عنوان التوصيل *</label>
+              <input
+                type="text"
+                value={delAddress}
+                onChange={(e) => setDelAddress(e.target.value)}
+                className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <span className="text-[11px] font-bold text-ink block mb-1">الدفع</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setDelPaymentMode('now')}
+                    className={`h-9 rounded-lg text-[11px] font-bold border ${
+                      delPaymentMode === 'now'
+                        ? 'bg-primary border-primary text-primary-fg'
+                        : 'bg-surface border-line text-ink'
+                    }`}
+                  >
+                    دفع الآن
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDelPaymentMode('on_delivery')}
+                    className={`h-9 rounded-lg text-[11px] font-bold border ${
+                      delPaymentMode === 'on_delivery'
+                        ? 'bg-primary border-primary text-primary-fg'
+                        : 'bg-surface border-line text-ink'
+                    }`}
+                  >
+                    عند التسليم
+                  </button>
+                </div>
+              </div>
+              <div>
+                <label className="text-[11px] font-bold text-ink block mb-1">اسم المندوب (اختياري)</label>
+                <input
+                  type="text"
+                  value={delDriver}
+                  onChange={(e) => setDelDriver(e.target.value)}
+                  className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="text-[11px] font-bold text-ink block mb-1">ملاحظات (اختياري)</label>
+              <input
+                type="text"
+                value={delNotes}
+                onChange={(e) => setDelNotes(e.target.value)}
+                className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={delSaveState === 'saving'}
+                onClick={() => setCreateDeliveryInvoice(null)}
+              >
+                رجوع
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="sm"
+                saveState={delSaveState}
+                disabled={delSaveState === 'saving'}
+                onClick={handleConfirmCreateDelivery}
+              >
+                حفظ طلب الدليفري
+              </Button>
+            </div>
           </div>
         </Dialog>
       )}

@@ -1,0 +1,467 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
+
+const REPO_ROOT = path.resolve(__dirname, '../..');
+
+function readRepo(relPath) {
+  return fs.readFileSync(path.join(REPO_ROOT, relPath), 'utf8');
+}
+
+function createReactHarness() {
+  let states = [];
+  let stateIdx = 0;
+  let refs = [];
+  let refIdx = 0;
+  let memos = [];
+  let memoIdx = 0;
+  let currentComponent = null;
+  let currentProps = {};
+
+  const ReactMock = {
+    Fragment: Symbol.for('react.fragment'),
+    createElement(type, props, ...children) {
+      const flatChildren = [];
+      const pushChild = (c) => {
+        if (Array.isArray(c)) {
+          for (const item of c) pushChild(item);
+        } else if (c !== null && c !== undefined && c !== false && c !== true) {
+          flatChildren.push(c);
+        }
+      };
+      pushChild(children);
+      return {
+        $$typeof: 'mock.element',
+        type,
+        props: { ...(props || {}), children: flatChildren },
+      };
+    },
+    useState(initial) {
+      const idx = stateIdx++;
+      if (!(idx in states)) {
+        states[idx] = typeof initial === 'function' ? initial() : initial;
+      }
+      const setState = (updater) => {
+        const prev = states[idx];
+        states[idx] = typeof updater === 'function' ? updater(prev) : updater;
+      };
+      return [states[idx], setState];
+    },
+    useRef(initial) {
+      const idx = refIdx++;
+      if (!(idx in refs)) refs[idx] = { current: initial };
+      return refs[idx];
+    },
+    useMemo(factory) {
+      const idx = memoIdx++;
+      memos[idx] = factory();
+      return memos[idx];
+    },
+    useCallback(fn) {
+      return fn;
+    },
+    useEffect() {},
+  };
+
+  function expand(node) {
+    if (node === null || node === undefined || typeof node === 'boolean') return null;
+    if (typeof node === 'string' || typeof node === 'number') return String(node);
+    if (Array.isArray(node)) return node.map(expand).filter((x) => x !== null);
+    if (typeof node === 'object' && node.$$typeof === 'mock.element') {
+      if (typeof node.type === 'function') {
+        return expand(node.type(node.props));
+      }
+      const children = (node.props.children || []).map(expand).filter((x) => x !== null);
+      return { ...node, props: { ...node.props, children } };
+    }
+    return node;
+  }
+
+  function render(Component, props = {}) {
+    currentComponent = Component;
+    currentProps = props;
+    stateIdx = 0;
+    refIdx = 0;
+    memoIdx = 0;
+    return expand(Component(props));
+  }
+
+  function rerender(nextProps = currentProps) {
+    return render(currentComponent, nextProps);
+  }
+
+  return { ReactMock, render, rerender };
+}
+
+function getText(node) {
+  if (node === null || node === undefined) return '';
+  if (typeof node === 'string' || typeof node === 'number') return String(node);
+  if (Array.isArray(node)) return node.map(getText).join('');
+  if (typeof node === 'object' && node.props && node.props.children) {
+    return getText(node.props.children);
+  }
+  return '';
+}
+
+function findAll(node, predicate, out = []) {
+  if (!node || typeof node === 'string' || typeof node === 'number') return out;
+  if (Array.isArray(node)) {
+    for (const item of node) findAll(item, predicate, out);
+    return out;
+  }
+  if (typeof node === 'object' && node.$$typeof === 'mock.element') {
+    if (predicate(node)) out.push(node);
+    if (node.props && node.props.children) {
+      findAll(node.props.children, predicate, out);
+    }
+  }
+  return out;
+}
+
+function loadTsModule(relPath, extraMocks = {}) {
+  const fullPath = path.resolve(__dirname, '..', relPath);
+  const source = fs.readFileSync(fullPath, 'utf8');
+  const { outputText } = ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2020,
+      jsx: ts.JsxEmit.React,
+      esModuleInterop: true,
+    },
+    fileName: fullPath,
+  });
+
+  const mod = { exports: {} };
+  const customRequire = (req) => {
+    if (Object.prototype.hasOwnProperty.call(extraMocks, req)) {
+      return extraMocks[req];
+    }
+    if (req.startsWith('@/lib/')) {
+      const sub = req.replace(/^@\//, '');
+      const tsPath = path.resolve(__dirname, '..', `${sub}.ts`);
+      if (fs.existsSync(tsPath)) {
+        return loadTsModule(`${sub}.ts`, extraMocks);
+      }
+    }
+    if (req.startsWith('@/components/')) {
+      const sub = req.replace(/^@\//, '');
+      const tsxPath = path.resolve(__dirname, '..', `${sub}.tsx`);
+      if (fs.existsSync(tsxPath)) {
+        return loadTsModule(`${sub}.tsx`, extraMocks);
+      }
+    }
+    return require(req);
+  };
+
+  const fn = new Function('require', 'module', 'exports', outputText);
+  fn(customRequire, mod, mod.exports);
+  return mod.exports;
+}
+
+function createCommonMocks(ReactMock, shopState) {
+  const passthrough = (tag) => ({ children, ...rest }) =>
+    ReactMock.createElement(tag, rest, ...(children || []));
+
+  const iconProxy = new Proxy(
+    {},
+    {
+      get: (_target, prop) => {
+        if (prop === '__esModule') return true;
+        return () => ReactMock.createElement('svg', { 'data-icon': String(prop) });
+      },
+    }
+  );
+
+  return {
+    react: Object.assign({ default: ReactMock }, ReactMock),
+    'next/link': ({ href, children, ...rest }) =>
+      ReactMock.createElement('a', { href, ...rest }, ...(children || [])),
+    'next/dynamic': () => () => null,
+    'framer-motion': {
+      AnimatePresence: passthrough('div'),
+      m: { div: passthrough('div') },
+    },
+    'lucide-react': iconProxy,
+    '@/lib/store/shop-store': { useShop: () => shopState },
+    '@/components/ui/button': { Button: passthrough('button') },
+    '@/components/ui/input': { Input: (props) => ReactMock.createElement('input', props) },
+    '@/components/ui/card': {
+      Card: passthrough('div'),
+      CardHeader: passthrough('div'),
+      CardTitle: passthrough('h3'),
+      CardContent: passthrough('div'),
+    },
+    '@/components/ui/badge': { Badge: passthrough('span') },
+    '@/components/ui/dialog': {
+      Dialog: ({ isOpen, title, children }) =>
+        isOpen
+          ? ReactMock.createElement(
+              'div',
+              { 'data-dialog': 'open' },
+              ReactMock.createElement('h3', null, title),
+              ...(children || [])
+            )
+          : null,
+    },
+    '@/components/ui/skeleton': {
+      PosSkeleton: () => null,
+      TableSkeletonRows: () => null,
+    },
+    '@/components/motion/toast-provider': {
+      useToast: () => ({ successToast() {}, errorToast() {} }),
+    },
+    '@/lib/motion': { LIST_ITEM_TRANSITION: {} },
+    '@/lib/formatters': {
+      formatCurrency: (n) => `${Number(n || 0).toFixed(2)} ج.م`,
+      formatArabicDateTime: (d) => String(d),
+    },
+    '@/lib/timezone': { getShopTodayDateKey: () => '2026-12-29' },
+  };
+}
+
+test('G1) Migration 0028 تنشئ الجدولين والصلاحيتين والـ 3 RPCs دون المساس بـ online_orders أو paid_amount أو recompute_drawer_session_totals', () => {
+  const mig28 = readRepo('supabase/migrations/20261229_000028_delivery_module.sql');
+  assert.ok(mig28.includes('CREATE TABLE IF NOT EXISTS public.delivery_orders'));
+  assert.ok(mig28.includes('CREATE TABLE IF NOT EXISTS public.delivery_order_events'));
+  assert.ok(mig28.includes("'delivery.view'"));
+  assert.ok(mig28.includes("'delivery.update_status'"));
+  assert.ok(mig28.includes('CREATE OR REPLACE FUNCTION public.create_delivery_order('));
+  assert.ok(mig28.includes('CREATE OR REPLACE FUNCTION public.update_delivery_status('));
+  assert.ok(mig28.includes('CREATE OR REPLACE FUNCTION public.collect_invoice_payment('));
+
+  // عدم المساس بـ online_orders أو إعادة تعريف recompute_drawer_session_totals
+  const codeOnly = mig28
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('--'))
+    .join('\n');
+  assert.ok(
+    !/(ALTER|UPDATE|INSERT\s+INTO|DELETE\s+FROM|DROP)\s+(TABLE\s+)?(IF\s+EXISTS\s+)?(public\.)?online_orders\b/i.test(
+      codeOnly
+    ),
+    'ممنوع لمس جدول online_orders'
+  );
+  assert.ok(!/paid_amount/i.test(codeOnly), 'ممنوع تعديل أو لمس paid_amount');
+  assert.ok(
+    !/CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.recompute_drawer_session_totals/i.test(codeOnly),
+    'ممنوع إعادة تعريف recompute_drawer_session_totals'
+  );
+
+  // عدم تعديل 0026 أو 0027
+  const mig26 = readRepo('supabase/migrations/20261229_000026_cancel_sale_invoice.sql');
+  assert.ok(!mig26.includes('delivery_orders'));
+  const mig27 = readRepo('supabase/migrations/20261229_000027_invoice_edit_and_cancel_lock.sql');
+  assert.ok(!mig27.includes('delivery_orders'));
+});
+
+test('G2) collect_invoice_payment يسجل reference_id ويرفض الدفع الزائد أو الملغاة أو بدون عميل أو البطاقة', () => {
+  const mig28 = readRepo('supabase/migrations/20261229_000028_delivery_module.sql');
+  const startIdx = mig28.indexOf('CREATE OR REPLACE FUNCTION public.collect_invoice_payment(');
+  const endIdx = mig28.indexOf('REVOKE ALL ON FUNCTION public.collect_invoice_payment');
+  const fnSql = mig28.slice(startIdx, endIdx);
+
+  assert.ok(fnSql.includes('INSERT INTO public.customer_transactions'));
+  assert.ok(fnSql.includes('reference_id'));
+  assert.ok(fnSql.includes('p_invoice_id'));
+  assert.ok(!/paid_amount/i.test(fnSql), 'collect_invoice_payment لا يلمس paid_amount إطلاقاً');
+  assert.ok(fnSql.includes('الفاتورة غير مرتبطة بعميل، فمش ممكن تسجيل تحصيل عليها.'));
+  assert.ok(fnSql.includes('v_amount <= 0 OR v_amount > v_outstanding'));
+  assert.ok(fnSql.includes("p_method NOT IN ('cash', 'instapay', 'wallet')"));
+  assert.ok(fnSql.includes("v_invoice.status = 'cancelled'"));
+});
+
+test('G3) خريطة التحولات ترفض التخطي وترفض الإلغاء بعد الخروج مع إلزام سبب 5 أحرف', () => {
+  const del = loadTsModule('lib/delivery.ts');
+
+  assert.strictEqual(del.validateDeliveryTransition('received', 'ready').ok, true);
+  assert.strictEqual(del.validateDeliveryTransition('ready', 'dispatched').ok, true);
+  assert.strictEqual(del.validateDeliveryTransition('dispatched', 'delivered').ok, true);
+
+  // رفض التخطي
+  assert.strictEqual(del.validateDeliveryTransition('received', 'dispatched').ok, false);
+  assert.strictEqual(del.validateDeliveryTransition('received', 'delivered').ok, false);
+  assert.strictEqual(del.validateDeliveryTransition('ready', 'delivered').ok, false);
+
+  // رفض الإلغاء بعد الخروج أو التسليم
+  assert.strictEqual(del.validateDeliveryTransition('dispatched', 'cancelled', 'سبب طويل جداً').ok, false);
+  assert.strictEqual(del.validateDeliveryTransition('delivered', 'cancelled', 'سبب طويل جداً').ok, false);
+
+  // الإلغاء من received أو ready يشترط سبب 5 أحرف
+  assert.strictEqual(del.validateDeliveryTransition('received', 'cancelled', 'لا').ok, false);
+  assert.strictEqual(del.validateDeliveryTransition('received', 'cancelled', 'العميل ألغى الطلب').ok, true);
+  assert.strictEqual(del.validateDeliveryTransition('ready', 'cancelled', 'تأخر المندوب').ok, true);
+
+  // التحقق من رقم الموبايل المصري والعنوان
+  assert.strictEqual(
+    del.validateDeliveryOrderInput({
+      name: 'محمد',
+      phone: '01012345678',
+      address: 'دمياط الجديدة، الحي الثاني',
+      paymentMode: 'on_delivery',
+    }).ok,
+    true
+  );
+  assert.strictEqual(
+    del.validateDeliveryOrderInput({
+      name: 'محمد',
+      phone: '01912345678',
+      address: 'دمياط الجديدة، الحي الثاني',
+      paymentMode: 'on_delivery',
+    }).ok,
+    false
+  );
+});
+
+test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delivery تعمل لمستخدم المطبخ بدون أي مبالغ، وتوجيه الدخول يشمل /delivery', async () => {
+  // أ) الصلاحيات وتوجيه الدخول
+  const rbac = loadTsModule('lib/rbac.ts');
+  assert.ok(rbac.ALL_PERMISSIONS.includes('delivery.view'));
+  assert.ok(rbac.ALL_PERMISSIONS.includes('delivery.update_status'));
+  assert.ok(rbac.DEFAULT_ROLE_PERMISSIONS.cashier.includes('delivery.view'));
+  assert.ok(rbac.DEFAULT_ROLE_PERMISSIONS.cashier.includes('delivery.update_status'));
+  assert.ok(!rbac.DEFAULT_ROLE_PERMISSIONS.accountant.includes('delivery.view'));
+  assert.strictEqual(rbac.getRequiredPermissionForRoute('/delivery'), 'delivery.view');
+  assert.strictEqual(
+    rbac.getDefaultHomeRoute({ 'delivery.view': true, 'delivery.update_status': true }),
+    '/delivery'
+  );
+
+  const loginSrc = readRepo('src/components/auth/login-client.tsx');
+  assert.ok(loginSrc.includes("{ href: '/delivery', key: 'delivery.view' }"));
+
+  // ب) صفحة /delivery لمستخدم مطبخ يملك delivery.view + delivery.update_status فقط
+  const statusCalls = [];
+  const hKitchen = createReactHarness();
+  const sampleDelivery = {
+    id: 'del-1',
+    invoiceId: 'inv-1',
+    customerId: 'cust-1',
+    customerName: 'عميل دليفري',
+    customerPhone: '01012345678',
+    customerAddress: 'شارع النيل عمارة 5',
+    notes: 'بدون شطة',
+    driverName: 'أحمد',
+    paymentMode: 'on_delivery',
+    status: 'received',
+    receivedAt: new Date(Date.now() - 25 * 60000).toISOString(),
+    createdAt: new Date(Date.now() - 25 * 60000).toISOString(),
+  };
+  const sampleInvoice = {
+    id: 'inv-1',
+    invoiceNumber: 'INV-2026-00099',
+    totalAmount: 250,
+    remainingAmount: 250,
+    status: 'completed',
+    items: [
+      { id: 'i1', productName: 'سمك بوري', preparationName: 'مشوي', quantity: 2 },
+    ],
+  };
+
+  const delMod = loadTsModule(
+    'app/delivery/page.tsx',
+    createCommonMocks(hKitchen.ReactMock, {
+      deliveryOrders: [sampleDelivery],
+      salesInvoices: [sampleInvoice],
+      features: { preparations: true, returns: false, delivery: true },
+      updateDeliveryStatus: async (id, st, note) => {
+        statusCalls.push({ id, st, note });
+        return { ok: true };
+      },
+      collectInvoicePayment: async () => ({ ok: false }),
+      can: (k) => k === 'delivery.view' || k === 'delivery.update_status',
+      isInitialLoading: false,
+    })
+  );
+
+  const kitchenTree = hKitchen.render(delMod.default);
+  const kitchenText = getText(kitchenTree);
+  assert.ok(kitchenText.includes('INV-2026-00099'));
+  assert.ok(kitchenText.includes('سمك بوري (مشوي)'));
+  assert.ok(kitchenText.includes('متأخر'), 'يجب إظهار تحذير التأخير بعد 20 دقيقة');
+  assert.ok(kitchenText.includes('تم التجهيز'));
+  assert.ok(!kitchenText.includes('250.00 ج.م'), 'مستخدم المطبخ لا يجب أن يرى أي مبالغ');
+  assert.ok(!kitchenText.includes('تحصيل'), 'مستخدم المطبخ لا يجب أن يرى زر تحصيل');
+
+  const readyBtn = findAll(kitchenTree, (el) => el.type === 'button' && getText(el).trim() === 'تم التجهيز')[0];
+  assert.ok(readyBtn, 'يجب العثور على زر تم التجهيز في بطاقة الطلب');
+  await readyBtn.props.onClick();
+  assert.deepStrictEqual(statusCalls, [{ id: 'del-1', st: 'ready', note: undefined }]);
+
+  // ج) الكاشير يعرض التبديل ويستدعي createDeliveryOrder بعد حفظ الفاتورة
+  const createdSales = [];
+  const createdDeliveries = [];
+  const hPos = createReactHarness();
+  const posMod = loadTsModule(
+    'app/sales/new/page.tsx',
+    createCommonMocks(hPos.ReactMock, {
+      products: [
+        {
+          id: 'p1',
+          name: 'سمك بلطي',
+          barcode: '123',
+          categoryId: null,
+          category: 'أسماك',
+          preparationIds: [],
+          costPrice: 50,
+          extraCost: 0,
+          salePrice: 100,
+          openingStock: 10,
+          currentStock: 10,
+          minStockAlert: 1,
+          unit: 'كيلو',
+          createdAt: '',
+        },
+      ],
+      categories: [],
+      features: { preparations: true, returns: false, delivery: true },
+      getProductPreparations: () => [],
+      customers: [{ id: 'cust-existing', name: 'محمود', phone: '01099998888', currentBalance: 0 }],
+      shopName: 'السطوحي',
+      shopTimezone: 'Africa/Cairo',
+      isDateLocked: () => ({ locked: false }),
+      createSaleInvoice: async (p) => {
+        createdSales.push(p);
+        return { ok: true, invoice: { id: 'inv-del-1', invoiceNumber: 'INV-1', items: [] } };
+      },
+      createDeliveryOrder: async (d) => {
+        createdDeliveries.push(d);
+        return { ok: true, deliveryId: 'del-new-1' };
+      },
+      activeDrawer: { id: 'd1', status: 'open', openedAt: '2026-12-29T08:00:00Z' },
+      drawerSessions: [],
+      reopenDrawerSession: async () => ({ ok: true }),
+      addCustomer: async () => ({ ok: false }),
+      can: () => true,
+      isInitialLoading: false,
+    })
+  );
+
+  let posTree = hPos.render(posMod.default);
+  assert.ok(getText(posTree).includes('استلام من الفرع'));
+  const deliveryToggle = findAll(posTree, (el) => el.type === 'button' && getText(el).trim() === 'دليفري')[0];
+  deliveryToggle.props.onClick();
+  posTree = hPos.rerender();
+
+  // تعبئة السلة وبيانات الدليفري
+  findAll(posTree, (el) => el.type === 'button' && getText(el).includes('سمك بلطي'))[0].props.onClick();
+  posTree = hPos.rerender();
+  findAll(posTree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-name')[0].props.onChange({ target: { value: 'محمود' } });
+  findAll(posTree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-phone')[0].props.onChange({ target: { value: '01099998888' } });
+  findAll(posTree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-address')[0].props.onChange({ target: { value: 'دمياط الجديدة، شارع 100' } });
+  posTree = hPos.rerender();
+
+  // فتح حوار التأكيد والتحقق من ظهور كلمة «دليفري»
+  findAll(posTree, (el) => el.type === 'button' && getText(el).includes('إتمام وحفظ الفاتورة'))[0].props.onClick();
+  posTree = hPos.rerender();
+  const dialog = findAll(posTree, (el) => el.props['data-dialog'] === 'open')[0];
+  assert.ok(getText(dialog).includes('دليفري'), 'حوار التأكيد يجب أن يذكر نوع الطلب');
+
+  await findAll(dialog, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0].props.onClick();
+  assert.strictEqual(createdSales.length, 1);
+  assert.strictEqual(createdSales[0].paymentMethod, 'credit');
+  assert.strictEqual(createdSales[0].paidAmount, 0);
+  assert.strictEqual(createdDeliveries.length, 1);
+  assert.strictEqual(createdDeliveries[0].invoiceId, 'inv-del-1');
+  assert.strictEqual(createdDeliveries[0].customerId, 'cust-existing');
+});

@@ -46,6 +46,22 @@ import {
   type ShopOwner,
 } from '@/lib/owners';
 import {
+  validateDeliveryOrderInput,
+  validateDeliveryTransition,
+  type DeliveryOrder,
+  type DeliveryOrderEvent,
+  type DeliveryStatus,
+  type DeliveryPaymentMode,
+  type DeliveryCollectMethod,
+} from '@/lib/delivery';
+export type {
+  DeliveryOrder,
+  DeliveryOrderEvent,
+  DeliveryStatus,
+  DeliveryPaymentMode,
+  DeliveryCollectMethod,
+};
+import {
   DEFAULT_SHOP_TIMEZONE,
   getShopCurrentMonthKey,
   getShopTodayDateKey,
@@ -506,6 +522,8 @@ interface ShopContextType {
   auditLogs: AuditLog[];
   onlineOrders: OnlineOrder[];
   newOnlineOrdersCount: number;
+  deliveryOrders: DeliveryOrder[];
+  deliveryOrderEvents: DeliveryOrderEvent[];
   stockMovements: StockMovement[];
   employees: Employee[];
   employeeTransactions: EmployeeTransaction[];
@@ -630,6 +648,30 @@ interface ShopContextType {
     reason: string,
     lines: EditSaleInvoiceLineInput[]
   ) => Promise<ActionResult & { overpaidAmount?: number }>;
+
+  createDeliveryOrder: (input: {
+    invoiceId: string;
+    customerId: string;
+    name: string;
+    phone: string;
+    address: string;
+    notes?: string;
+    paymentMode: DeliveryPaymentMode;
+    driverName?: string;
+  }) => Promise<ActionResult & { deliveryId?: string }>;
+
+  updateDeliveryStatus: (
+    deliveryId: string,
+    status: DeliveryStatus,
+    note?: string
+  ) => Promise<ActionResult>;
+
+  collectInvoicePayment: (input: {
+    invoiceId: string;
+    amount: number;
+    method: DeliveryCollectMethod;
+    notes?: string;
+  }) => Promise<ActionResult>;
 
   createPurchaseInvoice: (data: {
     supplierId?: string | null;
@@ -1699,6 +1741,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [drawerSessions, setDrawerSessions] = useState<DrawerSession[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [onlineOrders, setOnlineOrders] = useState<OnlineOrder[]>([]);
+  const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrder[]>([]);
+  const [deliveryOrderEvents, setDeliveryOrderEvents] = useState<DeliveryOrderEvent[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeTransactions, setEmployeeTransactions] = useState<EmployeeTransaction[]>([]);
@@ -1748,6 +1792,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setDrawerSessions([]);
     setAuditLogs([]);
     setOnlineOrders([]);
+    setDeliveryOrders([]);
+    setDeliveryOrderEvents([]);
     setStockMovements([]);
     setEmployees([]);
     setEmployeeTransactions([]);
@@ -1828,6 +1874,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setDrawerSessions(p.drawerSessions);
       setAuditLogs(p.auditLogs);
       setOnlineOrders(p.onlineOrders || []);
+      setDeliveryOrders(p.deliveryOrders || []);
+      setDeliveryOrderEvents(p.deliveryOrderEvents || []);
       setStockMovements(p.stockMovements || []);
       setEmployees(p.employees || []);
       setEmployeeTransactions(p.employeeTransactions || []);
@@ -2296,6 +2344,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           setShopOwners(defaultShopOwners);
           setOnlineOrders(defaultOnlineOrders);
           setDrawerSessions([defaultDrawer]);
+          setDeliveryOrders([]);
+          setDeliveryOrderEvents([]);
           setStockMovements(defaultStockMovements);
           setEmployees(defaultEmployees);
           setEmployeeTransactions(defaultEmployeeTransactions);
@@ -2327,6 +2377,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         setSalesInvoices(defaultSalesInvoices);
         setExpenses(defaultExpenses);
         setOnlineOrders(defaultOnlineOrders);
+        setDeliveryOrders([]);
+        setDeliveryOrderEvents([]);
         setStockMovements(defaultStockMovements);
         setEmployees(defaultEmployees);
         setEmployeeTransactions(defaultEmployeeTransactions);
@@ -5589,6 +5641,308 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       `تم تعديل الفاتورة ${invoice.invoiceNumber} بنجاح`
     );
     return res.ok ? { ok: true, overpaidAmount: overpaidFromServer } : res;
+  };
+
+  // 5d. طلبات الدليفري للمطاعم وتحصيل الفواتير المعلقة
+  const createDeliveryOrder = async (input: {
+    invoiceId: string;
+    customerId: string;
+    name: string;
+    phone: string;
+    address: string;
+    notes?: string;
+    paymentMode: DeliveryPaymentMode;
+    driverName?: string;
+  }): Promise<ActionResult & { deliveryId?: string }> => {
+    if (!features.delivery) {
+      return { ok: false, error: 'الدليفري غير مفعّل لنوع نشاط هذا المحل.' };
+    }
+    const denied = denyIfUnauthorized('pos.create');
+    if (denied) return denied;
+
+    const validated = validateDeliveryOrderInput({
+      name: input.name,
+      phone: input.phone,
+      address: input.address,
+      paymentMode: input.paymentMode,
+    });
+    if (!validated.ok || !validated.normalized) {
+      return { ok: false, error: validated.error || 'بيانات طلب الدليفري غير صالحة.' };
+    }
+
+    const invoice = salesInvoices.find((inv) => inv.id === input.invoiceId && !inv.deletedAt);
+    if (!invoice) {
+      return { ok: false, error: 'الفاتورة غير موجودة.' };
+    }
+    if (invoice.status === 'cancelled') {
+      return { ok: false, error: 'لا يمكن إنشاء طلب دليفري لفاتورة ملغاة.' };
+    }
+    if (deliveryOrders.some((d) => d.invoiceId === input.invoiceId)) {
+      return { ok: false, error: 'يوجد طلب دليفري مسجل لهذه الفاتورة بالفعل.' };
+    }
+
+    const norm = validated.normalized;
+    const notes = (input.notes || '').trim();
+    const driverName = (input.driverName || '').trim();
+
+    if (!supabase) {
+      const deliveryId = generateUuid();
+      const nowIso = new Date().toISOString();
+      const newOrder: DeliveryOrder = {
+        id: deliveryId,
+        invoiceId: input.invoiceId,
+        customerId: input.customerId,
+        customerName: norm.name,
+        customerPhone: norm.phone,
+        customerAddress: norm.address,
+        notes,
+        driverName,
+        paymentMode: norm.paymentMode,
+        status: 'received',
+        receivedAt: nowIso,
+        createdBy: userId || null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      setDeliveryOrders((prev) => [...prev, newOrder]);
+      setDeliveryOrderEvents((prev) => [
+        ...prev,
+        {
+          id: generateUuid(),
+          deliveryId,
+          fromStatus: null,
+          toStatus: 'received',
+          note: notes || null,
+          changedBy: userId || null,
+          createdAt: nowIso,
+        },
+      ]);
+      pushLocalAudit(
+        'CREATE',
+        'delivery_orders',
+        `إنشاء طلب دليفري للفاتورة #${invoice.invoiceNumber} — العميل: ${norm.name}`
+      );
+      successToast('تم إنشاء طلب الدليفري بنجاح');
+      return { ok: true, deliveryId };
+    }
+
+    let createdId: string | undefined;
+    const res = await runSupabaseWrite(
+      'إنشاء طلب دليفري',
+      async (sb) => {
+        const rpcRes = await sb.rpc('create_delivery_order', {
+          p_invoice_id: input.invoiceId,
+          p_customer_id: input.customerId,
+          p_name: norm.name,
+          p_phone: norm.phone,
+          p_address: norm.address,
+          p_notes: notes || null,
+          p_payment_mode: norm.paymentMode,
+          p_driver_name: driverName || null,
+        });
+        if (rpcRes.error) {
+          const code = rpcRes.error.code || '';
+          const rawMsg = rpcRes.error.message || '';
+          if (
+            code === 'PGRST202' ||
+            code === '42883' ||
+            /create_delivery_order|could not find the function/i.test(rawMsg)
+          ) {
+            throw new Error(
+              'تعذر إنشاء طلب الدليفري لأن تحديث قاعدة البيانات (Migration 0028) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+            );
+          }
+        }
+        const data = assertSupabaseOk(rpcRes, 'إنشاء طلب دليفري') as {
+          delivery_id?: string;
+        } | null;
+        createdId = data?.delivery_id;
+      },
+      'تم إنشاء طلب الدليفري بنجاح'
+    );
+    return res.ok ? { ok: true, deliveryId: createdId } : res;
+  };
+
+  const updateDeliveryStatus = async (
+    deliveryId: string,
+    status: DeliveryStatus,
+    note?: string
+  ): Promise<ActionResult> => {
+    if (!features.delivery) {
+      return { ok: false, error: 'الدليفري غير مفعّل لنوع نشاط هذا المحل.' };
+    }
+    const denied = denyIfUnauthorized('delivery.update_status');
+    if (denied) return denied;
+
+    const target = deliveryOrders.find((d) => d.id === deliveryId);
+    if (!target) {
+      return { ok: false, error: 'طلب الدليفري غير موجود.' };
+    }
+    const check = validateDeliveryTransition(target.status, status, note);
+    if (!check.ok) {
+      return { ok: false, error: check.error };
+    }
+
+    const trimmedNote = (note || '').trim();
+    if (!supabase) {
+      const nowIso = new Date().toISOString();
+      setDeliveryOrders((prev) =>
+        prev.map((d) =>
+          d.id === deliveryId
+            ? {
+                ...d,
+                status,
+                readyAt: status === 'ready' ? nowIso : d.readyAt,
+                dispatchedAt: status === 'dispatched' ? nowIso : d.dispatchedAt,
+                deliveredAt: status === 'delivered' ? nowIso : d.deliveredAt,
+                cancelledAt: status === 'cancelled' ? nowIso : d.cancelledAt,
+                cancelledReason: status === 'cancelled' ? trimmedNote : d.cancelledReason,
+                updatedAt: nowIso,
+              }
+            : d
+        )
+      );
+      setDeliveryOrderEvents((prev) => [
+        ...prev,
+        {
+          id: generateUuid(),
+          deliveryId,
+          fromStatus: target.status,
+          toStatus: status,
+          note: trimmedNote || null,
+          changedBy: userId || null,
+          createdAt: nowIso,
+        },
+      ]);
+      pushLocalAudit(
+        'UPDATE_STATUS',
+        'delivery_orders',
+        `تحديث حالة طلب الدليفري إلى ${status}${trimmedNote ? ` (${trimmedNote})` : ''}`
+      );
+      successToast('تم تحديث حالة طلب الدليفري');
+      return { ok: true };
+    }
+
+    return runSupabaseWrite(
+      'تحديث حالة طلب الدليفري',
+      async (sb) => {
+        const rpcRes = await sb.rpc('update_delivery_status', {
+          p_delivery_id: deliveryId,
+          p_status: status,
+          p_note: trimmedNote || null,
+        });
+        if (rpcRes.error) {
+          const code = rpcRes.error.code || '';
+          const rawMsg = rpcRes.error.message || '';
+          if (
+            code === 'PGRST202' ||
+            code === '42883' ||
+            /update_delivery_status|could not find the function/i.test(rawMsg)
+          ) {
+            throw new Error(
+              'تعذر تحديث حالة طلب الدليفري لأن تحديث قاعدة البيانات (Migration 0028) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+            );
+          }
+        }
+        assertSupabaseOk(rpcRes, 'تحديث حالة طلب الدليفري');
+      },
+      'تم تحديث حالة طلب الدليفري بنجاح'
+    );
+  };
+
+  const collectInvoicePayment = async (input: {
+    invoiceId: string;
+    amount: number;
+    method: DeliveryCollectMethod;
+    notes?: string;
+  }): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('customers.collect_payment');
+    if (denied) return denied;
+
+    const invoice = salesInvoices.find((inv) => inv.id === input.invoiceId && !inv.deletedAt);
+    if (!invoice) {
+      return { ok: false, error: 'الفاتورة غير موجودة.' };
+    }
+    if (invoice.status === 'cancelled') {
+      return { ok: false, error: 'لا يمكن تسجيل تحصيل على فاتورة ملغاة.' };
+    }
+    if (!invoice.customerId) {
+      return { ok: false, error: 'الفاتورة غير مرتبطة بعميل، فمش ممكن تسجيل تحصيل عليها.' };
+    }
+    const amt = Number(Number(input.amount).toFixed(2));
+    if (!Number.isFinite(amt) || amt <= 0 || amt > invoice.remainingAmount) {
+      return {
+        ok: false,
+        error: `مبلغ التحصيل يجب أن يكون أكبر من صفر وألا يتجاوز المتبقي على الفاتورة (${invoice.remainingAmount.toFixed(2)} ج.م).`,
+      };
+    }
+    if (input.method !== 'cash' && input.method !== 'instapay' && input.method !== 'wallet') {
+      return { ok: false, error: 'طريقة الدفع غير مدعومة. المسموح: كاش، إنستاباي، محفظة فقط.' };
+    }
+
+    const activeDrawerId = activeDrawer?.id || null;
+    const trimmedNotes = (input.notes || '').trim();
+
+    if (!supabase) {
+      const nextRemaining = Number(Math.max(0, invoice.remainingAmount - amt).toFixed(2));
+      setSalesInvoices((prev) =>
+        prev.map((inv) =>
+          inv.id === invoice.id ? { ...inv, remainingAmount: nextRemaining } : inv
+        )
+      );
+      setCustomers((prev) =>
+        prev.map((c) =>
+          c.id === invoice.customerId
+            ? { ...c, currentBalance: Number(Math.max(0, c.currentBalance - amt).toFixed(2)) }
+            : c
+        )
+      );
+      setCustomerPayments((prev) => [
+        {
+          id: generateUuid(),
+          customerId: invoice.customerId,
+          amount: amt,
+          paymentMethod: input.method,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev,
+      ]);
+      pushLocalAudit(
+        'COLLECT',
+        'sales_invoices',
+        `تحصيل ${amt} ج.م (${input.method}) على فاتورة #${invoice.invoiceNumber} — المتبقي: ${nextRemaining} ج.م`
+      );
+      successToast(`تم تحصيل ${amt.toFixed(2)} ج.م بنجاح`);
+      return { ok: true };
+    }
+
+    return runSupabaseWrite(
+      'تحصيل فاتورة دليفري',
+      async (sb) => {
+        const rpcRes = await sb.rpc('collect_invoice_payment', {
+          p_invoice_id: input.invoiceId,
+          p_amount: amt,
+          p_method: input.method,
+          p_notes: trimmedNotes || null,
+          p_drawer_session_id: activeDrawerId,
+        });
+        if (rpcRes.error) {
+          const code = rpcRes.error.code || '';
+          const rawMsg = rpcRes.error.message || '';
+          if (
+            code === 'PGRST202' ||
+            code === '42883' ||
+            /collect_invoice_payment|could not find the function/i.test(rawMsg)
+          ) {
+            throw new Error(
+              'تعذر تسجيل التحصيل لأن تحديث قاعدة البيانات (Migration 0028) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+            );
+          }
+        }
+        assertSupabaseOk(rpcRes, 'تحصيل فاتورة دليفري');
+      },
+      `تم تحصيل ${amt.toFixed(2)} ج.م من الفاتورة ${invoice.invoiceNumber} بنجاح`
+    );
   };
 
   // 6. فاتورة مشتريات وتوريد بضاعة
@@ -9297,6 +9651,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setOwnerWithdrawals([]);
     setPhysicalCounts([]);
     setDrawerSessions([defaultDrawer]);
+    setOnlineOrders([]);
+    setDeliveryOrders([]);
+    setDeliveryOrderEvents([]);
     setStockMovements(defaultStockMovements);
     setEmployees(defaultEmployees);
     setEmployeeTransactions(defaultEmployeeTransactions);
@@ -9362,6 +9719,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         auditLogs,
         onlineOrders,
         newOnlineOrdersCount,
+        deliveryOrders,
+        deliveryOrderEvents,
         stockMovements,
         employees: employees.filter((e) => !e.deletedAt),
         employeeTransactions,
@@ -9398,6 +9757,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         createSaleReturn,
         cancelSaleInvoice,
         editSaleInvoice,
+        createDeliveryOrder,
+        updateDeliveryStatus,
+        collectInvoicePayment,
         createPurchaseInvoice,
         addDamagedItem,
         addExpense,

@@ -232,11 +232,11 @@ test('1) حارس createSaleReturn يرفض المرتجع عند تعطيل fea
 
   const sidebarSrc = readRepo('src/components/layout/desktop-sidebar.tsx');
   assert.ok(sidebarSrc.includes("{ href: '/sales', label: 'سجل الفواتير'"));
-  assert.ok(sidebarSrc.includes('features = { preparations: false, returns: true }'));
+  assert.ok(sidebarSrc.includes('features = { preparations: false, returns: true, delivery: false }'));
   assert.ok(!sidebarSrc.includes('سجل الفواتير والمرتجع'));
 
   const mobileNavSrc = readRepo('src/components/layout/mobile-bottom-nav.tsx');
-  assert.ok(mobileNavSrc.includes('features = { preparations: false, returns: true }'));
+  assert.ok(mobileNavSrc.includes('features = { preparations: false, returns: true, delivery: false }'));
 });
 
 test('2) /sales يخفي المرتجع للمطعم ويبقي شارات الحالة التاريخية ويعرض اسم التجهيز فقط ويتيح إلغاء الفاتورة', async () => {

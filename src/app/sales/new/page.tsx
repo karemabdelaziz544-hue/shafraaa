@@ -31,6 +31,7 @@ import { LIST_ITEM_TRANSITION } from '@/lib/motion';
 import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
 import { getShopTodayDateKey } from '@/lib/timezone';
 import { findDuplicatePhone, validatePhone } from '@/lib/validation';
+import { validateDeliveryOrderInput, type DeliveryPaymentMode } from '@/lib/delivery';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 const BarcodeScannerModal = dynamic(
@@ -68,6 +69,7 @@ export default function NewSalePage() {
     shopTimezone,
     isDateLocked,
     createSaleInvoice,
+    createDeliveryOrder,
     activeDrawer,
     drawerSessions,
     reopenDrawerSession,
@@ -98,6 +100,13 @@ export default function NewSalePage() {
   const [addCustError, setAddCustError] = useState('');
   const [saleSaveState, setSaleSaveState] = useState<SaveButtonState>('idle');
   const [isConfirmSaleOpen, setIsConfirmSaleOpen] = useState(false);
+  const [orderMode, setOrderMode] = useState<'pickup' | 'delivery'>('pickup');
+  const [deliveryName, setDeliveryName] = useState('');
+  const [deliveryPhone, setDeliveryPhone] = useState('');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [deliveryNotes, setDeliveryNotes] = useState('');
+  const [deliveryPaymentMode, setDeliveryPaymentMode] = useState<DeliveryPaymentMode>('on_delivery');
+  const [deliveryDriverName, setDeliveryDriverName] = useState('');
   const [custSaveState, setCustSaveState] = useState<SaveButtonState>('idle');
   const saleLockRef = useRef(false);
   const custLockRef = useRef(false);
@@ -409,6 +418,24 @@ export default function NewSalePage() {
       return;
     }
 
+    if (features?.delivery && orderMode === 'delivery') {
+      const check = validateDeliveryOrderInput({
+        name: deliveryName,
+        phone: deliveryPhone,
+        address: deliveryAddress,
+        paymentMode: deliveryPaymentMode,
+      });
+      if (!check.ok) {
+        const msg = check.error || 'يرجى استكمال بيانات طلب الدليفري بشكل صحيح.';
+        setInvoiceWarning(msg);
+        errorToast(msg);
+        return;
+      }
+      setInvoiceWarning(null);
+      setIsConfirmSaleOpen(true);
+      return;
+    }
+
     if ((paymentMethod === 'credit' || remainingDebt > 0) && !selectedCustomerId) {
       const msg =
         'يجب اختيار عميل مسجل لإتمام البيع الآجل أو السداد الجزئي الذي يترك متبقي دين (لا يمكن تسجيل دين على «عميل نقدي»).';
@@ -425,8 +452,64 @@ export default function NewSalePage() {
 
     saleLockRef.current = true;
     setSaleSaveState('saving');
+
+    const isDeliveryOrder = Boolean(features?.delivery && orderMode === 'delivery');
+    let invoiceCustomerId: string | null = selectedCustomerId || null;
+    let invoicePaymentMethod = paymentMethod;
+    let invoicePaidAmount = actualPaidAmount;
+    let normalizedDelivery: {
+      name: string;
+      phone: string;
+      address: string;
+      paymentMode: DeliveryPaymentMode;
+    } | null = null;
+
+    if (isDeliveryOrder) {
+      const check = validateDeliveryOrderInput({
+        name: deliveryName,
+        phone: deliveryPhone,
+        address: deliveryAddress,
+        paymentMode: deliveryPaymentMode,
+      });
+      if (!check.ok || !check.normalized) {
+        const errMsg = check.error || 'بيانات طلب الدليفري غير صالحة.';
+        setSaleSaveState('idle');
+        saleLockRef.current = false;
+        setIsConfirmSaleOpen(false);
+        setInvoiceWarning(errMsg);
+        errorToast(errMsg);
+        return;
+      }
+      normalizedDelivery = check.normalized;
+
+      const existingCust = findDuplicatePhone(normalizedDelivery.phone, customers);
+      if (existingCust) {
+        invoiceCustomerId = existingCust.id;
+      } else {
+        const createdCust = await addCustomer({
+          name: normalizedDelivery.name,
+          phone: normalizedDelivery.phone,
+          creditLimit: 0,
+          notes: normalizedDelivery.address,
+        });
+        if (!createdCust.ok || !createdCust.customer) {
+          const errMsg = createdCust.error || 'تعذر تسجيل عميل طلب الدليفري.';
+          setSaleSaveState('idle');
+          saleLockRef.current = false;
+          setIsConfirmSaleOpen(false);
+          setInvoiceWarning(errMsg);
+          errorToast(errMsg);
+          return;
+        }
+        invoiceCustomerId = createdCust.customer.id;
+      }
+
+      invoicePaymentMethod = normalizedDelivery.paymentMode === 'now' ? 'cash' : 'credit';
+      invoicePaidAmount = normalizedDelivery.paymentMode === 'now' ? totalAmount : 0;
+    }
+
     const { ok, invoice, warning, error } = await createSaleInvoice({
-      customerId: selectedCustomerId || null,
+      customerId: invoiceCustomerId,
       items: cart.map((item) => ({
         productId: item.product.id,
         preparationId: item.preparation?.id ?? null,
@@ -435,8 +518,8 @@ export default function NewSalePage() {
         discount: canEditPriceOrDiscount ? item.discount : 0,
       })),
       overallDiscount: effectiveOverallDiscount,
-      paymentMethod,
-      paidAmount: actualPaidAmount,
+      paymentMethod: invoicePaymentMethod,
+      paidAmount: invoicePaidAmount,
     });
 
     if (!ok || !invoice) {
@@ -449,9 +532,31 @@ export default function NewSalePage() {
       return;
     }
 
+    let deliveryFailureMsg: string | null = null;
+    if (isDeliveryOrder && normalizedDelivery && invoiceCustomerId && typeof createDeliveryOrder === 'function') {
+      const deliveryRes = await createDeliveryOrder({
+        invoiceId: invoice.id,
+        customerId: invoiceCustomerId,
+        name: normalizedDelivery.name,
+        phone: normalizedDelivery.phone,
+        address: normalizedDelivery.address,
+        notes: deliveryNotes,
+        paymentMode: normalizedDelivery.paymentMode,
+        driverName: deliveryDriverName,
+      });
+      if (!deliveryRes.ok) {
+        deliveryFailureMsg = `تم حفظ الفاتورة #${invoice.invoiceNumber} ولكن تعذر إنشاء طلب الدليفري: ${
+          deliveryRes.error || 'خطأ غير معروف'
+        }. يمكنك إعادة المحاولة من صفحة سجل الفواتير.`;
+        errorToast(deliveryFailureMsg);
+      }
+    }
+
     setSaleSaveState('saved');
     setIsConfirmSaleOpen(false);
-    if (warning) {
+    if (deliveryFailureMsg) {
+      setInvoiceWarning(deliveryFailureMsg);
+    } else if (warning) {
       setInvoiceWarning(warning);
     } else {
       setInvoiceWarning(null);
@@ -466,6 +571,15 @@ export default function NewSalePage() {
     setActiveCategoryId(null);
     setScannedHint(null);
     setPendingPrepProduct(null);
+    if (isDeliveryOrder && !deliveryFailureMsg) {
+      setOrderMode('pickup');
+      setDeliveryName('');
+      setDeliveryPhone('');
+      setDeliveryAddress('');
+      setDeliveryNotes('');
+      setDeliveryPaymentMode('on_delivery');
+      setDeliveryDriverName('');
+    }
     setTimeout(() => {
       setSaleSaveState('idle');
       saleLockRef.current = false;
@@ -624,6 +738,138 @@ export default function NewSalePage() {
             </CardHeader>
 
             <CardContent className="p-4 space-y-4">
+              {/* نوع الطلب للمطاعم: استلام من الفرع / دليفري */}
+              {features?.delivery && (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-surface-alt border border-line">
+                    <button
+                      type="button"
+                      onClick={() => setOrderMode('pickup')}
+                      className={`h-9 rounded-lg text-xs font-bold transition-colors ${
+                        orderMode === 'pickup'
+                          ? 'bg-primary text-primary-fg'
+                          : 'text-ink hover:bg-surface'
+                      }`}
+                    >
+                      استلام من الفرع
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrderMode('delivery')}
+                      className={`h-9 rounded-lg text-xs font-bold transition-colors ${
+                        orderMode === 'delivery'
+                          ? 'bg-primary text-primary-fg'
+                          : 'text-ink hover:bg-surface'
+                      }`}
+                    >
+                      دليفري
+                    </button>
+                  </div>
+
+                  {orderMode === 'delivery' && (
+                    <div className="p-3 rounded-xl bg-surface-alt border border-line space-y-2.5 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <label htmlFor="pos-delivery-name" className="text-[11px] font-bold text-ink block mb-1">
+                            اسم العميل <span className="text-danger-text">*</span>
+                          </label>
+                          <input
+                            id="pos-delivery-name"
+                            type="text"
+                            value={deliveryName}
+                            onChange={(e) => setDeliveryName(e.target.value)}
+                            placeholder="اسم العميل"
+                            className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                          />
+                        </div>
+                        <div>
+                          <label htmlFor="pos-delivery-phone" className="text-[11px] font-bold text-ink block mb-1">
+                            رقم الهاتف <span className="text-danger-text">*</span>
+                          </label>
+                          <input
+                            id="pos-delivery-phone"
+                            type="tel"
+                            dir="ltr"
+                            value={deliveryPhone}
+                            onChange={(e) => setDeliveryPhone(e.target.value)}
+                            placeholder="010xxxxxxxx"
+                            className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg font-mono focus:outline-none focus:border-flame"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label htmlFor="pos-delivery-address" className="text-[11px] font-bold text-ink block mb-1">
+                          عنوان التوصيل <span className="text-danger-text">*</span>
+                        </label>
+                        <input
+                          id="pos-delivery-address"
+                          type="text"
+                          value={deliveryAddress}
+                          onChange={(e) => setDeliveryAddress(e.target.value)}
+                          placeholder="المنطقة، الشارع، رقم العمارة والشقة"
+                          className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <div>
+                          <span className="text-[11px] font-bold text-ink block mb-1">الدفع</span>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setDeliveryPaymentMode('now')}
+                              className={`h-9 rounded-lg text-[11px] font-bold border transition-colors ${
+                                deliveryPaymentMode === 'now'
+                                  ? 'bg-primary border-primary text-primary-fg'
+                                  : 'bg-surface border-line text-ink hover:bg-surface-alt'
+                              }`}
+                            >
+                              دفع الآن
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeliveryPaymentMode('on_delivery')}
+                              className={`h-9 rounded-lg text-[11px] font-bold border transition-colors ${
+                                deliveryPaymentMode === 'on_delivery'
+                                  ? 'bg-primary border-primary text-primary-fg'
+                                  : 'bg-surface border-line text-ink hover:bg-surface-alt'
+                              }`}
+                            >
+                              عند التسليم
+                            </button>
+                          </div>
+                        </div>
+                        <div>
+                          <label htmlFor="pos-delivery-driver" className="text-[11px] font-bold text-ink block mb-1">
+                            اسم المندوب (اختياري)
+                          </label>
+                          <input
+                            id="pos-delivery-driver"
+                            type="text"
+                            value={deliveryDriverName}
+                            onChange={(e) => setDeliveryDriverName(e.target.value)}
+                            placeholder="مثال: محمد"
+                            className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label htmlFor="pos-delivery-notes" className="text-[11px] font-bold text-ink block mb-1">
+                          ملاحظات التوصيل (اختياري)
+                        </label>
+                        <input
+                          id="pos-delivery-notes"
+                          type="text"
+                          value={deliveryNotes}
+                          onChange={(e) => setDeliveryNotes(e.target.value)}
+                          placeholder="مثال: رن الجرس مرتين"
+                          className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* اختيار العميل مع زر إضافة عميل سريعاً */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
@@ -1098,7 +1344,9 @@ export default function NewSalePage() {
       >
         <div className="space-y-4">
           <p className="text-sm font-bold text-ink-strong leading-relaxed">
-            هتفوّت فاتورة بـ {formatCurrency(totalAmount)} فيها {cart.length} صنف. متأكد؟
+            {features?.delivery
+              ? `هتفوّت فاتورة (${orderMode === 'delivery' ? 'دليفري' : 'استلام من الفرع'}) بـ ${formatCurrency(totalAmount)} فيها ${cart.length} صنف. متأكد؟`
+              : `هتفوّت فاتورة بـ ${formatCurrency(totalAmount)} فيها ${cart.length} صنف. متأكد؟`}
           </p>
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">
             <Button
