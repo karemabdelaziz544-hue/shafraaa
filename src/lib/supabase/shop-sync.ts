@@ -101,6 +101,7 @@ import {
 export interface LoadedShopPayload {
   shopId: string;
   shopName: string;
+  shopAddress: string;
   businessType: BusinessType;
   shopTimezone: string;
   closingVarianceThreshold: number;
@@ -202,6 +203,7 @@ export async function loadShopDataFromSupabase(
   const shopId = profile.shop_id as string;
   const shopRow = Array.isArray(profile.shops) ? profile.shops[0] : profile.shops;
   const shopName = (shopRow as { name?: string } | null)?.name || 'محل شفرة';
+  const shopAddress = ((shopRow as { address?: string | null } | null)?.address || '').trim();
   const businessType = normalizeBusinessType(
     (shopRow as { business_type?: string | null } | null)?.business_type
   );
@@ -1290,6 +1292,7 @@ export async function loadShopDataFromSupabase(
     payload: {
       shopId,
       shopName,
+      shopAddress,
       businessType,
       shopTimezone,
       closingVarianceThreshold,

@@ -358,10 +358,16 @@ test('1) الكاشير يقبل الكمية العشرية 0.75، إجمالي
   tree = harness.rerender();
   assert.ok(getText(tree).includes(expectedLineTotal), 'زر - يعيد الكمية إلى 0.75');
 
-  // حفظ الفاتورة والتحقق من وصول 0.75 و 300 إلى createSaleInvoice
+  // حفظ الفاتورة: الضغط الأول يفتح نافذة التأكيد دون الحفظ، ثم «تأكيد وإتمام البيع» يرسل 0.75 و 300 إلى createSaleInvoice
   const completeBtn = findAll(tree, (el) => el.type === 'button' && getText(el).includes('إتمام وحفظ الفاتورة'))[0];
   assert.ok(completeBtn, 'زر إتمام وحفظ الفاتورة يجب أن يكون موجوداً');
-  await completeBtn.props.onClick();
+  completeBtn.props.onClick();
+  tree = harness.rerender();
+
+  assert.strictEqual(createdSales.length, 0, 'لا يجب حفظ الفاتورة قبل التأكيد');
+  const confirmSaleBtn = findAll(tree, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0];
+  assert.ok(confirmSaleBtn, 'زر تأكيد وإتمام البيع يجب أن يظهر في نافذة التأكيد');
+  await confirmSaleBtn.props.onClick();
 
   assert.strictEqual(createdSales.length, 1);
   assert.strictEqual(createdSales[0].items[0].quantity, 0.75);

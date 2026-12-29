@@ -14,7 +14,8 @@ interface InvoicePrintViewProps {
 }
 
 export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }: InvoicePrintViewProps) {
-  const { shopName, ownerName } = useShop();
+  const { shopName, shopAddress = '' } = useShop();
+  const trimmedAddress = shopAddress.trim();
 
   const handlePrint = () => {
     window.print();
@@ -53,7 +54,9 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
         >
           <div className="text-center space-y-1 border-b border-dashed border-line pb-2">
             <h2 className="text-base font-black text-ink-strong">{shopName}</h2>
-            <p className="text-[11px] text-ink">إدارة التجزئة - المسؤول: {ownerName}</p>
+            {trimmedAddress ? (
+              <p className="text-[11px] text-ink">{trimmedAddress}</p>
+            ) : null}
             <p className="text-[10px] text-ink-muted">{formatArabicDateTime(invoice.createdAt)}</p>
             <p className="font-bold text-[11px] text-ink-strong" dir="ltr">
               #{invoice.invoiceNumber}
@@ -92,9 +95,6 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
                     {item.preparationName && (
                       <span className="block text-[9px] text-ink-muted truncate">
                         التجهيز: {item.preparationName}
-                        {item.preparationPrice && item.preparationPrice > 0
-                          ? ` (+${item.preparationPrice} ج.م)`
-                          : ''}
                       </span>
                     )}
                   </td>
@@ -136,7 +136,6 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
 
           <div className="text-center text-[10px] text-ink-muted pt-2 border-t border-dashed border-line">
             <p>شكرًا لتعاملكم مع {shopName}!</p>
-            <p>البضاعة المباعة ترد وتستبدل خلال 14 يومًا بالفاتورة</p>
           </div>
         </div>
       </div>

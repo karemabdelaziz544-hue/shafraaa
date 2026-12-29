@@ -97,6 +97,7 @@ export default function NewSalePage() {
   const [newCustPhone, setNewCustPhone] = useState('');
   const [addCustError, setAddCustError] = useState('');
   const [saleSaveState, setSaleSaveState] = useState<SaveButtonState>('idle');
+  const [isConfirmSaleOpen, setIsConfirmSaleOpen] = useState(false);
   const [custSaveState, setCustSaveState] = useState<SaveButtonState>('idle');
   const saleLockRef = useRef(false);
   const custLockRef = useRef(false);
@@ -381,7 +382,7 @@ export default function NewSalePage() {
       : totalAmount;
   const remainingDebt = Math.max(0, totalAmount - actualPaidAmount);
 
-  const handleCompleteSale = async () => {
+  const handleCompleteSale = () => {
     if (saleLockRef.current) return;
     if (todayLock.locked) {
       const msg =
@@ -416,6 +417,12 @@ export default function NewSalePage() {
       return;
     }
 
+    setIsConfirmSaleOpen(true);
+  };
+
+  const handleConfirmCompleteSale = async () => {
+    if (saleLockRef.current || cart.length === 0) return;
+
     saleLockRef.current = true;
     setSaleSaveState('saving');
     const { ok, invoice, warning, error } = await createSaleInvoice({
@@ -436,12 +443,14 @@ export default function NewSalePage() {
       const errMsg = error || warning || 'تعذر حفظ الفاتورة في قاعدة البيانات.';
       setSaleSaveState('idle');
       saleLockRef.current = false;
+      setIsConfirmSaleOpen(false);
       setInvoiceWarning(errMsg);
       errorToast(errMsg);
       return;
     }
 
     setSaleSaveState('saved');
+    setIsConfirmSaleOpen(false);
     if (warning) {
       setInvoiceWarning(warning);
     } else {
@@ -1076,6 +1085,44 @@ export default function NewSalePage() {
             </div>
           </div>
         )}
+      </Dialog>
+
+      <Dialog
+        isOpen={isConfirmSaleOpen}
+        onClose={() => {
+          if (saleSaveState !== 'saving') setIsConfirmSaleOpen(false);
+        }}
+        title="تأكيد إتمام الفاتورة"
+        maxWidth="sm"
+        isDirty={false}
+      >
+        <div className="space-y-4">
+          <p className="text-sm font-bold text-ink-strong leading-relaxed">
+            هتفوّت فاتورة بـ {formatCurrency(totalAmount)} فيها {cart.length} صنف. متأكد؟
+          </p>
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">
+            <Button
+              type="button"
+              variant="outline"
+              size="md"
+              disabled={saleSaveState === 'saving'}
+              onClick={() => setIsConfirmSaleOpen(false)}
+            >
+              رجوع
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="md"
+              saveState={saleSaveState}
+              savedText="تم حفظ الفاتورة"
+              disabled={saleSaveState === 'saving'}
+              onClick={handleConfirmCompleteSale}
+            >
+              تأكيد وإتمام البيع
+            </Button>
+          </div>
+        </div>
       </Dialog>
 
       <BarcodeScannerModal

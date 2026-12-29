@@ -56,10 +56,13 @@ test('1) كل BusinessType له مدخل في BUSINESS_FEATURES، والتجهي
     );
     const features = bt.getBusinessFeatures(key);
     assert.strictEqual(typeof features.preparations, 'boolean');
+    assert.strictEqual(typeof features.returns, 'boolean');
     if (key === 'restaurant') {
       assert.strictEqual(features.preparations, true);
+      assert.strictEqual(features.returns, false);
     } else {
       assert.strictEqual(features.preparations, false);
+      assert.strictEqual(features.returns, true);
     }
   }
 

@@ -17,6 +17,7 @@ export type PermissionKey =
   | 'sales.view'
   | 'sales.view_all'
   | 'sales.process_return'
+  | 'sales.cancel'
   | 'products.view'
   | 'products.create'
   | 'products.edit'
@@ -82,6 +83,7 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'sales.view', label: 'عرض سجل الفواتير والمرتجع', group: 'المبيعات والفواتير', description: 'عرض فواتير المبيعات (فواتيره فقط افتراضياً)' },
   { key: 'sales.view_all', label: 'عرض فواتير جميع المستخدمين', group: 'المبيعات والفواتير', description: 'الاطلاع على فواتير كافة البائعين بالمحل' },
   { key: 'sales.process_return', label: 'تنفيذ المرتجعات', group: 'المبيعات والفواتير', description: 'إرجاع أصناف من الفواتير السليمة أو التالفة' },
+  { key: 'sales.cancel', label: 'إلغاء فواتير المبيعات', group: 'المبيعات والفواتير', description: 'إلغاء فاتورة بيع كاملة وإرجاع أصنافها للمخزون وعكس أثرها على العميل والدرج' },
 
   // المنتجات
   { key: 'products.view', label: 'عرض صفحة المنتجات', group: 'المنتجات والباركود', description: 'الدخول لصفحة المنتجات والبحث وطباعة الاستيكر' },

@@ -40,6 +40,7 @@ export default function SettingsPage() {
   const {
     shopId,
     shopName,
+    shopAddress = '',
     businessType = DEFAULT_BUSINESS_TYPE,
     updateBusinessType,
     shopTimezone,
@@ -59,6 +60,7 @@ export default function SettingsPage() {
     closingVarianceThreshold,
     updateClosingVarianceThreshold,
     updateShopName,
+    updateShopAddress,
     shopOwners,
     ownerWithdrawals,
     addShopOwner,
@@ -77,6 +79,9 @@ export default function SettingsPage() {
   const [shopNameInput, setShopNameInput] = useState(shopName);
   const [isSavingShopName, setIsSavingShopName] = useState(false);
   const [shopNameMsg, setShopNameMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [shopAddressInput, setShopAddressInput] = useState(shopAddress);
+  const [isSavingShopAddress, setIsSavingShopAddress] = useState(false);
+  const [shopAddressMsg, setShopAddressMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [businessTypeInput, setBusinessTypeInput] = useState<BusinessType>(businessType);
   const [isSavingBusinessType, setIsSavingBusinessType] = useState(false);
   const [businessTypeMsg, setBusinessTypeMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -126,6 +131,41 @@ export default function SettingsPage() {
   useEffect(() => {
     setShopNameInput(shopName);
   }, [shopName]);
+
+  useEffect(() => {
+    setShopAddressInput(shopAddress);
+  }, [shopAddress]);
+
+  const handleSaveShopAddress = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = shopAddressInput.trim();
+    if (trimmed.length > 200) {
+      setShopAddressMsg({
+        ok: false,
+        text: 'يجب ألا يتجاوز عنوان المحل 200 حرف.',
+      });
+      return;
+    }
+    if (trimmed === shopAddress.trim()) {
+      setShopAddressMsg({
+        ok: true,
+        text: 'عنوان المحل مطابق للعنوان الحالي ولم يتغير.',
+      });
+      return;
+    }
+    setIsSavingShopAddress(true);
+    setShopAddressMsg(null);
+    const res = await updateShopAddress(trimmed);
+    setShopAddressMsg({
+      ok: res.ok,
+      text: res.ok
+        ? trimmed
+          ? 'تم تحديث عنوان المحل بنجاح وسيظهر في الإيصالات!'
+          : 'تم مسح عنوان المحل بنجاح ولن يظهر سطر فارغ في الإيصال.'
+        : res.error || 'تعذر حفظ عنوان المحل',
+    });
+    setIsSavingShopAddress(false);
+  };
 
   useEffect(() => {
     setBusinessTypeInput(businessType);
@@ -409,6 +449,45 @@ export default function SettingsPage() {
               )}
             </div>
             <div className="sm:col-span-2">
+              <span className="text-ink-muted block mb-1.5">عنوان المحل:</span>
+              {userRole === 'admin' ? (
+                <form onSubmit={handleSaveShopAddress} noValidate className="space-y-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      maxLength={200}
+                      value={shopAddressInput}
+                      onChange={(e) => setShopAddressInput(e.target.value)}
+                      placeholder="عنوان المحل (اختياري، يظهر أسفل اسم المحل في الإيصال)"
+                      aria-label="عنوان المحل"
+                      className="flex-1 h-10 px-3.5 rounded-xl border border-line bg-surface text-ink-strong text-sm font-bold focus:outline-none focus:border-flame focus:ring-2 focus:ring-flame/25"
+                    />
+                    <Button type="submit" variant="primary" size="md" isLoading={isSavingShopAddress}>
+                      حفظ عنوان المحل
+                    </Button>
+                  </div>
+                  {shopAddressMsg && (
+                    <div
+                      role={shopAddressMsg.ok ? 'status' : 'alert'}
+                      className={`p-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 ${shopAddressMsg.ok
+                        ? 'bg-success-bg border-success-border text-success'
+                        : 'bg-danger-bg border-danger-border text-danger-text'
+                        }`}
+                    >
+                      {shopAddressMsg.ok ? (
+                        <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{shopAddressMsg.text}</span>
+                    </div>
+                  )}
+                </form>
+              ) : (
+                <p className="font-bold text-base text-ink-strong">{shopAddress || '—'}</p>
+              )}
+            </div>
+            <div className="sm:col-span-2">
               <span className="text-ink-muted block mb-1.5">نوع النشاط:</span>
               {userRole === 'admin' ? (
                 <form onSubmit={handleSaveBusinessType} noValidate className="space-y-2">
@@ -435,11 +514,10 @@ export default function SettingsPage() {
                   {businessTypeMsg && (
                     <div
                       role={businessTypeMsg.ok ? 'status' : 'alert'}
-                      className={`p-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 ${
-                        businessTypeMsg.ok
-                          ? 'bg-success-bg border-success-border text-success'
-                          : 'bg-danger-bg border-danger-border text-danger-text'
-                      }`}
+                      className={`p-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 ${businessTypeMsg.ok
+                        ? 'bg-success-bg border-success-border text-success'
+                        : 'bg-danger-bg border-danger-border text-danger-text'
+                        }`}
                     >
                       {businessTypeMsg.ok ? (
                         <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />

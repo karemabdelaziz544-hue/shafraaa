@@ -423,6 +423,7 @@ interface ShopContextType {
   shopId: string | null;
   userId: string | null;
   shopName: string;
+  shopAddress: string;
   businessType: BusinessType;
   features: BusinessFeatures;
   shopTimezone: string;
@@ -438,6 +439,7 @@ interface ShopContextType {
   sessionTimeoutMinutes: number;
   updateSessionTimeout: (minutes: number) => Promise<ActionResult>;
   updateShopName: (newName: string) => Promise<ActionResult>;
+  updateShopAddress: (newAddress: string) => Promise<ActionResult>;
   updateBusinessType: (type: BusinessType) => Promise<ActionResult>;
   completeFastLogin: (payload: {
     user: { id: string; email?: string | null };
@@ -445,6 +447,7 @@ interface ShopContextType {
     bootstrap: {
       shopId: string;
       shopName: string;
+      shopAddress?: string;
       businessType?: BusinessType;
       ownerName: string;
       fullName: string;
@@ -611,6 +614,8 @@ interface ShopContextType {
     isSellable: boolean;
     reason: string;
   }) => Promise<ActionResult>;
+
+  cancelSaleInvoice: (invoiceId: string, reason: string) => Promise<ActionResult>;
 
   createPurchaseInvoice: (data: {
     supplierId?: string | null;
@@ -1630,6 +1635,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState<number>(120);
   const lastActivityRef = useRef<number>(Date.now());
   const [shopName, setShopName] = useState('محل شفرة');
+  const [shopAddress, setShopAddress] = useState('');
   const [businessType, setBusinessType] = useState<BusinessType>(DEFAULT_BUSINESS_TYPE);
   const features = useMemo(() => getBusinessFeatures(businessType), [businessType]);
   const [shopTimezone, setShopTimezone] = useState<string>(DEFAULT_SHOP_TIMEZONE);
@@ -1707,6 +1713,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const clearShopState = useCallback(() => {
     setShopId(null);
+    setShopAddress('');
     setBusinessType(DEFAULT_BUSINESS_TYPE);
     setCloudError(null);
     setSyncError(null);
@@ -1773,6 +1780,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     (p: NonNullable<Awaited<ReturnType<typeof loadShopDataFromSupabase>>['payload']>, email?: string | null) => {
       setShopId(p.shopId);
       setShopName(p.shopName);
+      setShopAddress((p.shopAddress || '').trim());
       setBusinessType(normalizeBusinessType(p.businessType));
       setShopTimezone(p.shopTimezone || DEFAULT_SHOP_TIMEZONE);
       setClosingVarianceThreshold(
@@ -1945,6 +1953,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       bootstrap: {
         shopId: string;
         shopName: string;
+        shopAddress?: string;
         businessType?: BusinessType;
         ownerName: string;
         fullName: string;
@@ -1960,6 +1969,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setUserEmail(user.email || null);
       setShopId(bootstrap.shopId);
       setShopName(bootstrap.shopName);
+      if (typeof bootstrap.shopAddress === 'string') {
+        setShopAddress(bootstrap.shopAddress.trim());
+      }
       setBusinessType(normalizeBusinessType(bootstrap.businessType));
       setOwnerName(bootstrap.ownerName);
       setCurrentUserName(bootstrap.fullName);
@@ -2031,6 +2043,54 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         return { ok: true };
       } catch {
         return { ok: false, error: 'تعذر الاتصال بالخادم لحفظ اسم المحل' };
+      }
+    },
+    [supabase, userRole, userId]
+  );
+
+  const updateShopAddress = useCallback(
+    async (newAddress: string): Promise<ActionResult> => {
+      const trimmed = newAddress.trim();
+      if (trimmed.length > 200) {
+        return { ok: false, error: 'يجب ألا يتجاوز عنوان المحل 200 حرف.' };
+      }
+
+      if (userRole !== 'admin') {
+        return { ok: false, error: 'تعديل عنوان المحل متاح لمدير النظام (Admin) فقط.' };
+      }
+
+      if (!supabase) {
+        setShopAddress(trimmed);
+        return { ok: true };
+      }
+
+      try {
+        const res = await fetch('/api/settings/shop', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ address: trimmed }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          return { ok: false, error: data.error || 'تعذر حفظ عنوان المحل' };
+        }
+        const savedAddress = typeof data.address === 'string' ? data.address : trimmed;
+        setShopAddress(savedAddress);
+        if (typeof window !== 'undefined' && userId) {
+          try {
+            const raw = sessionStorage.getItem(`shafra_snapshot_${userId}`);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              parsed.shopAddress = savedAddress;
+              sessionStorage.setItem(`shafra_snapshot_${userId}`, JSON.stringify(parsed));
+            }
+          } catch {
+            // ignore
+          }
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذر الاتصال بالخادم لحفظ عنوان المحل' };
       }
     },
     [supabase, userRole, userId]
@@ -4856,6 +4916,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('sales.process_return');
     if (denied) return denied;
+    if (!features.returns) {
+      return { ok: false, error: 'الاسترجاع غير مفعّل لنوع نشاط هذا المحل.' };
+    }
     const locked = denyIfDateLocked(getTodayDateKey(shopTimezone));
     if (locked) return locked;
 
@@ -5026,6 +5089,176 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
       }
     });
+  };
+
+  // 5b. إلغاء فاتورة بيع كاملة (ترفض إذا كان عليها مرتجع، وتعيد المخزون وتخفض دين العميل وتعيد حساب الدرج)
+  const cancelSaleInvoice = async (invoiceId: string, reason: string): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('sales.cancel');
+    if (denied) return denied;
+
+    const trimmedReason = (reason || '').trim();
+    if (trimmedReason.length < 10) {
+      return { ok: false, error: 'يرجى كتابة سبب واضح لإلغاء الفاتورة (10 أحرف على الأقل).' };
+    }
+
+    const invoice = salesInvoices.find((inv) => inv.id === invoiceId && !inv.deletedAt);
+    if (!invoice) {
+      return { ok: false, error: 'الفاتورة غير موجودة.' };
+    }
+    if (invoice.status === 'cancelled') {
+      return { ok: false, error: 'هذه الفاتورة ملغاة بالفعل.' };
+    }
+
+    const hasReturns =
+      salesReturns.some((r) => r.invoiceId === invoice.id) ||
+      invoice.items.some((it) => (it.returnedQuantity || 0) > 0);
+    if (hasReturns) {
+      return {
+        ok: false,
+        error:
+          'لا يمكن إلغاء فاتورة عليها مرتجع. لا توجد طريقة لعكس المرتجع في النظام، فصحّحها من سجل المرتجعات أو راجع الإدارة.',
+      };
+    }
+
+    if (!supabase) {
+      const nextSalesInvoices = salesInvoices.map((inv) =>
+        inv.id === invoice.id ? { ...inv, status: 'cancelled' as const } : inv
+      );
+      setSalesInvoices(nextSalesInvoices);
+
+      const qtyByProduct = new Map<string, { qty: number; unitCost: number }>();
+      for (const it of invoice.items) {
+        if (!it.productId || !it.quantity || it.quantity <= 0) continue;
+        const prev = qtyByProduct.get(it.productId);
+        if (prev) {
+          qtyByProduct.set(it.productId, {
+            qty: Number((prev.qty + it.quantity).toFixed(2)),
+            unitCost: it.unitCost,
+          });
+        } else {
+          qtyByProduct.set(it.productId, {
+            qty: Number(it.quantity.toFixed(2)),
+            unitCost: it.unitCost,
+          });
+        }
+      }
+
+      if (qtyByProduct.size > 0) {
+        const movementsToRecord: Array<{
+          productId: string;
+          movementType: 'return_in';
+          quantityDelta: number;
+          unitCost: number;
+          referenceType: 'sales_invoice';
+          referenceId: string;
+          balanceAfter: number;
+          note: string;
+        }> = [];
+        setProducts((prev) =>
+          prev.map((p) => {
+            const entry = qtyByProduct.get(p.id);
+            if (!entry) return p;
+            const nextStock = Number((p.currentStock + entry.qty).toFixed(2));
+            movementsToRecord.push({
+              productId: p.id,
+              movementType: 'return_in',
+              quantityDelta: entry.qty,
+              unitCost: entry.unitCost,
+              referenceType: 'sales_invoice',
+              referenceId: invoice.id,
+              balanceAfter: nextStock,
+              note: `إلغاء فاتورة #${invoice.invoiceNumber}: ${trimmedReason}`,
+            });
+            return { ...p, currentStock: nextStock };
+          })
+        );
+        if (movementsToRecord.length > 0) {
+          recordLocalStockMovements(movementsToRecord);
+        }
+      }
+
+      let customerReduction = 0;
+      if (invoice.customerId && invoice.remainingAmount > 0) {
+        const targetCust = customers.find((c) => c.id === invoice.customerId);
+        if (targetCust) {
+          customerReduction = Number(
+            Math.min(Math.max(0, targetCust.currentBalance), invoice.remainingAmount).toFixed(2)
+          );
+          const nextBalance = Number(
+            Math.max(0, targetCust.currentBalance - customerReduction).toFixed(2)
+          );
+          setCustomers((prev) =>
+            prev.map((c) =>
+              c.id === targetCust.id ? { ...c, currentBalance: nextBalance } : c
+            )
+          );
+        }
+      }
+
+      if (invoice.drawerSessionId) {
+        setDrawerSessions((prev) =>
+          prev.map((d) => {
+            if (d.id !== invoice.drawerSessionId) return d;
+            const totals = computeDrawerSessionTotals({
+              session: d,
+              salesInvoices: nextSalesInvoices.filter((s) => !s.deletedAt),
+              salesReturns,
+              customerPayments,
+              supplierPayments,
+              expenses: expenses.filter((e) => !e.deletedAt),
+              ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
+              employeeTransactions,
+            });
+            const diff =
+              typeof d.actualCash === 'number'
+                ? Number((d.actualCash - totals.expectedCash).toFixed(2))
+                : d.difference;
+            return {
+              ...d,
+              cashSales: totals.cashSales,
+              walletTotal: totals.walletTotal,
+              instapayTotal: totals.instapayTotal,
+              cashReturns: totals.cashReturns,
+              expectedCash: totals.expectedCash,
+              difference: diff,
+            };
+          })
+        );
+      }
+
+      pushLocalAudit(
+        'CANCEL',
+        'sales_invoices',
+        `إلغاء فاتورة بيع #${invoice.invoiceNumber} بقيمة ${invoice.totalAmount} ج.م — خصم عميل: ${customerReduction} ج.م — السبب: ${trimmedReason}`
+      );
+      successToast(`تم إلغاء الفاتورة ${invoice.invoiceNumber} بنجاح`);
+      return { ok: true };
+    }
+
+    return runSupabaseWrite(
+      'إلغاء فاتورة البيع',
+      async (sb) => {
+        const rpcRes = await sb.rpc('cancel_sale_invoice', {
+          p_invoice_id: invoiceId,
+          p_reason: trimmedReason,
+        });
+        if (rpcRes.error) {
+          const code = rpcRes.error.code || '';
+          const rawMsg = rpcRes.error.message || '';
+          if (
+            code === 'PGRST202' ||
+            code === '42883' ||
+            /cancel_sale_invoice|could not find the function/i.test(rawMsg)
+          ) {
+            throw new Error(
+              'تعذر إلغاء الفاتورة لأن تحديث قاعدة البيانات (Migration 0026) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+            );
+          }
+        }
+        assertSupabaseOk(rpcRes, 'إلغاء فاتورة البيع');
+      },
+      `تم إلغاء الفاتورة ${invoice.invoiceNumber} بنجاح`
+    );
   };
 
   // 6. فاتورة مشتريات وتوريد بضاعة
@@ -8717,6 +8950,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const resetToSampleData = () => {
     if (supabase) return;
+    setShopAddress('');
     setBusinessType(DEFAULT_BUSINESS_TYPE);
     setProducts(defaultProducts);
     setCategories(defaultCategories);
@@ -8745,6 +8979,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         shopId,
         userId,
         shopName,
+        shopAddress,
         businessType,
         features,
         shopTimezone,
@@ -8760,6 +8995,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         sessionTimeoutMinutes,
         updateSessionTimeout,
         updateShopName,
+        updateShopAddress,
         updateBusinessType,
         completeFastLogin,
         isSupabaseConfigured,
@@ -8830,6 +9066,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         addSupplierPayment,
         createSaleInvoice,
         createSaleReturn,
+        cancelSaleInvoice,
         createPurchaseInvoice,
         addDamagedItem,
         addExpense,

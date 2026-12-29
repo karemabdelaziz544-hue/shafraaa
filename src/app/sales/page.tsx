@@ -12,6 +12,7 @@ import {
   AlertCircle,
   History,
   CheckCircle2,
+  XCircle,
 } from 'lucide-react';
 import { useShop, SaleInvoice, SaleInvoiceItem } from '@/lib/store/shop-store';
 import {
@@ -47,7 +48,21 @@ function getInvoiceStatusBadge(status: SaleInvoice['status']) {
 }
 
 export default function SalesHistoryPage() {
-  const { products, salesInvoices, salesReturns, ownerName, shopName, liveExpectedCash, createSaleReturn, can, isInitialLoading } = useShop();
+  const {
+    products,
+    salesInvoices,
+    salesReturns,
+    ownerName,
+    shopName,
+    liveExpectedCash,
+    features = { preparations: false, returns: true },
+    createSaleReturn,
+    cancelSaleInvoice,
+    can,
+    isInitialLoading,
+  } = useShop();
+
+  const returnsEnabled = features?.returns !== false;
 
   const getProductUnit = (productId: string) =>
     products.find((p) => p.id === productId)?.unit?.trim() || 'قطعة';
@@ -91,9 +106,51 @@ export default function SalesHistoryPage() {
     refundMethod: 'cash' | 'wallet' | 'instapay' | 'credit';
   } | null>(null);
 
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelSaveState, setCancelSaveState] = useState<SaveButtonState>('idle');
+  const cancelLockRef = useRef(false);
+
   const selectedInvoice = selectedInvoiceId
     ? salesInvoices.find((inv) => inv.id === selectedInvoiceId) || null
     : null;
+
+  const trimmedCancelReason = cancelReason.trim();
+  const isCancelReasonValid = trimmedCancelReason.length >= 10;
+
+  const handleOpenCancel = () => {
+    setCancelReason('');
+    setCancelError(null);
+    setCancelSaveState('idle');
+    setIsCancelModalOpen(true);
+  };
+
+  const handleConfirmCancel = async () => {
+    if (!selectedInvoice || cancelLockRef.current) return;
+    if (!isCancelReasonValid) {
+      setCancelError('يرجى كتابة سبب واضح لإلغاء الفاتورة (10 أحرف على الأقل).');
+      return;
+    }
+    cancelLockRef.current = true;
+    setCancelSaveState('saving');
+    setCancelError(null);
+    const res = await cancelSaleInvoice(selectedInvoice.id, trimmedCancelReason);
+    if (!res.ok) {
+      setCancelSaveState('idle');
+      cancelLockRef.current = false;
+      setCancelError(res.error || 'تعذر إلغاء الفاتورة، يرجى المحاولة مرة أخرى.');
+      return;
+    }
+    setCancelSaveState('saved');
+    setReturnSuccess(`تم إلغاء الفاتورة ${selectedInvoice.invoiceNumber} بنجاح.`);
+    setTimeout(() => {
+      setCancelSaveState('idle');
+      cancelLockRef.current = false;
+      setIsCancelModalOpen(false);
+      setCancelReason('');
+    }, 350);
+  };
 
   const filteredInvoices = salesInvoices.filter((inv) => {
     if (!searchQuery.trim()) return true;
@@ -106,6 +163,7 @@ export default function SalesHistoryPage() {
   });
 
   const handleOpenReturn = (inv: SaleInvoice, item: SaleInvoiceItem) => {
+    if (!returnsEnabled) return;
     const lineState = calculateReturnableLineState(item.quantity, item.returnedQuantity || 0);
     setReturnError(null);
     setReturnItem({
@@ -212,10 +270,12 @@ export default function SalesHistoryPage() {
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-ink-strong flex items-center gap-2">
             <ScrollText strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-truffle dark:text-flame" />
-            <span>سجل فواتير المبيعات والمرتجع</span>
+            <span>{returnsEnabled ? 'سجل فواتير المبيعات والمرتجع' : 'سجل فواتير المبيعات'}</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            {shopName} • متابعة كاملة للفواتير، الكميات المرتجعة والمتبقية، وسجل المرتجعات
+            {returnsEnabled
+              ? `${shopName} • متابعة كاملة للفواتير، الكميات المرتجعة والمتبقية، وسجل المرتجعات`
+              : `${shopName} • متابعة كاملة للفواتير وتفاصيلها`}
           </p>
         </div>
 
@@ -358,7 +418,7 @@ export default function SalesHistoryPage() {
                         onClick={() => setSelectedInvoiceId(inv.id)}
                         className="text-xs font-bold"
                       >
-                        التفاصيل والمرتجع
+                        {returnsEnabled ? 'التفاصيل والمرتجع' : 'التفاصيل'}
                       </Button>
                     </div>
                   </div>
@@ -462,7 +522,7 @@ export default function SalesHistoryPage() {
                               onClick={() => setSelectedInvoiceId(inv.id)}
                               className="text-xs text-danger-text dark:text-flame font-bold"
                             >
-                              التفاصيل والمرتجع
+                              {returnsEnabled ? 'التفاصيل والمرتجع' : 'التفاصيل'}
                             </Button>
                           </div>
                         </td>
@@ -530,7 +590,9 @@ export default function SalesHistoryPage() {
             </div>
 
             <div>
-              <h4 className="text-xs font-bold text-ink mb-2">بنود الفاتورة وحالة الإرجاع:</h4>
+              <h4 className="text-xs font-bold text-ink mb-2">
+                {returnsEnabled ? 'بنود الفاتورة وحالة الإرجاع:' : 'بنود الفاتورة:'}
+              </h4>
               <div className="border border-line rounded-xl overflow-hidden divide-y divide-divider">
                 {selectedInvoice.items.map((item) => {
                   const lineState = calculateReturnableLineState(item.quantity, item.returnedQuantity || 0);
@@ -542,28 +604,29 @@ export default function SalesHistoryPage() {
                           {item.preparationName && (
                             <Badge variant="info" className="text-[10px]">
                               {item.preparationName}
-                              {item.preparationPrice && item.preparationPrice > 0
-                                ? ` (+${item.preparationPrice} ج.م)`
-                                : ''}
                             </Badge>
                           )}
                         </div>
                         <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px]">
                           <span className="px-2 py-0.5 rounded bg-surface-alt border border-line text-ink font-bold">
-                            المباع: {lineState.soldQuantity}
+                            {returnsEnabled ? `المباع: ${lineState.soldQuantity}` : `الكمية: ${lineState.soldQuantity}`}
                           </span>
-                          <span className="px-2 py-0.5 rounded bg-warning-bg text-warning font-bold">
-                            المرتجع حتى الآن: {lineState.returnedQuantity}
-                          </span>
-                          <span
-                            className={`px-2 py-0.5 rounded font-bold ${
-                              lineState.isFullyReturned
-                                ? 'bg-danger-bg text-danger-text'
-                                : 'bg-success-bg text-success'
-                            }`}
-                          >
-                            المتبقي للإرجاع: {lineState.remainingReturnableQuantity}
-                          </span>
+                          {returnsEnabled && (
+                            <>
+                              <span className="px-2 py-0.5 rounded bg-warning-bg text-warning font-bold">
+                                المرتجع حتى الآن: {lineState.returnedQuantity}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded font-bold ${
+                                  lineState.isFullyReturned
+                                    ? 'bg-danger-bg text-danger-text'
+                                    : 'bg-success-bg text-success'
+                                }`}
+                              >
+                                المتبقي للإرجاع: {lineState.remainingReturnableQuantity}
+                              </span>
+                            </>
+                          )}
                           <span className="text-ink-muted">
                             × {formatCurrency(item.unitPrice)}
                           </span>
@@ -571,20 +634,22 @@ export default function SalesHistoryPage() {
                       </div>
                       <div className="flex items-center justify-between sm:justify-end gap-2">
                         <span className="text-xs font-black text-ink-strong">{formatCurrency(item.lineTotal)}</span>
-                        {lineState.isFullyReturned ? (
-                          <Badge variant="danger" className="text-[10px]">
-                            تم إرجاع الكمية بالكامل
-                          </Badge>
-                        ) : can('sales.process_return') ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleOpenReturn(selectedInvoice, item)}
-                            className="text-xs text-danger-text border-danger-border hover:bg-danger-bg"
-                          >
-                            <RotateCcw strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 ml-1" />
-                            <span>إرجاع</span>
-                          </Button>
+                        {returnsEnabled ? (
+                          lineState.isFullyReturned ? (
+                            <Badge variant="danger" className="text-[10px]">
+                              تم إرجاع الكمية بالكامل
+                            </Badge>
+                          ) : can('sales.process_return') && selectedInvoice.status !== 'cancelled' ? (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => handleOpenReturn(selectedInvoice, item)}
+                              className="text-xs text-danger-text border-danger-border hover:bg-danger-bg"
+                            >
+                              <RotateCcw strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 ml-1" />
+                              <span>إرجاع</span>
+                            </Button>
+                          ) : null
                         ) : null}
                       </div>
                     </div>
@@ -593,60 +658,164 @@ export default function SalesHistoryPage() {
               </div>
             </div>
 
+            {returnsEnabled && (
+              <div>
+                <h4 className="text-xs font-bold text-ink mb-2 flex items-center gap-1.5">
+                  <History strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-danger-text" />
+                  <span>سجل المرتجعات على هذه الفاتورة ({selectedInvoiceReturns.length})</span>
+                </h4>
+                {selectedInvoiceReturns.length === 0 ? (
+                  <div className="p-4 rounded-xl bg-surface-alt border border-line text-center text-xs text-ink-muted">
+                    لم تتم أي عمليات مرتجع على هذه الفاتورة حتى الآن.
+                  </div>
+                ) : (
+                  <div className="border border-danger-border rounded-xl overflow-hidden divide-y divide-danger-border/50 bg-danger-bg/35">
+                    {selectedInvoiceReturns.map((ret) => (
+                      <div key={ret.id} className="p-3 text-xs space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-ink-strong">
+                            {ret.items.map((ri) => {
+                              const matchedLine = selectedInvoice.items.find((it) => it.id === ri.invoiceItemId);
+                              const prepSuffix = matchedLine?.preparationName ? ` [${matchedLine.preparationName}]` : '';
+                              return `${ri.productName}${prepSuffix} (${ri.quantity} ${getProductUnit(ri.productId)} - ${ri.condition === 'sellable' ? 'سليم' : 'تالف'})`;
+                            }).join('، ')}
+                          </span>
+                          <span className="font-mono font-black text-danger-text">
+                            استرداد: {formatCurrency(ret.refundAmount)}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+                          <span>
+                            التاريخ: {formatArabicDateTime(ret.createdAt)} | بواسطة: <strong className="text-ink-strong">{ret.createdByName || ownerName}</strong>
+                          </span>
+                          <span>
+                            الطريقة:{' '}
+                            {ret.refundMethod === 'cash'
+                              ? 'كاش من الدرج'
+                              : ret.refundMethod === 'wallet'
+                              ? 'محفظة'
+                              : ret.refundMethod === 'instapay'
+                              ? 'إنستاباي'
+                              : 'خصم من دين العميل'}
+                          </span>
+                        </div>
+                        {ret.reason && (
+                          <p className="text-[11px] text-ink">السبب: {ret.reason}</p>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {can('sales.cancel') && selectedInvoice.status !== 'cancelled' && (
+              <div className="flex justify-end pt-3 border-t border-divider">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleOpenCancel}
+                  className="text-xs font-bold text-danger-text border-danger-border hover:bg-danger-bg gap-1.5"
+                >
+                  <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                  <span>إلغاء الفاتورة</span>
+                </Button>
+              </div>
+            )}
+          </div>
+        </Dialog>
+      )}
+
+      {/* نافذة تأكيد إلغاء الفاتورة */}
+      {isCancelModalOpen && selectedInvoice && (
+        <Dialog
+          isOpen={true}
+          onClose={() => {
+            if (cancelSaveState !== 'saving') setIsCancelModalOpen(false);
+          }}
+          title={`إلغاء الفاتورة ${selectedInvoice.invoiceNumber}`}
+          maxWidth="md"
+          isDirty={false}
+        >
+          <div className="space-y-4">
+            <div className="p-3 rounded-xl bg-danger-bg border border-danger-border text-xs text-danger-text space-y-1">
+              <p className="font-bold">
+                سيتم إلغاء الفاتورة رقم{' '}
+                <span className="font-mono" dir="ltr">
+                  {selectedInvoice.invoiceNumber}
+                </span>{' '}
+                بإجمالي <span className="font-mono">{formatCurrency(selectedInvoice.totalAmount)}</span>.
+              </p>
+              <p className="text-[11px]">
+                ستعود الأصناف إلى المخزون ويُعكس أثر الفاتورة على دين العميل وإجمالي الدرج مع الاحتفاظ برقم الفاتورة.
+              </p>
+            </div>
+
+            {cancelError && (
+              <div
+                role="alert"
+                className="p-3 bg-danger-bg border border-danger-border rounded-xl text-xs text-danger-text font-bold flex items-center gap-2"
+              >
+                <AlertCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-danger-text shrink-0" />
+                <span>{cancelError}</span>
+              </div>
+            )}
+
             <div>
-              <h4 className="text-xs font-bold text-ink mb-2 flex items-center gap-1.5">
-                <History strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-danger-text" />
-                <span>سجل المرتجعات على هذه الفاتورة ({selectedInvoiceReturns.length})</span>
-              </h4>
-              {selectedInvoiceReturns.length === 0 ? (
-                <div className="p-4 rounded-xl bg-surface-alt border border-line text-center text-xs text-ink-muted">
-                  لم تتم أي عمليات مرتجع على هذه الفاتورة حتى الآن.
-                </div>
-              ) : (
-                <div className="border border-danger-border rounded-xl overflow-hidden divide-y divide-danger-border/50 bg-danger-bg/35">
-                  {selectedInvoiceReturns.map((ret) => (
-                    <div key={ret.id} className="p-3 text-xs space-y-1">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-bold text-ink-strong">
-                          {ret.items.map((ri) => {
-                            const matchedLine = selectedInvoice.items.find((it) => it.id === ri.invoiceItemId);
-                            const prepSuffix = matchedLine?.preparationName ? ` [${matchedLine.preparationName}]` : '';
-                            return `${ri.productName}${prepSuffix} (${ri.quantity} ${getProductUnit(ri.productId)} - ${ri.condition === 'sellable' ? 'سليم' : 'تالف'})`;
-                          }).join('، ')}
-                        </span>
-                        <span className="font-mono font-black text-danger-text">
-                          استرداد: {formatCurrency(ret.refundAmount)}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-                        <span>
-                          التاريخ: {formatArabicDateTime(ret.createdAt)} | بواسطة: <strong className="text-ink-strong">{ret.createdByName || ownerName}</strong>
-                        </span>
-                        <span>
-                          الطريقة:{' '}
-                          {ret.refundMethod === 'cash'
-                            ? 'كاش من الدرج'
-                            : ret.refundMethod === 'wallet'
-                            ? 'محفظة'
-                            : ret.refundMethod === 'instapay'
-                            ? 'إنستاباي'
-                            : 'خصم من دين العميل'}
-                        </span>
-                      </div>
-                      {ret.reason && (
-                        <p className="text-[11px] text-ink">السبب: {ret.reason}</p>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="cancel-invoice-reason" className="text-xs font-bold text-ink">
+                  سبب الإلغاء <span className="text-danger-text">*</span>
+                </label>
+                <span
+                  className={`text-[11px] font-mono font-bold ${
+                    isCancelReasonValid ? 'text-success' : 'text-ink-muted'
+                  }`}
+                >
+                  {trimmedCancelReason.length} / 10 أحرف على الأقل
+                </span>
+              </div>
+              <textarea
+                id="cancel-invoice-reason"
+                rows={3}
+                value={cancelReason}
+                onChange={(e) => {
+                  setCancelError(null);
+                  setCancelReason(e.target.value);
+                }}
+                placeholder="اكتب سبب إلغاء الفاتورة بوضوح (مثال: طلب خاطئ من العميل قبل التحضير)..."
+                className="w-full p-3 text-xs border border-line bg-surface text-ink-strong rounded-xl focus:outline-none focus:border-flame focus:ring-2 focus:ring-flame/25"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                disabled={cancelSaveState === 'saving'}
+                onClick={() => setIsCancelModalOpen(false)}
+              >
+                رجوع
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="md"
+                saveState={cancelSaveState}
+                savedText="تم إلغاء الفاتورة"
+                disabled={!isCancelReasonValid || cancelSaveState === 'saving'}
+                onClick={handleConfirmCancel}
+              >
+                تأكيد إلغاء الفاتورة
+              </Button>
             </div>
           </div>
         </Dialog>
       )}
 
       {/* نافذة تسجيل المرتجع */}
-      {isReturnModalOpen && returnItem && (
+      {returnsEnabled && isReturnModalOpen && returnItem && (
         <Dialog
           isOpen={true}
           onClose={() => setIsReturnModalOpen(false)}

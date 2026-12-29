@@ -379,7 +379,7 @@ test('4) قالب الطباعة يعرض التجهيز على سطر الصن�
   const text = getText(tree);
   assert.ok(text.includes('سمك بوري'));
   assert.ok(text.includes('التجهيز: مشوي'));
-  assert.ok(text.includes('+15 ج.م'));
+  assert.ok(!text.includes('+15 ج.م'), 'لا يجب طباعة زيادة سعر التجهيز على الإيصال');
 
   // F1: التجهيزات في نموذج المنتجات مقيدة بصلاحية preparations.manage
   const productsSrc = readRepo('src/app/products/page.tsx');

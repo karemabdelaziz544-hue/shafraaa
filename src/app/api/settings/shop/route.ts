@@ -26,10 +26,11 @@ export async function PATCH(request: Request) {
   const hasShopName = Object.prototype.hasOwnProperty.call(body, 'shopName') && body.shopName !== undefined;
   const hasBusinessType =
     Object.prototype.hasOwnProperty.call(body, 'businessType') && body.businessType !== undefined;
+  const hasAddress = Object.prototype.hasOwnProperty.call(body, 'address') && body.address !== undefined;
 
-  if (!hasShopName && !hasBusinessType) {
+  if (!hasShopName && !hasBusinessType && !hasAddress) {
     return NextResponse.json(
-      { ok: false, error: 'يرجى إرسال اسم المحل أو نوع النشاط للتحديث.' },
+      { ok: false, error: 'يرجى إرسال اسم المحل أو العنوان أو نوع النشاط للتحديث.' },
       { status: 400 }
     );
   }
@@ -39,6 +40,7 @@ export async function PATCH(request: Request) {
   const detailParts: string[] = [];
   let savedName: string | undefined;
   let savedBusinessType: BusinessType | undefined;
+  let savedAddress: string | undefined;
 
   if (hasShopName) {
     const rawName = typeof body.shopName === 'string' ? body.shopName.trim() : '';
@@ -68,6 +70,28 @@ export async function PATCH(request: Request) {
     savedBusinessType = normalized;
   }
 
+  if (hasAddress) {
+    if (body.address !== null && typeof body.address !== 'string') {
+      return NextResponse.json(
+        { ok: false, error: 'عنوان المحل يجب أن يكون نصاً.' },
+        { status: 400 }
+      );
+    }
+    const rawAddress = typeof body.address === 'string' ? body.address.trim() : '';
+    if (rawAddress.length > 200) {
+      return NextResponse.json(
+        { ok: false, error: 'يجب ألا يتجاوز عنوان المحل 200 حرف.' },
+        { status: 400 }
+      );
+    }
+    dbUpdates.address = rawAddress;
+    auditNewData.address = rawAddress;
+    detailParts.push(
+      rawAddress ? `تعديل عنوان المحل إلى: ${rawAddress}` : 'مسح عنوان المحل'
+    );
+    savedAddress = rawAddress;
+  }
+
   const { error } = await supabase
     .from('shops')
     .update(dbUpdates)
@@ -95,5 +119,6 @@ export async function PATCH(request: Request) {
     ok: true,
     ...(savedName !== undefined ? { shopName: savedName } : {}),
     ...(savedBusinessType !== undefined ? { businessType: savedBusinessType } : {}),
+    ...(savedAddress !== undefined ? { address: savedAddress } : {}),
   });
 }
