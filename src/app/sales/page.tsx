@@ -13,6 +13,8 @@ import {
   History,
   CheckCircle2,
   XCircle,
+  Edit,
+  Trash2,
 } from 'lucide-react';
 import { useShop, SaleInvoice, SaleInvoiceItem } from '@/lib/store/shop-store';
 import {
@@ -20,6 +22,7 @@ import {
   calculateReturnableLineState,
   checkNegativeExpectedCashImpact,
   computeNetInvoiceGrossProfit,
+  calculateInvoiceTotals,
 } from '@/lib/calculations';
 import { Button, SaveButtonState } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
@@ -56,8 +59,10 @@ export default function SalesHistoryPage() {
     shopName,
     liveExpectedCash,
     features = { preparations: false, returns: true },
+    getProductPreparations,
     createSaleReturn,
     cancelSaleInvoice,
+    editSaleInvoice,
     can,
     isInitialLoading,
   } = useShop();
@@ -112,12 +117,197 @@ export default function SalesHistoryPage() {
   const [cancelSaveState, setCancelSaveState] = useState<SaveButtonState>('idle');
   const cancelLockRef = useRef(false);
 
+  interface EditDraftLine {
+    key: string;
+    id?: string | null;
+    productId: string;
+    productName: string;
+    preparationId?: string | null;
+    preparationName?: string | null;
+    unitCost: number;
+    discount: number;
+    quantityInput: string;
+    unitPriceInput: string;
+  }
+
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [editLines, setEditLines] = useState<EditDraftLine[]>([]);
+  const [editReason, setEditReason] = useState('');
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editSaveState, setEditSaveState] = useState<SaveButtonState>('idle');
+  const editLockRef = useRef(false);
+  const [addLineProductId, setAddLineProductId] = useState('');
+  const [addLinePrepId, setAddLinePrepId] = useState('');
+  const [addLineQtyInput, setAddLineQtyInput] = useState('1');
+  const [addLinePriceInput, setAddLinePriceInput] = useState('');
+
   const selectedInvoice = selectedInvoiceId
     ? salesInvoices.find((inv) => inv.id === selectedInvoiceId) || null
     : null;
 
   const trimmedCancelReason = cancelReason.trim();
   const isCancelReasonValid = trimmedCancelReason.length >= 10;
+
+  const trimmedEditReason = editReason.trim();
+  const isEditReasonValid = trimmedEditReason.length >= 10;
+
+  const selectedAddProduct = addLineProductId
+    ? products.find((p) => p.id === addLineProductId) || null
+    : null;
+  const addProductPreps =
+    selectedAddProduct && features?.preparations && typeof getProductPreparations === 'function'
+      ? getProductPreparations(selectedAddProduct)
+      : [];
+
+  const handleOpenEdit = () => {
+    if (!selectedInvoice) return;
+    setEditLines(
+      selectedInvoice.items.map((item) => ({
+        key: item.id,
+        id: item.id,
+        productId: item.productId,
+        productName: item.productName,
+        preparationId: item.preparationId ?? null,
+        preparationName: item.preparationName ?? null,
+        unitCost: item.unitCost,
+        discount: item.discount || 0,
+        quantityInput: String(item.quantity),
+        unitPriceInput: String(item.unitPrice),
+      }))
+    );
+    setEditReason('');
+    setEditError(null);
+    setEditSaveState('idle');
+    setAddLineProductId('');
+    setAddLinePrepId('');
+    setAddLineQtyInput('1');
+    setAddLinePriceInput('');
+    setIsEditModalOpen(true);
+  };
+
+  const handleSelectAddProduct = (prodId: string) => {
+    setAddLineProductId(prodId);
+    setAddLinePrepId('');
+    const found = products.find((p) => p.id === prodId);
+    setAddLinePriceInput(found ? String(found.salePrice) : '');
+  };
+
+  const handleSelectAddPrep = (prepId: string) => {
+    setAddLinePrepId(prepId);
+    if (!selectedAddProduct) return;
+    if (!prepId) {
+      setAddLinePriceInput(String(selectedAddProduct.salePrice));
+      return;
+    }
+    const foundPrep = addProductPreps.find((pr) => pr.id === prepId);
+    const nextPrice = Number(
+      (selectedAddProduct.salePrice + (foundPrep?.priceDelta || 0)).toFixed(2)
+    );
+    setAddLinePriceInput(String(nextPrice));
+  };
+
+  const handleAddDraftLine = () => {
+    if (!selectedAddProduct) return;
+    const qty = parseFloat(addLineQtyInput);
+    const price = parseFloat(addLinePriceInput);
+    if (!Number.isFinite(qty) || qty <= 0 || !Number.isFinite(price) || price <= 0) {
+      setEditError('يرجى إدخال كمية وسعر وحدة أكبر من صفر لإضافة الصنف.');
+      return;
+    }
+    const chosenPrep = addLinePrepId
+      ? addProductPreps.find((pr) => pr.id === addLinePrepId) || null
+      : null;
+    setEditError(null);
+    setEditLines((prev) => [
+      ...prev,
+      {
+        key: `new-${Date.now()}-${prev.length}`,
+        id: null,
+        productId: selectedAddProduct.id,
+        productName: selectedAddProduct.name,
+        preparationId: chosenPrep?.id ?? null,
+        preparationName: chosenPrep?.name ?? null,
+        unitCost: Number((selectedAddProduct.costPrice + (selectedAddProduct.extraCost || 0)).toFixed(2)),
+        discount: 0,
+        quantityInput: String(qty),
+        unitPriceInput: String(price),
+      },
+    ]);
+    setAddLineProductId('');
+    setAddLinePrepId('');
+    setAddLineQtyInput('1');
+    setAddLinePriceInput('');
+  };
+
+  const editLinesValid =
+    editLines.length > 0 &&
+    editLines.every((l) => {
+      const q = parseFloat(l.quantityInput);
+      const pr = parseFloat(l.unitPriceInput);
+      return Number.isFinite(q) && q > 0 && Number.isFinite(pr) && pr > 0;
+    });
+
+  const editPreviewTotals = selectedInvoice
+    ? calculateInvoiceTotals(
+        editLines.map((l) => ({
+          quantity: Math.max(0, parseFloat(l.quantityInput) || 0),
+          unitCost: l.unitCost,
+          unitPrice: Math.max(0, parseFloat(l.unitPriceInput) || 0),
+          discount: l.discount,
+        })),
+        selectedInvoice.discount || 0,
+        selectedInvoice.paidAmount || 0
+      )
+    : null;
+
+  const editOverpaidAmount =
+    selectedInvoice && editPreviewTotals
+      ? Number(Math.max(0, selectedInvoice.paidAmount - editPreviewTotals.totalAmount).toFixed(2))
+      : 0;
+
+  const handleConfirmEdit = async () => {
+    if (!selectedInvoice || editLockRef.current) return;
+    if (!isEditReasonValid) {
+      setEditError('يرجى كتابة سبب واضح لتعديل الفاتورة (10 أحرف على الأقل).');
+      return;
+    }
+    if (!editLinesValid) {
+      setEditError('يجب أن تحتوي الفاتورة على بند واحد على الأقل بكمية وسعر أكبر من صفر.');
+      return;
+    }
+    editLockRef.current = true;
+    setEditSaveState('saving');
+    setEditError(null);
+    const res = await editSaleInvoice(
+      selectedInvoice.id,
+      trimmedEditReason,
+      editLines.map((l) => ({
+        id: l.id ?? null,
+        productId: l.productId,
+        quantity: parseFloat(l.quantityInput),
+        unitPrice: parseFloat(l.unitPriceInput),
+        preparationId: l.preparationId ?? null,
+      }))
+    );
+    if (!res.ok) {
+      setEditSaveState('idle');
+      editLockRef.current = false;
+      setEditError(res.error || 'تعذر تعديل الفاتورة، يرجى المحاولة مرة أخرى.');
+      return;
+    }
+    setEditSaveState('saved');
+    const overpaidNote =
+      res.overpaidAmount && res.overpaidAmount > 0
+        ? ` (فارق مدفوع بالزيادة يُسترد للعميل: ${formatCurrency(res.overpaidAmount)})`
+        : '';
+    setReturnSuccess(`تم تعديل الفاتورة ${selectedInvoice.invoiceNumber} بنجاح.${overpaidNote}`);
+    setTimeout(() => {
+      setEditSaveState('idle');
+      editLockRef.current = false;
+      setIsEditModalOpen(false);
+      setEditReason('');
+    }, 350);
+  };
 
   const handleOpenCancel = () => {
     setCancelReason('');
@@ -709,20 +899,339 @@ export default function SalesHistoryPage() {
               </div>
             )}
 
-            {can('sales.cancel') && selectedInvoice.status !== 'cancelled' && (
-              <div className="flex justify-end pt-3 border-t border-divider">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleOpenCancel}
-                  className="text-xs font-bold text-danger-text border-danger-border hover:bg-danger-bg gap-1.5"
-                >
-                  <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-                  <span>إلغاء الفاتورة</span>
-                </Button>
+            {(can('sales.edit') || can('sales.cancel')) && selectedInvoice.status !== 'cancelled' && (
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-divider">
+                {can('sales.edit') && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleOpenEdit}
+                    className="text-xs font-bold gap-1.5"
+                  >
+                    <Edit strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                    <span>تعديل الفاتورة</span>
+                  </Button>
+                )}
+                {can('sales.cancel') && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleOpenCancel}
+                    className="text-xs font-bold text-danger-text border-danger-border hover:bg-danger-bg gap-1.5"
+                  >
+                    <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                    <span>إلغاء الفاتورة</span>
+                  </Button>
+                )}
               </div>
             )}
+          </div>
+        </Dialog>
+      )}
+
+      {/* نافذة تعديل الفاتورة */}
+      {isEditModalOpen && selectedInvoice && editPreviewTotals && (
+        <Dialog
+          isOpen={true}
+          onClose={() => {
+            if (editSaveState !== 'saving') setIsEditModalOpen(false);
+          }}
+          title={`تعديل الفاتورة ${selectedInvoice.invoiceNumber}`}
+          maxWidth="2xl"
+          isDirty={false}
+        >
+          <div className="space-y-4">
+            <div className="grid grid-cols-3 gap-2 p-3 rounded-xl bg-surface-alt border border-line text-xs">
+              <div>
+                <span className="text-ink-muted block text-[11px]">العميل:</span>
+                <p className="font-bold text-ink-strong">{selectedInvoice.customerName}</p>
+              </div>
+              <div>
+                <span className="text-ink-muted block text-[11px]">طريقة الدفع:</span>
+                <p className="font-bold text-ink-strong">
+                  {selectedInvoice.paymentMethod === 'cash'
+                    ? 'كاش'
+                    : selectedInvoice.paymentMethod === 'wallet'
+                    ? 'محفظة'
+                    : selectedInvoice.paymentMethod === 'instapay'
+                    ? 'إنستاباي'
+                    : 'آجل'}
+                </p>
+              </div>
+              <div>
+                <span className="text-ink-muted block text-[11px]">المدفوع (ثابت):</span>
+                <p className="font-mono font-bold text-success">
+                  {formatCurrency(selectedInvoice.paidAmount)}
+                </p>
+              </div>
+            </div>
+
+            {editError && (
+              <div
+                role="alert"
+                className="p-3 bg-danger-bg border border-danger-border rounded-xl text-xs text-danger-text font-bold flex items-center gap-2"
+              >
+                <AlertCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-danger-text shrink-0" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <h4 className="text-xs font-bold text-ink">بنود الفاتورة ({editLines.length}):</h4>
+              {editLines.length === 0 ? (
+                <div className="p-4 rounded-xl bg-danger-bg border border-danger-border text-xs text-danger-text font-bold text-center">
+                  لا يمكن حفظ فاتورة بدون بنود. أضف صنفاً واحداً على الأقل.
+                </div>
+              ) : (
+                <div className="border border-line rounded-xl divide-y divide-divider overflow-hidden">
+                  {editLines.map((line) => {
+                    const qVal = parseFloat(line.quantityInput) || 0;
+                    const pVal = parseFloat(line.unitPriceInput) || 0;
+                    const previewLineTotal = Math.max(0, Number((qVal * pVal - line.discount).toFixed(2)));
+                    return (
+                      <div key={line.key} className="p-3 bg-surface flex flex-col sm:flex-row sm:items-center gap-2">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="text-xs font-bold text-ink-strong truncate">{line.productName}</p>
+                            {line.preparationName && (
+                              <Badge variant="info" className="text-[10px]">
+                                {line.preparationName}
+                              </Badge>
+                            )}
+                          </div>
+                          {line.discount > 0 && (
+                            <p className="text-[10px] text-ink-muted">خصم البند الثابت: {formatCurrency(line.discount)}</p>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="text-[11px] text-ink-muted flex items-center gap-1">
+                            <span>كمية</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              aria-label={`كمية ${line.productName}`}
+                              value={line.quantityInput}
+                              onChange={(e) => {
+                                setEditError(null);
+                                const val = e.target.value;
+                                setEditLines((prev) =>
+                                  prev.map((it) => (it.key === line.key ? { ...it, quantityInput: val } : it))
+                                );
+                              }}
+                              className="w-20 h-8 px-2 text-xs font-mono font-bold text-center border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                            />
+                          </label>
+                          <label className="text-[11px] text-ink-muted flex items-center gap-1">
+                            <span>سعر</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              aria-label={`سعر ${line.productName}`}
+                              value={line.unitPriceInput}
+                              onChange={(e) => {
+                                setEditError(null);
+                                const val = e.target.value;
+                                setEditLines((prev) =>
+                                  prev.map((it) => (it.key === line.key ? { ...it, unitPriceInput: val } : it))
+                                );
+                              }}
+                              className="w-20 h-8 px-2 text-xs font-mono font-bold text-center border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                            />
+                          </label>
+                          <span className="text-xs font-mono font-black text-ink-strong min-w-[72px] text-left">
+                            {formatCurrency(previewLineTotal)}
+                          </span>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`حذف ${line.productName}`}
+                            onClick={() =>
+                              setEditLines((prev) => prev.filter((it) => it.key !== line.key))
+                            }
+                            className="text-danger-text hover:bg-danger-bg px-2"
+                          >
+                            <Trash2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* صف إضافة صنف */}
+            <div className="p-3 rounded-xl bg-surface-alt border border-line space-y-2">
+              <h4 className="text-xs font-bold text-ink">إضافة صنف:</h4>
+              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                <div className="sm:col-span-4">
+                  <label className="text-[11px] text-ink-muted block mb-1">الصنف</label>
+                  <select
+                    aria-label="اختيار صنف للإضافة"
+                    value={addLineProductId}
+                    onChange={(e) => handleSelectAddProduct(e.target.value)}
+                    className="w-full h-9 px-2 text-xs border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                  >
+                    <option value="">اختر صنفاً...</option>
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {addProductPreps.length > 0 && (
+                  <div className="sm:col-span-3">
+                    <label className="text-[11px] text-ink-muted block mb-1">التجهيز (اختياري)</label>
+                    <select
+                      aria-label="اختيار التجهيز"
+                      value={addLinePrepId}
+                      onChange={(e) => handleSelectAddPrep(e.target.value)}
+                      className="w-full h-9 px-2 text-xs border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                    >
+                      <option value="">بدون تجهيز</option>
+                      {addProductPreps.map((pr) => (
+                        <option key={pr.id} value={pr.id}>
+                          {pr.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <div className={addProductPreps.length > 0 ? 'sm:col-span-1' : 'sm:col-span-2'}>
+                  <label className="text-[11px] text-ink-muted block mb-1">كمية</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    aria-label="كمية الصنف الجديد"
+                    value={addLineQtyInput}
+                    onChange={(e) => setAddLineQtyInput(e.target.value)}
+                    className="w-full h-9 px-2 text-xs font-mono border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="text-[11px] text-ink-muted block mb-1">سعر الوحدة</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    aria-label="سعر الصنف الجديد"
+                    value={addLinePriceInput}
+                    onChange={(e) => setAddLinePriceInput(e.target.value)}
+                    className="w-full h-9 px-2 text-xs font-mono border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                  />
+                </div>
+
+                <div className="sm:col-span-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    disabled={!selectedAddProduct}
+                    onClick={handleAddDraftLine}
+                    className="w-full h-9 text-xs font-bold"
+                  >
+                    <Plus strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 ml-1" />
+                    <span>إضافة صنف</span>
+                  </Button>
+                </div>
+              </div>
+            </div>
+
+            {/* معاينة الإجماليات الحية باستخدام calculateInvoiceTotals */}
+            <div className="p-3 rounded-xl bg-surface-alt border border-line space-y-1.5 text-xs">
+              <div className="flex justify-between text-ink-muted">
+                <span>المجموع الفرعي:</span>
+                <span className="font-mono font-bold">{formatCurrency(editPreviewTotals.subtotal)}</span>
+              </div>
+              {editPreviewTotals.discount > 0 && (
+                <div className="flex justify-between text-danger-text font-bold">
+                  <span>الخصم (ثابت):</span>
+                  <span className="font-mono">-{formatCurrency(editPreviewTotals.discount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-sm font-black text-ink-strong border-t border-divider pt-1">
+                <span>الإجمالي الجديد (السابق: {formatCurrency(selectedInvoice.totalAmount)}):</span>
+                <span className="font-mono text-truffle dark:text-flame">
+                  {formatCurrency(editPreviewTotals.totalAmount)}
+                </span>
+              </div>
+              <div className="flex justify-between text-ink-muted">
+                <span>المتبقي الجديد (آجل):</span>
+                <span className="font-mono font-bold">{formatCurrency(editPreviewTotals.remainingDebt)}</span>
+              </div>
+            </div>
+
+            {editOverpaidAmount > 0 && (
+              <div
+                role="alert"
+                className="p-3 rounded-xl bg-warning-bg border border-warning-border text-warning text-xs font-bold flex items-start gap-2"
+              >
+                <AlertCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  تنبيه: المبلغ المدفوع ({formatCurrency(selectedInvoice.paidAmount)}) أكبر من الإجمالي الجديد (
+                  {formatCurrency(editPreviewTotals.totalAmount)}) بفارق {formatCurrency(editOverpaidAmount)} مستحق رده للعميل. لن يتم تغيير المبلغ المدفوع تلقائياً.
+                </span>
+              </div>
+            )}
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="edit-invoice-reason" className="text-xs font-bold text-ink">
+                  سبب التعديل <span className="text-danger-text">*</span>
+                </label>
+                <span
+                  className={`text-[11px] font-mono font-bold ${
+                    isEditReasonValid ? 'text-success' : 'text-ink-muted'
+                  }`}
+                >
+                  {trimmedEditReason.length} / 10 أحرف على الأقل
+                </span>
+              </div>
+              <textarea
+                id="edit-invoice-reason"
+                rows={3}
+                value={editReason}
+                onChange={(e) => {
+                  setEditError(null);
+                  setEditReason(e.target.value);
+                }}
+                placeholder="اكتب سبب تعديل الفاتورة بوضوح (مثال: تعديل الكمية الفعلية بعد الوزن)..."
+                className="w-full p-3 text-xs border border-line bg-surface text-ink-strong rounded-xl focus:outline-none focus:border-flame focus:ring-2 focus:ring-flame/25"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">
+              <Button
+                type="button"
+                variant="outline"
+                size="md"
+                disabled={editSaveState === 'saving'}
+                onClick={() => setIsEditModalOpen(false)}
+              >
+                رجوع
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="md"
+                saveState={editSaveState}
+                savedText="تم تعديل الفاتورة"
+                disabled={!editLinesValid || !isEditReasonValid || editSaveState === 'saving'}
+                onClick={handleConfirmEdit}
+              >
+                تأكيد تعديل الفاتورة
+              </Button>
+            </div>
           </div>
         </Dialog>
       )}

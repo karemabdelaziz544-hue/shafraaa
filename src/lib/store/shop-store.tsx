@@ -4,6 +4,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  calculateInvoiceLine,
   calculateInvoiceTotals,
   calculateDrawerExpectedCash,
   computeDrawerSessionTotals,
@@ -419,6 +420,14 @@ export interface ActionResult {
   error?: string;
 }
 
+export interface EditSaleInvoiceLineInput {
+  id?: string | null;
+  productId: string;
+  quantity: number;
+  unitPrice: number;
+  preparationId?: string | null;
+}
+
 interface ShopContextType {
   shopId: string | null;
   userId: string | null;
@@ -616,6 +625,11 @@ interface ShopContextType {
   }) => Promise<ActionResult>;
 
   cancelSaleInvoice: (invoiceId: string, reason: string) => Promise<ActionResult>;
+  editSaleInvoice: (
+    invoiceId: string,
+    reason: string,
+    lines: EditSaleInvoiceLineInput[]
+  ) => Promise<ActionResult & { overpaidAmount?: number }>;
 
   createPurchaseInvoice: (data: {
     supplierId?: string | null;
@@ -5120,6 +5134,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       };
     }
 
+    const lockedCheck = denyIfDateLocked(invoice.createdAt);
+    if (lockedCheck) {
+      return {
+        ok: false,
+        error: 'لا يمكن إلغاء فاتورة من يوم مقفول. أعد فتح اليوم أو الشهر من شاشة الإقفال أولاً.',
+      };
+    }
+
     if (!supabase) {
       const nextSalesInvoices = salesInvoices.map((inv) =>
         inv.id === invoice.id ? { ...inv, status: 'cancelled' as const } : inv
@@ -5237,7 +5259,18 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     return runSupabaseWrite(
       'إلغاء فاتورة البيع',
-      async (sb) => {
+      async (sb, sId) => {
+        const migCheck = await sb
+          .from('role_permissions')
+          .select('permission_key')
+          .eq('shop_id', sId)
+          .eq('permission_key', 'sales.edit')
+          .limit(1);
+        if (migCheck.error || !migCheck.data || migCheck.data.length === 0) {
+          throw new Error(
+            'تعذر إلغاء الفاتورة لأن تحديث قاعدة البيانات (Migration 0027) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+          );
+        }
         const rpcRes = await sb.rpc('cancel_sale_invoice', {
           p_invoice_id: invoiceId,
           p_reason: trimmedReason,
@@ -5251,7 +5284,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             /cancel_sale_invoice|could not find the function/i.test(rawMsg)
           ) {
             throw new Error(
-              'تعذر إلغاء الفاتورة لأن تحديث قاعدة البيانات (Migration 0026) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+              'تعذر إلغاء الفاتورة لأن تحديث قاعدة البيانات (Migration 0027) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
             );
           }
         }
@@ -5259,6 +5292,303 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       },
       `تم إلغاء الفاتورة ${invoice.invoiceNumber} بنجاح`
     );
+  };
+
+  // 5c. تعديل فاتورة بيع قائمة (ذري عبر RPC edit_sale_invoice على الخادم، مع محاكاة كاملة في الوضع المحلي)
+  const editSaleInvoice = async (
+    invoiceId: string,
+    reason: string,
+    lines: EditSaleInvoiceLineInput[]
+  ): Promise<ActionResult & { overpaidAmount?: number }> => {
+    const denied = denyIfUnauthorized('sales.edit');
+    if (denied) return denied;
+
+    const trimmedReason = (reason || '').trim();
+    if (trimmedReason.length < 10) {
+      return { ok: false, error: 'يرجى كتابة سبب واضح لتعديل الفاتورة (10 أحرف على الأقل).' };
+    }
+
+    const invoice = salesInvoices.find((inv) => inv.id === invoiceId && !inv.deletedAt);
+    if (!invoice) {
+      return { ok: false, error: 'الفاتورة غير موجودة.' };
+    }
+    if (invoice.status === 'cancelled') {
+      return { ok: false, error: 'لا يمكن تعديل فاتورة ملغاة.' };
+    }
+
+    const hasReturns =
+      salesReturns.some((r) => r.invoiceId === invoice.id) ||
+      invoice.items.some((it) => (it.returnedQuantity || 0) > 0);
+    if (hasReturns) {
+      return {
+        ok: false,
+        error:
+          'لا يمكن تعديل فاتورة عليها مرتجع. لا توجد طريقة لعكس المرتجع في النظام، فصحّحها من سجل المرتجعات أو راجع الإدارة.',
+      };
+    }
+
+    const lockedCheck = denyIfDateLocked(invoice.createdAt);
+    if (lockedCheck) {
+      return {
+        ok: false,
+        error: 'لا يمكن تعديل فاتورة من يوم مقفول. أعد فتح اليوم أو الشهر من شاشة الإقفال أولاً.',
+      };
+    }
+
+    if (!Array.isArray(lines) || lines.length === 0) {
+      return { ok: false, error: 'يجب أن تحتوي الفاتورة على بند واحد على الأقل.' };
+    }
+
+    for (const line of lines) {
+      const qty = Number(line.quantity);
+      const price = Number(line.unitPrice);
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return { ok: false, error: 'يجب أن تكون الكمية أكبر من صفر في جميع البنود.' };
+      }
+      if (!Number.isFinite(price) || price <= 0) {
+        return { ok: false, error: 'يجب أن يكون سعر الوحدة أكبر من صفر في جميع البنود.' };
+      }
+    }
+
+    if (!supabase) {
+      const existingById = new Map(invoice.items.map((it) => [it.id, it]));
+      const seenIds = new Set<string>();
+      const stockDeltaByProd = new Map<string, number>();
+
+      for (const line of lines) {
+        if (line.id) {
+          if (seenIds.has(line.id) || !existingById.has(line.id)) {
+            return { ok: false, error: 'أحد البنود المطلوب تعديلها غير صالح.' };
+          }
+          seenIds.add(line.id);
+          const ex = existingById.get(line.id)!;
+          if (line.productId && line.productId !== ex.productId) {
+            return {
+              ok: false,
+              error: 'لا يمكن تغيير الصنف في بند قائم؛ احذف البند وأضف الصنف الجديد بدلاً منه.',
+            };
+          }
+          const deltaQty = Number((line.quantity - ex.quantity).toFixed(2));
+          if (deltaQty !== 0) {
+            stockDeltaByProd.set(
+              ex.productId,
+              Number(((stockDeltaByProd.get(ex.productId) || 0) - deltaQty).toFixed(2))
+            );
+          }
+        } else {
+          const prod = products.find((p) => p.id === line.productId && !p.deletedAt);
+          if (!prod) {
+            return { ok: false, error: 'الصنف الجديد غير موجود.' };
+          }
+          stockDeltaByProd.set(
+            prod.id,
+            Number(((stockDeltaByProd.get(prod.id) || 0) - line.quantity).toFixed(2))
+          );
+        }
+      }
+
+      for (const ex of invoice.items) {
+        if (!seenIds.has(ex.id)) {
+          stockDeltaByProd.set(
+            ex.productId,
+            Number(((stockDeltaByProd.get(ex.productId) || 0) + ex.quantity).toFixed(2))
+          );
+        }
+      }
+
+      for (const [prodId, delta] of Array.from(stockDeltaByProd.entries())) {
+        const prod = products.find((p) => p.id === prodId);
+        if (!prod) continue;
+        if (prod.currentStock + delta < 0) {
+          return {
+            ok: false,
+            error: `الرصيد المتاح (${prod.currentStock}) غير كافٍ لتعديل كمية الصنف "${prod.name}".`,
+          };
+        }
+      }
+
+      const nextItems: SaleInvoiceItem[] = lines.map((line) => {
+        if (line.id) {
+          const ex = existingById.get(line.id)!;
+          const qty = Number(Number(line.quantity).toFixed(2));
+          const price = Number(Number(line.unitPrice).toFixed(2));
+          const calc = calculateInvoiceLine(qty, ex.unitCost, price, ex.discount || 0);
+          return {
+            ...ex,
+            quantity: qty,
+            unitPrice: price,
+            lineTotal: calc.lineTotal,
+            lineCost: calc.lineCost,
+            lineProfit: calc.lineProfit,
+          };
+        }
+        const prod = products.find((p) => p.id === line.productId)!;
+        const unitCost = Number((prod.costPrice + (prod.extraCost || 0)).toFixed(2));
+        const qty = Number(Number(line.quantity).toFixed(2));
+        const price = Number(Number(line.unitPrice).toFixed(2));
+        const prep = line.preparationId
+          ? preparations.find((pr) => pr.id === line.preparationId && !pr.deletedAt && pr.isActive)
+          : null;
+        const calc = calculateInvoiceLine(qty, unitCost, price, 0);
+        return {
+          id: generateUuid(),
+          productId: prod.id,
+          productName: prod.name,
+          barcode: prod.barcode,
+          preparationId: prep?.id ?? null,
+          preparationName: prep?.name ?? null,
+          preparationPrice: prep?.priceDelta ?? 0,
+          quantity: qty,
+          returnedQuantity: 0,
+          unitCost,
+          unitPrice: price,
+          discount: 0,
+          lineTotal: calc.lineTotal,
+          lineCost: calc.lineCost,
+          lineProfit: calc.lineProfit,
+        };
+      });
+
+      const nextTotals = calculateInvoiceTotals(nextItems, invoice.discount, invoice.paidAmount);
+      const overpaidAmount = Number(
+        Math.max(0, invoice.paidAmount - nextTotals.totalAmount).toFixed(2)
+      );
+
+      const movementsToRecord: Array<{
+        productId: string;
+        movementType: 'return_in' | 'sale_out';
+        quantityDelta: number;
+        unitCost: number;
+        referenceType: 'sales_invoice';
+        referenceId: string;
+        balanceAfter: number;
+        note: string;
+      }> = [];
+
+      setProducts((prev) =>
+        prev.map((p) => {
+          const delta = stockDeltaByProd.get(p.id) || 0;
+          if (delta === 0) return p;
+          const nextStock = Number((p.currentStock + delta).toFixed(2));
+          movementsToRecord.push({
+            productId: p.id,
+            movementType: delta > 0 ? 'return_in' : 'sale_out',
+            quantityDelta: delta,
+            unitCost: Number((p.costPrice + (p.extraCost || 0)).toFixed(2)),
+            referenceType: 'sales_invoice',
+            referenceId: invoice.id,
+            balanceAfter: nextStock,
+            note: `تعديل فاتورة #${invoice.invoiceNumber}: ${trimmedReason}`,
+          });
+          return { ...p, currentStock: nextStock };
+        })
+      );
+      if (movementsToRecord.length > 0) {
+        recordLocalStockMovements(movementsToRecord);
+      }
+
+      const nextSalesInvoices = salesInvoices.map((inv) =>
+        inv.id === invoice.id
+          ? {
+              ...inv,
+              items: nextItems,
+              subtotal: nextTotals.subtotal,
+              totalAmount: nextTotals.totalAmount,
+              totalCost: nextTotals.totalCost,
+              grossProfit: nextTotals.grossProfit,
+              remainingAmount: nextTotals.remainingDebt,
+            }
+          : inv
+      );
+      setSalesInvoices(nextSalesInvoices);
+
+      const rawCustDelta = Number((nextTotals.remainingDebt - invoice.remainingAmount).toFixed(2));
+      if (invoice.customerId && rawCustDelta !== 0) {
+        setCustomers((prev) =>
+          prev.map((c) => {
+            if (c.id !== invoice.customerId) return c;
+            const nextBal = Number(Math.max(0, c.currentBalance + rawCustDelta).toFixed(2));
+            return { ...c, currentBalance: nextBal };
+          })
+        );
+      }
+
+      if (invoice.drawerSessionId) {
+        setDrawerSessions((prev) =>
+          prev.map((d) => {
+            if (d.id !== invoice.drawerSessionId) return d;
+            const totals = computeDrawerSessionTotals({
+              session: d,
+              salesInvoices: nextSalesInvoices.filter((s) => !s.deletedAt),
+              salesReturns,
+              customerPayments,
+              supplierPayments,
+              expenses: expenses.filter((e) => !e.deletedAt),
+              ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
+              employeeTransactions,
+            });
+            const diff =
+              typeof d.actualCash === 'number'
+                ? Number((d.actualCash - totals.expectedCash).toFixed(2))
+                : d.difference;
+            return {
+              ...d,
+              cashSales: totals.cashSales,
+              walletTotal: totals.walletTotal,
+              instapayTotal: totals.instapayTotal,
+              cashReturns: totals.cashReturns,
+              expectedCash: totals.expectedCash,
+              difference: diff,
+            };
+          })
+        );
+      }
+
+      pushLocalAudit(
+        'EDIT',
+        'sales_invoices',
+        `تعديل فاتورة بيع #${invoice.invoiceNumber} من ${invoice.totalAmount} ج.م إلى ${nextTotals.totalAmount} ج.م — السبب: ${trimmedReason}`
+      );
+      successToast(`تم تعديل الفاتورة ${invoice.invoiceNumber} بنجاح`);
+      return { ok: true, overpaidAmount };
+    }
+
+    let overpaidFromServer = 0;
+    const res = await runSupabaseWrite(
+      'تعديل فاتورة البيع',
+      async (sb) => {
+        const rpcRes = await sb.rpc('edit_sale_invoice', {
+          p_invoice_id: invoiceId,
+          p_reason: trimmedReason,
+          p_lines: lines.map((l) => ({
+            id: l.id || null,
+            product_id: l.productId,
+            quantity: Number(Number(l.quantity).toFixed(2)),
+            unit_price: Number(Number(l.unitPrice).toFixed(2)),
+            preparation_id: l.preparationId || null,
+          })),
+        });
+        if (rpcRes.error) {
+          const code = rpcRes.error.code || '';
+          const rawMsg = rpcRes.error.message || '';
+          if (
+            code === 'PGRST202' ||
+            code === '42883' ||
+            /edit_sale_invoice|could not find the function/i.test(rawMsg)
+          ) {
+            throw new Error(
+              'تعذر تعديل الفاتورة لأن تحديث قاعدة البيانات (Migration 0027) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+            );
+          }
+        }
+        const data = assertSupabaseOk(rpcRes, 'تعديل فاتورة البيع') as {
+          overpaid_amount?: number;
+        } | null;
+        overpaidFromServer = Number(data?.overpaid_amount || 0);
+      },
+      `تم تعديل الفاتورة ${invoice.invoiceNumber} بنجاح`
+    );
+    return res.ok ? { ok: true, overpaidAmount: overpaidFromServer } : res;
   };
 
   // 6. فاتورة مشتريات وتوريد بضاعة
@@ -9067,6 +9397,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         createSaleInvoice,
         createSaleReturn,
         cancelSaleInvoice,
+        editSaleInvoice,
         createPurchaseInvoice,
         addDamagedItem,
         addExpense,
