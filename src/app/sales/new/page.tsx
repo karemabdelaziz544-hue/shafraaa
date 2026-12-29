@@ -391,6 +391,10 @@ export default function NewSalePage() {
       : totalAmount;
   const remainingDebt = Math.max(0, totalAmount - actualPaidAmount);
 
+  const isDeliveryMode = Boolean(features?.delivery && orderMode === 'delivery');
+  const isDeliveryOnDelivery = isDeliveryMode && deliveryPaymentMode === 'on_delivery';
+  const isDeliveryPayNow = isDeliveryMode && deliveryPaymentMode === 'now';
+
   const handleCompleteSale = () => {
     if (saleLockRef.current) return;
     if (todayLock.locked) {
@@ -504,7 +508,9 @@ export default function NewSalePage() {
         invoiceCustomerId = createdCust.customer.id;
       }
 
-      invoicePaymentMethod = normalizedDelivery.paymentMode === 'now' ? 'cash' : 'credit';
+      const chosenNowMethod: 'cash' | 'wallet' | 'instapay' =
+        paymentMethod === 'wallet' || paymentMethod === 'instapay' ? paymentMethod : 'cash';
+      invoicePaymentMethod = normalizedDelivery.paymentMode === 'now' ? chosenNowMethod : 'credit';
       invoicePaidAmount = normalizedDelivery.paymentMode === 'now' ? totalAmount : 0;
     }
 
@@ -755,7 +761,10 @@ export default function NewSalePage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setOrderMode('delivery')}
+                      onClick={() => {
+                        setOrderMode('delivery');
+                        setIsAddCustomerOpen(false);
+                      }}
                       className={`h-9 rounded-lg text-xs font-bold transition-colors ${
                         orderMode === 'delivery'
                           ? 'bg-primary text-primary-fg'
@@ -816,7 +825,13 @@ export default function NewSalePage() {
                           <div className="grid grid-cols-2 gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setDeliveryPaymentMode('now')}
+                              onClick={() => {
+                                setDeliveryPaymentMode('now');
+                                if (paymentMethod === 'credit') {
+                                  setPaymentMethod('cash');
+                                  setIsPaidAmountManual(false);
+                                }
+                              }}
                               className={`h-9 rounded-lg text-[11px] font-bold border transition-colors ${
                                 deliveryPaymentMode === 'now'
                                   ? 'bg-primary border-primary text-primary-fg'
@@ -870,40 +885,42 @@ export default function NewSalePage() {
                 </div>
               )}
 
-              {/* اختيار العميل مع زر إضافة عميل سريعاً */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <label className="text-xs font-bold text-ink flex items-center gap-1.5">
-                    <User strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-ink-muted" />
-                    <span>العميل</span>
-                  </label>
-                  {can('customers.create') && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAddCustError('');
-                        setIsAddCustomerOpen(true);
-                      }}
-                      className="text-xs font-bold text-danger-text dark:text-flame flex items-center gap-1 py-0.5 px-2 rounded-lg hover:bg-flame/20 transition-colors"
-                    >
-                      <UserPlus strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                      <span>+ إضافة عميل سريعاً</span>
-                    </button>
-                  )}
+              {/* اختيار العميل مع زر إضافة عميل سريعاً (يُخفى بالكامل في وضع الدليفري) */}
+              {!isDeliveryMode && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-bold text-ink flex items-center gap-1.5">
+                      <User strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-ink-muted" />
+                      <span>العميل</span>
+                    </label>
+                    {can('customers.create') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddCustError('');
+                          setIsAddCustomerOpen(true);
+                        }}
+                        className="text-xs font-bold text-danger-text dark:text-flame flex items-center gap-1 py-0.5 px-2 rounded-lg hover:bg-flame/20 transition-colors"
+                      >
+                        <UserPlus strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                        <span>+ إضافة عميل سريعاً</span>
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    value={selectedCustomerId}
+                    onChange={(e) => setSelectedCustomerId(e.target.value)}
+                    className="w-full h-10 px-3 text-xs sm:text-sm border border-line rounded-xl bg-surface text-ink-strong focus:outline-none focus:border-flame"
+                  >
+                    <option value="">عميل نقدي (بدون تسجيل حساب)</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} {c.phone ? `(${c.phone})` : ''} {c.currentBalance > 0 ? `- عليه دين: ${c.currentBalance} ج.م` : ''}
+                      </option>
+                    ))}
+                  </select>
                 </div>
-                <select
-                  value={selectedCustomerId}
-                  onChange={(e) => setSelectedCustomerId(e.target.value)}
-                  className="w-full h-10 px-3 text-xs sm:text-sm border border-line rounded-xl bg-surface text-ink-strong focus:outline-none focus:border-flame"
-                >
-                  <option value="">عميل نقدي (بدون تسجيل حساب)</option>
-                  {customers.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} {c.phone ? `(${c.phone})` : ''} {c.currentBalance > 0 ? `- عليه دين: ${c.currentBalance} ج.م` : ''}
-                    </option>
-                  ))}
-                </select>
-              </div>
+              )}
 
               {/* بنود الفاتورة */}
               <div className="space-y-2 max-h-56 overflow-y-auto divide-y divide-divider">
@@ -1023,68 +1040,72 @@ export default function NewSalePage() {
                 )}
               </div>
 
-              {/* طرق الدفع المصرية */}
-              <div className="space-y-2 pt-2 border-t border-divider">
-                <label className="text-xs font-bold text-ink">طريقة السداد</label>
-                <div className="grid grid-cols-4 gap-1.5 text-center text-xs">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod('cash');
-                      setIsPaidAmountManual(false);
-                    }}
-                    className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'cash'
-                      ? 'bg-success text-success-ink border-success'
-                      : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                      }`}
-                  >
-                    كاش
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod('wallet');
-                      setIsPaidAmountManual(false);
-                    }}
-                    className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'wallet'
-                      ? 'bg-primary text-primary-fg border-flame'
-                      : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                      }`}
-                  >
-                    محفظة
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod('instapay');
-                      setIsPaidAmountManual(false);
-                    }}
-                    className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'instapay'
-                      ? 'bg-fantastic text-palladian border-fantastic'
-                      : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                      }`}
-                  >
-                    إنستاباي
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaymentMethod('credit');
-                      setIsPaidAmountManual(true);
-                      setPaidAmountInput('0');
-                    }}
-                    className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'credit'
-                      ? 'bg-truffle text-truffle-ink border-truffle'
-                      : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
-                      }`}
-                  >
-                    آجل
-                  </button>
+              {/* طرق الدفع المصرية (تُخفى عند الدفع عند التسليم، وتعرض 3 طرق فقط عند دفع الآن في الدليفري) */}
+              {!isDeliveryOnDelivery && (
+                <div className="space-y-2 pt-2 border-t border-divider">
+                  <label className="text-xs font-bold text-ink">طريقة السداد</label>
+                  <div className={`grid ${isDeliveryPayNow ? 'grid-cols-3' : 'grid-cols-4'} gap-1.5 text-center text-xs`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethod('cash');
+                        setIsPaidAmountManual(false);
+                      }}
+                      className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'cash'
+                        ? 'bg-success text-success-ink border-success'
+                        : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                        }`}
+                    >
+                      كاش
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethod('wallet');
+                        setIsPaidAmountManual(false);
+                      }}
+                      className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'wallet'
+                        ? 'bg-primary text-primary-fg border-flame'
+                        : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                        }`}
+                    >
+                      محفظة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethod('instapay');
+                        setIsPaidAmountManual(false);
+                      }}
+                      className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'instapay'
+                        ? 'bg-fantastic text-palladian border-fantastic'
+                        : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                        }`}
+                    >
+                      إنستاباي
+                    </button>
+                    {!isDeliveryPayNow && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPaymentMethod('credit');
+                          setIsPaidAmountManual(true);
+                          setPaidAmountInput('0');
+                        }}
+                        className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'credit'
+                          ? 'bg-truffle text-truffle-ink border-truffle'
+                          : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                          }`}
+                      >
+                        آجل
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
-              {/* الخصم والمبلغ المدفوع */}
-              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-divider">
+              {/* الخصم والمبلغ المدفوع (يُخفى المبلغ المدفوع عند الدفع عند التسليم) */}
+              <div className={`grid ${isDeliveryOnDelivery ? 'grid-cols-1' : 'grid-cols-2'} gap-2 pt-2 border-t border-divider`}>
                 <div>
                   <label htmlFor="pos-overall-discount" className="text-[11px] font-bold text-ink">
                     خصم إضافي (ج.م)
@@ -1119,23 +1140,25 @@ export default function NewSalePage() {
                     </p>
                   )}
                 </div>
-                <div>
-                  <label htmlFor="pos-paid-amount" className="text-[11px] font-bold text-ink">
-                    المبلغ المدفوع (ج.م)
-                  </label>
-                  <input
-                    id="pos-paid-amount"
-                    name="paidAmount"
-                    type="number"
-                    aria-label="المبلغ المدفوع (ج.م)"
-                    value={isPaidAmountManual ? paidAmountInput : actualPaidAmount}
-                    onChange={(e) => {
-                      setIsPaidAmountManual(true);
-                      setPaidAmountInput(e.target.value);
-                    }}
-                    className="w-full h-9 px-2 text-xs border border-line bg-surface rounded-lg font-bold text-success focus:outline-none focus:border-flame"
-                  />
-                </div>
+                {!isDeliveryOnDelivery && (
+                  <div>
+                    <label htmlFor="pos-paid-amount" className="text-[11px] font-bold text-ink">
+                      المبلغ المدفوع (ج.م)
+                    </label>
+                    <input
+                      id="pos-paid-amount"
+                      name="paidAmount"
+                      type="number"
+                      aria-label="المبلغ المدفوع (ج.م)"
+                      value={isPaidAmountManual ? paidAmountInput : actualPaidAmount}
+                      onChange={(e) => {
+                        setIsPaidAmountManual(true);
+                        setPaidAmountInput(e.target.value);
+                      }}
+                      className="w-full h-9 px-2 text-xs border border-line bg-surface rounded-lg font-bold text-success focus:outline-none focus:border-flame"
+                    />
+                  </div>
+                )}
               </div>
 
               {/* ملخص المبالغ والزر الكبير */}
@@ -1208,7 +1231,7 @@ export default function NewSalePage() {
 
       {/* نافذة إضافة عميل سريعاً */}
       <Dialog
-        isOpen={isAddCustomerOpen}
+        isOpen={isAddCustomerOpen && !isDeliveryMode}
         onClose={() => setIsAddCustomerOpen(false)}
         title="إضافة عميل جديد سريعاً"
         description="سجل اسم وهاتف العميل ليتم اختياره فوراً في هذه الفاتورة"

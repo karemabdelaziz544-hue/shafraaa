@@ -515,3 +515,143 @@ test('D1/D2) استبدال السياسات الواسعة بعرض delivery_in
   assert.ok(syncSrc.includes('totalCost: 0,'));
   assert.ok(syncSrc.includes('grossProfit: 0,'));
 });
+
+test('Follow-up 5 (D1/D2/D3): وضع الدليفري يخفي العميل النقدي وطريقة السداد والمبلغ المدفوع عند التسليم ويمرر الطريقة المختارة عند دفع الآن', async () => {
+  const createdSales = [];
+  const harness = createReactHarness();
+  const product = {
+    id: 'p1',
+    name: 'سمك بلطي',
+    barcode: '123',
+    categoryId: null,
+    category: 'أسماك',
+    preparationIds: [],
+    costPrice: 50,
+    extraCost: 0,
+    salePrice: 100,
+    openingStock: 10,
+    currentStock: 10,
+    minStockAlert: 1,
+    unit: 'كيلو',
+    createdAt: '',
+  };
+  const posMod = loadTsModule(
+    'app/sales/new/page.tsx',
+    createCommonMocks(harness.ReactMock, {
+      products: [product],
+      categories: [],
+      features: { preparations: true, returns: false, delivery: true },
+      getProductPreparations: () => [],
+      customers: [{ id: 'cust-1', name: 'محمود', phone: '01099998888', currentBalance: 0 }],
+      shopName: 'السطوحي',
+      shopTimezone: 'Africa/Cairo',
+      isDateLocked: () => ({ locked: false }),
+      createSaleInvoice: async (payload) => {
+        createdSales.push(payload);
+        return { ok: true, invoice: { id: `inv-${createdSales.length}`, invoiceNumber: 'INV-1', items: [] } };
+      },
+      createDeliveryOrder: async () => ({ ok: true, deliveryId: 'del-1' }),
+      activeDrawer: { id: 'd1', status: 'open', openedAt: '2026-12-29T08:00:00Z' },
+      drawerSessions: [],
+      reopenDrawerSession: async () => ({ ok: true }),
+      addCustomer: async () => ({ ok: false }),
+      can: () => true,
+      isInitialLoading: false,
+    })
+  );
+
+  // استلام من الفرع (الوضع العادي) يعرض كل شيء
+  let tree = harness.render(posMod.default);
+  const pickupText = getText(tree);
+  assert.ok(pickupText.includes('عميل نقدي (بدون تسجيل حساب)'));
+  assert.ok(pickupText.includes('+ إضافة عميل سريعاً'));
+  assert.ok(pickupText.includes('طريقة السداد'));
+  assert.ok(pickupText.includes('آجل'));
+  assert.ok(findAll(tree, (el) => el.type === 'input' && el.props.id === 'pos-paid-amount').length === 1);
+
+  // التبديل إلى دليفري (الافتراضي: عند التسليم)
+  findAll(tree, (el) => el.type === 'button' && getText(el).trim() === 'دليفري')[0].props.onClick();
+  tree = harness.rerender();
+  const onDelText = getText(tree);
+  assert.ok(!onDelText.includes('عميل نقدي (بدون تسجيل حساب)'));
+  assert.ok(!onDelText.includes('+ إضافة عميل سريعاً'));
+  assert.ok(!onDelText.includes('طريقة السداد'));
+  assert.ok(!findAll(tree, (el) => el.type === 'input' && el.props.id === 'pos-paid-amount').length);
+
+  // إتمام طلب عند التسليم -> credit و paidAmount = 0
+  findAll(tree, (el) => el.type === 'button' && getText(el).includes('سمك بلطي'))[0].props.onClick();
+  tree = harness.rerender();
+  findAll(tree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-name')[0].props.onChange({ target: { value: 'محمود' } });
+  findAll(tree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-phone')[0].props.onChange({ target: { value: '01099998888' } });
+  findAll(tree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-address')[0].props.onChange({ target: { value: 'دمياط الجديدة، شارع 100' } });
+  tree = harness.rerender();
+  findAll(tree, (el) => el.type === 'button' && getText(el).includes('إتمام وحفظ الفاتورة'))[0].props.onClick();
+  tree = harness.rerender();
+  await findAll(tree, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0].props.onClick();
+  assert.strictEqual(createdSales.length, 1);
+  assert.strictEqual(createdSales[0].paymentMethod, 'credit');
+  assert.strictEqual(createdSales[0].paidAmount, 0);
+
+  // العودة إلى «استلام من الفرع» يعيد كامل الواجهة العادية
+  tree = harness.rerender();
+  findAll(tree, (el) => el.type === 'button' && getText(el).trim() === 'استلام من الفرع')[0].props.onClick();
+  tree = harness.rerender();
+  const restoredText = getText(tree);
+  assert.ok(restoredText.includes('عميل نقدي (بدون تسجيل حساب)'));
+  assert.ok(restoredText.includes('+ إضافة عميل سريعاً'));
+  assert.ok(restoredText.includes('طريقة السداد'));
+  assert.ok(restoredText.includes('آجل'));
+
+  // جلسة جديدة: دليفري + دفع الآن -> 3 طرق فقط بدون «آجل»، واستخدام الطريقة المختارة (إنستاباي)
+  const h2 = createReactHarness();
+  const posMod2 = loadTsModule(
+    'app/sales/new/page.tsx',
+    createCommonMocks(h2.ReactMock, {
+      products: [product],
+      categories: [],
+      features: { preparations: true, returns: false, delivery: true },
+      getProductPreparations: () => [],
+      customers: [{ id: 'cust-1', name: 'محمود', phone: '01099998888', currentBalance: 0 }],
+      shopName: 'السطوحي',
+      shopTimezone: 'Africa/Cairo',
+      isDateLocked: () => ({ locked: false }),
+      createSaleInvoice: async (payload) => {
+        createdSales.push(payload);
+        return { ok: true, invoice: { id: `inv-${createdSales.length}`, invoiceNumber: 'INV-2', items: [] } };
+      },
+      createDeliveryOrder: async () => ({ ok: true, deliveryId: 'del-2' }),
+      activeDrawer: { id: 'd1', status: 'open', openedAt: '2026-12-29T08:00:00Z' },
+      drawerSessions: [],
+      reopenDrawerSession: async () => ({ ok: true }),
+      addCustomer: async () => ({ ok: false }),
+      can: () => true,
+      isInitialLoading: false,
+    })
+  );
+  let tree2 = h2.render(posMod2.default);
+  findAll(tree2, (el) => el.type === 'button' && getText(el).trim() === 'دليفري')[0].props.onClick();
+  tree2 = h2.rerender();
+  findAll(tree2, (el) => el.type === 'button' && getText(el).trim() === 'دفع الآن')[0].props.onClick();
+  tree2 = h2.rerender();
+  const payNowText = getText(tree2);
+  assert.ok(payNowText.includes('طريقة السداد'));
+  assert.ok(payNowText.includes('كاش'));
+  assert.ok(payNowText.includes('محفظة'));
+  assert.ok(payNowText.includes('إنستاباي'));
+  assert.ok(!payNowText.includes('آجل'), 'لا يجب عرض زر آجل عند دفع الآن في الدليفري');
+  assert.ok(findAll(tree2, (el) => el.type === 'input' && el.props.id === 'pos-paid-amount').length === 1);
+
+  findAll(tree2, (el) => el.type === 'button' && getText(el).trim() === 'إنستاباي')[0].props.onClick();
+  findAll(tree2, (el) => el.type === 'button' && getText(el).includes('سمك بلطي'))[0].props.onClick();
+  tree2 = h2.rerender();
+  findAll(tree2, (el) => el.type === 'input' && el.props.id === 'pos-delivery-name')[0].props.onChange({ target: { value: 'محمود' } });
+  findAll(tree2, (el) => el.type === 'input' && el.props.id === 'pos-delivery-phone')[0].props.onChange({ target: { value: '01099998888' } });
+  findAll(tree2, (el) => el.type === 'input' && el.props.id === 'pos-delivery-address')[0].props.onChange({ target: { value: 'دمياط الجديدة، شارع 100' } });
+  tree2 = h2.rerender();
+  findAll(tree2, (el) => el.type === 'button' && getText(el).includes('إتمام وحفظ الفاتورة'))[0].props.onClick();
+  tree2 = h2.rerender();
+  await findAll(tree2, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0].props.onClick();
+  assert.strictEqual(createdSales.length, 2);
+  assert.strictEqual(createdSales[1].paymentMethod, 'instapay');
+  assert.strictEqual(createdSales[1].paidAmount, 100);
+});
