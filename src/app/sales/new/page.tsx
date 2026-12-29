@@ -105,6 +105,7 @@ export default function NewSalePage() {
   const [deliveryPhone, setDeliveryPhone] = useState('');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState('');
+  const [deliveryKitchenNote, setDeliveryKitchenNote] = useState('');
   const [deliveryPaymentMode, setDeliveryPaymentMode] = useState<DeliveryPaymentMode>('on_delivery');
   const [deliveryDriverName, setDeliveryDriverName] = useState('');
   const [custSaveState, setCustSaveState] = useState<SaveButtonState>('idle');
@@ -547,6 +548,7 @@ export default function NewSalePage() {
         phone: normalizedDelivery.phone,
         address: normalizedDelivery.address,
         notes: deliveryNotes,
+        kitchenNote: deliveryKitchenNote,
         paymentMode: normalizedDelivery.paymentMode,
         driverName: deliveryDriverName,
       });
@@ -583,6 +585,7 @@ export default function NewSalePage() {
       setDeliveryPhone('');
       setDeliveryAddress('');
       setDeliveryNotes('');
+      setDeliveryKitchenNote('');
       setDeliveryPaymentMode('on_delivery');
       setDeliveryDriverName('');
     }
@@ -878,6 +881,25 @@ export default function NewSalePage() {
                           onChange={(e) => setDeliveryNotes(e.target.value)}
                           placeholder="مثال: رن الجرس مرتين"
                           className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between mb-1">
+                          <label htmlFor="pos-delivery-kitchen-note" className="text-[11px] font-bold text-ink">
+                            ملاحظة للمطبخ (اختياري)
+                          </label>
+                          <span className="text-[10px] text-ink-muted font-mono">
+                            {deliveryKitchenNote.length}/300
+                          </span>
+                        </div>
+                        <textarea
+                          id="pos-delivery-kitchen-note"
+                          rows={2}
+                          maxLength={300}
+                          value={deliveryKitchenNote}
+                          onChange={(e) => setDeliveryKitchenNote(e.target.value)}
+                          placeholder="مثال: بدون بصل، سنجاري، متقطع"
+                          className="w-full p-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame resize-none"
                         />
                       </div>
                     </div>

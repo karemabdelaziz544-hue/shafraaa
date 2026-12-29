@@ -354,6 +354,22 @@ export default function DeliveryPage() {
                     </div>
                   </div>
 
+                  {/* ملاحظة للمطبخ — تظهر دائماً عند وجودها دون شرط حالة أو صلاحية */}
+                  {order.kitchenNote && (
+                    <div
+                      role="note"
+                      className="bg-warning-bg border-2 border-warning-border rounded-lg p-2.5 space-y-1"
+                    >
+                      <div className="flex items-center gap-1.5 text-[11px] font-black text-warning">
+                        <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
+                        <span>ملاحظة للمطبخ</span>
+                      </div>
+                      <p className="text-sm font-bold text-ink-strong leading-relaxed whitespace-pre-wrap">
+                        {order.kitchenNote}
+                      </p>
+                    </div>
+                  )}
+
                   {/* بيانات التواصل والعنوان */}
                   <div className="space-y-1.5 text-xs">
                     <a

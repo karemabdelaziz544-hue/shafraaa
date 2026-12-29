@@ -35,6 +35,7 @@ export interface DeliveryOrder {
   customerPhone: string;
   customerAddress: string;
   notes: string;
+  kitchenNote: string;
   driverName: string;
   paymentMode: DeliveryPaymentMode;
   status: DeliveryStatus;
@@ -137,6 +138,22 @@ export function validateDeliveryTransition(
     }
   }
   return { ok: true };
+}
+
+export const KITCHEN_NOTE_MAX_LENGTH = 300;
+
+export function validateKitchenNote(
+  raw: string | null | undefined
+): { ok: boolean; value: string; error?: string } {
+  const value = String(raw || '').trim();
+  if (value.length > KITCHEN_NOTE_MAX_LENGTH) {
+    return {
+      ok: false,
+      value,
+      error: 'ملاحظة المطبخ يجب ألا تتجاوز 300 حرف.',
+    };
+  }
+  return { ok: true, value };
 }
 
 export function validateDeliveryOrderInput(input: {

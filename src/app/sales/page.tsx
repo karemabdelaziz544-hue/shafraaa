@@ -138,6 +138,7 @@ export default function SalesHistoryPage() {
   const [delPhone, setDelPhone] = useState('');
   const [delAddress, setDelAddress] = useState('');
   const [delNotes, setDelNotes] = useState('');
+  const [delKitchenNote, setDelKitchenNote] = useState('');
   const [delPaymentMode, setDelPaymentMode] = useState<DeliveryPaymentMode>('on_delivery');
   const [delDriver, setDelDriver] = useState('');
   const [delError, setDelError] = useState<string | null>(null);
@@ -193,6 +194,7 @@ export default function SalesHistoryPage() {
     setDelPhone(existingCust?.phone || '');
     setDelAddress('');
     setDelNotes('');
+    setDelKitchenNote('');
     setDelPaymentMode(inv.remainingAmount > 0 ? 'on_delivery' : 'now');
     setDelDriver('');
     setDelError(null);
@@ -244,6 +246,7 @@ export default function SalesHistoryPage() {
       phone: check.normalized.phone,
       address: check.normalized.address,
       notes: delNotes,
+      kitchenNote: delKitchenNote,
       paymentMode: check.normalized.paymentMode,
       driverName: delDriver,
     });
@@ -1394,6 +1397,25 @@ export default function SalesHistoryPage() {
                 value={delNotes}
                 onChange={(e) => setDelNotes(e.target.value)}
                 className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame"
+              />
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label htmlFor="sales-delivery-kitchen-note" className="text-[11px] font-bold text-ink">
+                  ملاحظة للمطبخ (اختياري)
+                </label>
+                <span className="text-[10px] text-ink-muted font-mono">
+                  {delKitchenNote.length}/300
+                </span>
+              </div>
+              <textarea
+                id="sales-delivery-kitchen-note"
+                rows={2}
+                maxLength={300}
+                value={delKitchenNote}
+                onChange={(e) => setDelKitchenNote(e.target.value)}
+                placeholder="مثال: بدون بصل، سنجاري، متقطع"
+                className="w-full p-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame resize-none"
               />
             </div>
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">

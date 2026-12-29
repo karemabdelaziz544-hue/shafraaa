@@ -1400,6 +1400,7 @@ export async function loadShopDataFromSupabase(
         customerPhone: d.customer_phone || '',
         customerAddress: d.customer_address || '',
         notes: d.notes || '',
+        kitchenNote: d.kitchen_note || '',
         driverName: d.driver_name || '',
         paymentMode: (d.payment_mode === 'now' ? 'now' : 'on_delivery') as DeliveryPaymentMode,
         status: (d.status || 'received') as DeliveryStatus,

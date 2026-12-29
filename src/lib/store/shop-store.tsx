@@ -48,6 +48,7 @@ import {
 import {
   validateDeliveryOrderInput,
   validateDeliveryTransition,
+  validateKitchenNote,
   type DeliveryOrder,
   type DeliveryOrderEvent,
   type DeliveryStatus,
@@ -660,6 +661,7 @@ interface ShopContextType {
     phone: string;
     address: string;
     notes?: string;
+    kitchenNote?: string;
     paymentMode: DeliveryPaymentMode;
     driverName?: string;
   }) => Promise<ActionResult & { deliveryId?: string }>;
@@ -5659,6 +5661,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     phone: string;
     address: string;
     notes?: string;
+    kitchenNote?: string;
     paymentMode: DeliveryPaymentMode;
     driverName?: string;
   }): Promise<ActionResult & { deliveryId?: string }> => {
@@ -5676,6 +5679,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     });
     if (!validated.ok || !validated.normalized) {
       return { ok: false, error: validated.error || 'بيانات طلب الدليفري غير صالحة.' };
+    }
+
+    const kitchen = validateKitchenNote(input.kitchenNote);
+    if (!kitchen.ok) {
+      return { ok: false, error: kitchen.error || 'ملاحظة المطبخ يجب ألا تتجاوز 300 حرف.' };
     }
 
     // فحص مسبق اختياري للتكرار فقط إذا كان الطلب موجوداً في الذاكرة المحلية (لا يحجب عند غياب السجل)
@@ -5706,6 +5714,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         customerPhone: norm.phone,
         customerAddress: norm.address,
         notes,
+        kitchenNote: kitchen.value,
         driverName,
         paymentMode: norm.paymentMode,
         status: 'received',
@@ -5749,6 +5758,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           p_notes: notes || null,
           p_payment_mode: norm.paymentMode,
           p_driver_name: driverName || null,
+          p_kitchen_note: kitchen.value || null,
         });
         if (rpcRes.error) {
           const code = rpcRes.error.code || '';
@@ -5759,7 +5769,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             /create_delivery_order|could not find the function/i.test(rawMsg)
           ) {
             throw new Error(
-              'تعذر إنشاء طلب الدليفري لأن تحديث قاعدة البيانات (Migration 0028) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+              'تعذر إنشاء طلب الدليفري لأن تحديث قاعدة البيانات (Migrations 0028/0031) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
             );
           }
         }

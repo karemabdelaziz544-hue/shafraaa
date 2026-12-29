@@ -345,6 +345,7 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
     customerPhone: '01012345678',
     customerAddress: 'شارع النيل عمارة 5',
     notes: 'بدون شطة',
+    kitchenNote: 'بدون بصل',
     driverName: 'أحمد',
     paymentMode: 'on_delivery',
     status: 'received',
@@ -384,6 +385,8 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
   assert.ok(kitchenText.includes('سمك بوري (مشوي)'));
   assert.ok(kitchenText.includes('متأخر'), 'يجب إظهار تحذير التأخير بعد 20 دقيقة');
   assert.ok(kitchenText.includes('تم التجهيز'));
+  assert.ok(kitchenText.includes('ملاحظة للمطبخ'), 'يجب عرض عنوان ملاحظة المطبخ');
+  assert.ok(kitchenText.includes('بدون بصل'), 'يجب عرض نص ملاحظة المطبخ في البطاقة');
   assert.ok(!kitchenText.includes('250.00 ج.م'), 'مستخدم المطبخ لا يجب أن يرى أي مبالغ');
   assert.ok(!kitchenText.includes('تحصيل'), 'مستخدم المطبخ لا يجب أن يرى زر تحصيل');
 
@@ -969,4 +972,145 @@ test('Follow-up 7 (F5): صفحة العملاء تستثني الفواتير ا
   const stmtText = getText(stmtDialog);
   assert.ok(!stmtText.includes('INV-PEND-99'), 'يجب استثناء الفاتورة المعلقة من كشف حساب العميل');
   assert.ok(stmtText.includes('INV-CRED-77'), 'يجب عرض فاتورة الآجل الحقيقية في كشف حساب العميل');
+});
+
+test('Kitchen Note (G1/G2): Migration 0031 تضيف kitchen_note ومعامل p_kitchen_note التاسع دون تعديل 0028-0030', () => {
+  const mig31 = readRepo('supabase/migrations/20261229_000031_delivery_kitchen_note.sql');
+  const codeOnly = mig31
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('--'))
+    .join('\n');
+
+  assert.ok(mig31.includes('ADD COLUMN IF NOT EXISTS kitchen_note TEXT;'));
+  assert.ok(mig31.includes('char_length(kitchen_note) <= 300'));
+  assert.ok(
+    mig31.includes(
+      'DROP FUNCTION IF EXISTS public.create_delivery_order(UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT);'
+    )
+  );
+  assert.ok(mig31.includes('p_kitchen_note TEXT DEFAULT NULL'));
+  assert.ok(
+    mig31.includes(
+      'REVOKE ALL ON FUNCTION public.create_delivery_order(UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) FROM PUBLIC, anon;'
+    )
+  );
+  assert.ok(
+    mig31.includes(
+      'GRANT EXECUTE ON FUNCTION public.create_delivery_order(UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO authenticated, service_role;'
+    )
+  );
+  assert.ok(!/ALTER\s+TABLE\s+public\.sales_invoices/i.test(codeOnly));
+  assert.ok(!/\bpaid_amount\b/i.test(codeOnly));
+  assert.ok(!/\bseed_shop_rbac\b/i.test(codeOnly));
+  assert.ok(!/\bdelivery_invoice_view\b/i.test(codeOnly));
+
+  // عدم المساس بالميجريشنات السابقة 0028/0029/0030
+  for (const prev of [
+    'supabase/migrations/20261229_000028_delivery_module.sql',
+    'supabase/migrations/20261229_000029_pending_payment_method.sql',
+    'supabase/migrations/20261229_000030_invoice_payments.sql',
+  ]) {
+    assert.ok(!readRepo(prev).includes('kitchen_note'), `${prev} لا يجب أن يحتوي kitchen_note`);
+  }
+});
+
+test('Kitchen Note (G3/G4/G5): التحقق من validateKitchenNote وتخزين المتجر وحقل الكاشير', async () => {
+  const delivery = loadTsModule('lib/delivery.ts');
+  assert.strictEqual(delivery.KITCHEN_NOTE_MAX_LENGTH, 300);
+  assert.deepStrictEqual(delivery.validateKitchenNote('أ'.repeat(300)), {
+    ok: true,
+    value: 'أ'.repeat(300),
+  });
+  const tooLong = delivery.validateKitchenNote('أ'.repeat(301));
+  assert.strictEqual(tooLong.ok, false);
+  assert.strictEqual(tooLong.error, 'ملاحظة المطبخ يجب ألا تتجاوز 300 حرف.');
+  assert.deepStrictEqual(delivery.validateKitchenNote('   \n\t  '), { ok: true, value: '' });
+
+  // فحص store createDeliveryOrder: التحقق قبل RPC + تمرير p_kitchen_note + حفظ kitchenNote محلياً
+  const storeSrc = readRepo('src/lib/store/shop-store.tsx');
+  const cdoStart = storeSrc.indexOf('const createDeliveryOrder = async (');
+  const cdoEnd = storeSrc.indexOf('const updateDeliveryStatus = async (', cdoStart);
+  const cdoBody = storeSrc.slice(cdoStart, cdoEnd);
+  const validateIdx = cdoBody.indexOf('validateKitchenNote(input.kitchenNote)');
+  const rpcIdx = cdoBody.indexOf("sb.rpc('create_delivery_order'");
+  assert.ok(validateIdx > -1 && rpcIdx > validateIdx, 'يجب التحقق من طول ملاحظة المطبخ قبل استدعاء RPC');
+  assert.ok(cdoBody.includes('kitchenNote: kitchen.value'));
+  assert.ok(cdoBody.includes('p_kitchen_note: kitchen.value || null'));
+  assert.ok(cdoBody.includes('note: notes || null'), 'يجب إبقاء note الخاص بـ delivery_order_events على notes فقط');
+  assert.ok(cdoBody.includes('Migrations 0028/0031'));
+
+  // فحص shop-sync.ts
+  const syncSrc = readRepo('src/lib/supabase/shop-sync.ts');
+  assert.ok(syncSrc.includes("kitchenNote: d.kitchen_note || '',"));
+
+  // فحص واجهة الكاشير: حقل ملاحظة للمطبخ بحد 300 حرف وتمرير القيمة
+  const createdDeliveries = [];
+  const hPos = createReactHarness();
+  const posMod = loadTsModule(
+    'app/sales/new/page.tsx',
+    createCommonMocks(hPos.ReactMock, {
+      products: [
+        {
+          id: 'p1',
+          name: 'سمك بلطي',
+          barcode: '123',
+          categoryId: null,
+          category: 'أسماك',
+          preparationIds: [],
+          costPrice: 50,
+          extraCost: 0,
+          salePrice: 100,
+          openingStock: 10,
+          currentStock: 10,
+          minStockAlert: 1,
+          unit: 'كيلو',
+          createdAt: '',
+        },
+      ],
+      categories: [],
+      features: { preparations: true, returns: false, delivery: true },
+      getProductPreparations: () => [],
+      customers: [{ id: 'cust-1', name: 'محمود', phone: '01099998888', currentBalance: 0 }],
+      shopName: 'السطوحي',
+      shopTimezone: 'Africa/Cairo',
+      isDateLocked: () => ({ locked: false }),
+      createSaleInvoice: async () => ({
+        ok: true,
+        invoice: { id: 'inv-kn-1', invoiceNumber: 'INV-KN-1', items: [] },
+      }),
+      createDeliveryOrder: async (d) => {
+        createdDeliveries.push(d);
+        return { ok: true, deliveryId: 'del-kn-1' };
+      },
+      activeDrawer: { id: 'd1', status: 'open', openedAt: '2026-12-29T08:00:00Z' },
+      drawerSessions: [],
+      reopenDrawerSession: async () => ({ ok: true }),
+      addCustomer: async () => ({ ok: false }),
+      can: () => true,
+      isInitialLoading: false,
+    })
+  );
+
+  let posTree = hPos.render(posMod.default);
+  findAll(posTree, (el) => el.type === 'button' && getText(el).trim() === 'دليفري')[0].props.onClick();
+  posTree = hPos.rerender();
+  assert.ok(getText(posTree).includes('ملاحظة للمطبخ'));
+  const kitchenTextarea = findAll(
+    posTree,
+    (el) => el.type === 'textarea' && el.props.id === 'pos-delivery-kitchen-note'
+  )[0];
+  assert.ok(kitchenTextarea, 'يجب وجود textarea لملاحظة المطبخ');
+  assert.strictEqual(kitchenTextarea.props.maxLength, 300);
+
+  kitchenTextarea.props.onChange({ target: { value: 'سنجاري بدون بصل' } });
+  findAll(posTree, (el) => el.type === 'button' && getText(el).includes('سمك بلطي'))[0].props.onClick();
+  findAll(posTree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-name')[0].props.onChange({ target: { value: 'محمود' } });
+  findAll(posTree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-phone')[0].props.onChange({ target: { value: '01099998888' } });
+  findAll(posTree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-address')[0].props.onChange({ target: { value: 'دمياط الجديدة، شارع 100' } });
+  posTree = hPos.rerender();
+  findAll(posTree, (el) => el.type === 'button' && getText(el).includes('إتمام وحفظ الفاتورة'))[0].props.onClick();
+  posTree = hPos.rerender();
+  await findAll(posTree, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0].props.onClick();
+  assert.strictEqual(createdDeliveries.length, 1);
+  assert.strictEqual(createdDeliveries[0].kitchenNote, 'سنجاري بدون بصل');
 });
