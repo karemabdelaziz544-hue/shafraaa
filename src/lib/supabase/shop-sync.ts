@@ -320,7 +320,7 @@ export async function loadShopDataFromSupabase(
     Boolean(permissions['expenses.view']);
 
   const canReadCategories = Boolean(
-    permissions['products.view'] || permissions['categories.view']
+    permissions['products.view'] || permissions['categories.view'] || permissions['pos.view']
   );
 
   const productSelectCols = canSeeCostProfit

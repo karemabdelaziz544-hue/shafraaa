@@ -147,6 +147,13 @@ function loadTsModule(relPath, extraMocks = {}) {
         return loadTsModule(`${sub}.ts`, extraMocks);
       }
     }
+    if (req.startsWith('@/components/')) {
+      const sub = req.replace(/^@\//, '');
+      const tsxPath = path.resolve(__dirname, '..', `${sub}.tsx`);
+      if (fs.existsSync(tsxPath)) {
+        return loadTsModule(`${sub}.tsx`, extraMocks);
+      }
+    }
     if (req.startsWith('./')) {
       const dir = path.dirname(relPath);
       const joined = path.join(dir, `${req.slice(2)}.ts`);
@@ -305,7 +312,7 @@ test('1) الكاشير يقبل الكمية العشرية 0.75، إجمالي
   let tree = harness.render(NewSalePage);
 
   // إضافة «لحم بتلو طازج» إلى السلة بالنقر على بطاقته
-  const meatCard = findAll(tree, (el) => el.type === 'div' && typeof el.props.onClick === 'function' && getText(el).includes('لحم بتلو طازج'))[0];
+  const meatCard = findAll(tree, (el) => (el.type === 'div' || el.type === 'button') && typeof el.props.onClick === 'function' && getText(el).includes('لحم بتلو طازج'))[0];
   assert.ok(meatCard, 'بطاقة المنتج يجب أن تكون موجودة في الكاشير');
   meatCard.props.onClick();
   tree = harness.rerender();
@@ -363,7 +370,7 @@ test('1) الكاشير يقبل الكمية العشرية 0.75، إجمالي
 
   // التحقق من إعادة التعيين إلى 1 عند تفريغ الحقل + السقوط الافتراضي إلى «قطعة» عند غياب الوحدة
   tree = harness.rerender();
-  const meatCard2 = findAll(tree, (el) => el.type === 'div' && typeof el.props.onClick === 'function' && getText(el).includes('لحم بتلو طازج'))[0];
+  const meatCard2 = findAll(tree, (el) => (el.type === 'div' || el.type === 'button') && typeof el.props.onClick === 'function' && getText(el).includes('لحم بتلو طازج'))[0];
   meatCard2.props.onClick();
   tree = harness.rerender();
 
@@ -383,7 +390,7 @@ test('1) الكاشير يقبل الكمية العشرية 0.75، إجمالي
   assert.strictEqual(qtyInputAfterClear.props.value, 1, 'تفريغ الحقل يجب أن يعيد الكمية إلى 1');
 
   // إضافة منتج بلا وحدة للتحقق من Fallback «قطعة»
-  const fallbackCard = findAll(tree, (el) => el.type === 'div' && typeof el.props.onClick === 'function' && getText(el).includes('فحم شواء'))[0];
+  const fallbackCard = findAll(tree, (el) => (el.type === 'div' || el.type === 'button') && typeof el.props.onClick === 'function' && getText(el).includes('فحم شواء'))[0];
   fallbackCard.props.onClick();
   tree = harness.rerender();
   assert.ok(getText(tree).includes('ج.م/قطعة'), 'عند غياب وحدة المنتج يجب السقوط الافتراضي إلى «ج.م/قطعة»');

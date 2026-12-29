@@ -5,7 +5,6 @@ import dynamic from 'next/dynamic';
 import { AnimatePresence, m } from 'framer-motion';
 import {
   ShoppingCart,
-  Search,
   Camera,
   CheckCircle2,
   AlertTriangle,
@@ -13,8 +12,14 @@ import {
   UserPlus,
   Lock,
   RotateCcw,
+  Info,
 } from 'lucide-react';
 import { useShop, Product } from '@/lib/store/shop-store';
+import {
+  PosCategoryBrowser,
+  POS_ALL_PRODUCTS_ID,
+  POS_UNCATEGORIZED_ID,
+} from '@/components/pos/pos-category-browser';
 import { Button, SaveButtonState } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
@@ -48,6 +53,8 @@ interface CartItem {
 export default function NewSalePage() {
   const {
     products,
+    categories = [],
+    getCategoryPath,
     customers,
     shopName,
     shopTimezone,
@@ -63,6 +70,8 @@ export default function NewSalePage() {
   const { successToast, errorToast } = useToast();
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
+  const [scannedHint, setScannedHint] = useState<string | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
@@ -137,16 +146,6 @@ export default function NewSalePage() {
       setAddCustError('');
     }, 450);
   };
-
-  const filteredProducts = products.filter((p) => {
-    if (!searchQuery.trim()) return true;
-    const q = searchQuery.toLowerCase();
-    return (
-      p.name.toLowerCase().includes(q) ||
-      (p.barcode && p.barcode.includes(q)) ||
-      (p.category && p.category.toLowerCase().includes(q))
-    );
-  });
 
   const clearQuantityDraft = (productId: string) => {
     setQuantityDrafts((prev) => {
@@ -289,6 +288,28 @@ export default function NewSalePage() {
     const found = products.find((p) => p.barcode === barcode);
     if (found) {
       addToCart(found);
+      if (
+        categories.length > 0 &&
+        activeCategoryId !== null &&
+        activeCategoryId !== POS_ALL_PRODUCTS_ID
+      ) {
+        const knownIds = new Set(categories.map((c) => c.id));
+        const foundEffectiveCategoryId =
+          found.categoryId && knownIds.has(found.categoryId)
+            ? found.categoryId
+            : POS_UNCATEGORIZED_ID;
+        if (foundEffectiveCategoryId !== activeCategoryId) {
+          const pathLabel =
+            (found.categoryId && knownIds.has(found.categoryId) && getCategoryPath
+              ? getCategoryPath(found.categoryId)
+              : '') || 'بدون قسم';
+          setScannedHint(`تمت إضافة "${found.name}" من قسم: ${pathLabel}`);
+        } else {
+          setScannedHint(null);
+        }
+      } else {
+        setScannedHint(null);
+      }
     } else {
       setInvoiceWarning(`لم يتم العثور على منتج بالباركود: ${barcode}`);
     }
@@ -382,6 +403,8 @@ export default function NewSalePage() {
     setOverallDiscount(0);
     setIsPaidAmountManual(false);
     setPaidAmountInput('');
+    setActiveCategoryId(null);
+    setScannedHint(null);
     setTimeout(() => {
       setSaleSaveState('idle');
       saleLockRef.current = false;
@@ -488,74 +511,35 @@ export default function NewSalePage() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* عمود الكتالوج والأصناف */}
         <div className="lg:col-span-7 space-y-4">
-          <div className="relative">
-            <Search strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-ink-muted absolute right-3.5 top-3" />
-            <input
-              type="text"
-              placeholder="ابحث بالاسم أو الباركود أو القسم..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full h-11 pr-11 pl-4 rounded-xl border border-line bg-surface text-ink-strong placeholder:text-ink-muted text-sm focus:border-flame focus:outline-none focus:ring-2 focus:ring-flame/25"
-            />
-          </div>
-
-          {filteredProducts.length === 0 ? (
-            <div className="p-8 rounded-2xl bg-surface border border-line text-center text-xs text-ink-muted space-y-2">
-              <p className="font-bold text-ink-strong">
-                {products.length === 0 ? 'لا توجد منتجات مسجلة في هذا المتجر حتى الآن' : 'لا توجد منتجات مطابقة للبحث'}
-              </p>
-              <p>أضف منتجات من صفحة المنتجات أو عبر فاتورة توريد من الموردين للبدء في البيع.</p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-h-[600px] overflow-y-auto p-1">
-              {filteredProducts.map((p) => {
-                const isOut = p.currentStock <= 0;
-                const isLow = !isOut && p.currentStock <= p.minStockAlert;
-                return (
-                  <div
-                    key={p.id}
-                    onClick={() => addToCart(p)}
-                    className={`group bg-surface p-3.5 rounded-2xl border transition-all flex flex-col justify-between select-none ${isOut
-                      ? 'border-danger-border/60 opacity-65 cursor-not-allowed'
-                      : 'border-line hover:border-flame hover:shadow-card cursor-pointer active:scale-95'
-                      }`}
-                  >
-                    <div>
-                      <div className="flex items-center justify-between gap-1 mb-1">
-                        <span className="text-[10px] font-semibold text-ink-muted truncate">
-                          {p.category}
-                        </span>
-                        {isOut ? (
-                          <span className="text-[10px] bg-danger-bg text-danger-text border border-danger-border font-bold px-1.5 py-0.5 rounded-full">
-                            نفد المخزون (0)
-                          </span>
-                        ) : isLow ? (
-                          <span className="text-[10px] bg-warning-bg text-warning border border-warning-border font-bold px-1.5 py-0.5 rounded-full">
-                            مخزون: {p.currentStock}
-                          </span>
-                        ) : (
-                          <span className="text-[10px] text-ink-muted font-mono">
-                            متاح: {p.currentStock}
-                          </span>
-                        )}
-                      </div>
-                      <h4 className="text-xs sm:text-sm font-bold text-ink-strong line-clamp-2 leading-tight">
-                        {p.name}
-                      </h4>
-                    </div>
-                    <div className="mt-3 flex items-center justify-between pt-2 border-t border-divider">
-                      <span className="text-xs sm:text-sm font-black text-danger-text dark:text-flame">
-                        {formatCurrency(p.salePrice)}
-                      </span>
-                      <span className="w-7 h-7 rounded-lg bg-flame/15 dark:bg-abyssal border border-flame/40 text-abyssal dark:text-flame flex items-center justify-center font-bold text-base group-hover:bg-primary group-hover:text-primary-fg transition-colors">
-                        +
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
+          {scannedHint && (
+            <div
+              role="status"
+              className="p-2.5 rounded-xl bg-info-bg border border-info-border text-xs text-ink font-semibold flex items-center justify-between gap-2"
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <Info strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 text-info shrink-0" />
+                <span className="truncate">{scannedHint}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setScannedHint(null)}
+                className="text-[11px] font-bold text-primary hover:underline shrink-0"
+              >
+                إخفاء
+              </button>
             </div>
           )}
+
+          <PosCategoryBrowser
+            products={products}
+            categories={categories}
+            onAddProduct={addToCart}
+            activeCategoryId={activeCategoryId}
+            onActiveCategoryChange={setActiveCategoryId}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
+            canViewCategories={can('categories.view')}
+          />
         </div>
 
         {/* عمود سلة الفاتورة والدفع */}
@@ -804,11 +788,10 @@ export default function NewSalePage() {
                       if (!canEditPriceOrDiscount) return;
                       setOverallDiscount(Math.max(0, parseFloat(e.target.value) || 0));
                     }}
-                    className={`w-full h-9 px-2 text-xs border border-line rounded-lg focus:outline-none ${
-                      canEditPriceOrDiscount
-                        ? 'bg-surface text-ink-strong focus:border-flame'
-                        : 'bg-surface-alt text-ink-muted cursor-not-allowed opacity-70'
-                    }`}
+                    className={`w-full h-9 px-2 text-xs border border-line rounded-lg focus:outline-none ${canEditPriceOrDiscount
+                      ? 'bg-surface text-ink-strong focus:border-flame'
+                      : 'bg-surface-alt text-ink-muted cursor-not-allowed opacity-70'
+                      }`}
                   />
                   {!canEditPriceOrDiscount && (
                     <p

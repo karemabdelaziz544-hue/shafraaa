@@ -157,6 +157,13 @@ function loadTsModule(relPath, extraMocks = {}) {
         return loadTsModule(`${sub}.ts`, extraMocks);
       }
     }
+    if (req.startsWith('@/components/')) {
+      const sub = req.replace(/^@\//, '');
+      const tsxPath = path.resolve(__dirname, '..', `${sub}.tsx`);
+      if (fs.existsSync(tsxPath)) {
+        return loadTsModule(`${sub}.tsx`, extraMocks);
+      }
+    }
     if (req.startsWith('./')) {
       const dir = path.dirname(relPath);
       const joined = path.join(dir, `${req.slice(2)}.ts`);
@@ -212,21 +219,21 @@ function createCommonUiMocks(ReactMock, shopState, overrides = {}) {
       utils: {
         book_new: () => ({}),
         json_to_sheet: (rows) => ({ rows }),
-        book_append_sheet: () => {},
+        book_append_sheet: () => { },
       },
       write: () => new Uint8Array([1, 2, 3, 4]),
-      writeFile: () => {},
+      writeFile: () => { },
     },
     '@/lib/store/shop-store': {
       useShop: () => shopState,
     },
     '@/components/layout/theme-provider': {
-      useTheme: () => ({ theme: 'light', setTheme: () => {} }),
+      useTheme: () => ({ theme: 'light', setTheme: () => { } }),
     },
     '@/components/motion/toast-provider': {
       useToast: () => ({
-        successToast: () => {},
-        errorToast: () => {},
+        successToast: () => { },
+        errorToast: () => { },
       }),
     },
     '@/components/motion/animated-number': {
@@ -309,7 +316,7 @@ test('2) /customers, /reports, /drawer, /settings show signed-in cashier name or
       refreshFromCloud: async () => true,
       exportDatabaseJSON: () => '{}',
       restoreDatabaseJSON: () => true,
-      resetToSampleData: () => {},
+      resetToSampleData: () => { },
       updateSessionTimeout: async () => ({ ok: true }),
       updateClosingVarianceThreshold: async () => ({ ok: true }),
       updateShopName: async () => ({ ok: true }),
@@ -448,8 +455,8 @@ test('4) Reports, Payroll, and Import show explicit feedback on print and Excel 
   };
   global.document = {
     body: {
-      appendChild: () => {},
-      removeChild: () => {},
+      appendChild: () => { },
+      removeChild: () => { },
     },
     createElement: () => ({
       href: '',
@@ -463,7 +470,7 @@ test('4) Reports, Payroll, and Import show explicit feedback on print and Excel 
   };
   global.URL = {
     createObjectURL: () => 'blob:mock-url',
-    revokeObjectURL: () => {},
+    revokeObjectURL: () => { },
   };
 
   try {
@@ -592,7 +599,7 @@ test('5) /settings connection check shows explicit message + timestamp, and vali
     },
     exportDatabaseJSON: () => '{}',
     restoreDatabaseJSON: () => true,
-    resetToSampleData: () => {},
+    resetToSampleData: () => { },
     can: () => true,
     sessionTimeoutMinutes: 120,
     updateSessionTimeout: async () => ({ ok: true }),
@@ -626,7 +633,7 @@ test('5) /settings connection check shows explicit message + timestamp, and vali
     tree,
     (el) => el.type === 'form' && normText(el).includes('حفظ اسم المحل')
   )[0];
-  await shopNameForm.props.onSubmit({ preventDefault() {} });
+  await shopNameForm.props.onSubmit({ preventDefault() { } });
   tree = harness.rerender();
   assert.ok(normText(tree).includes('مطابق للاسم الحالي'));
 
@@ -635,7 +642,7 @@ test('5) /settings connection check shows explicit message + timestamp, and vali
     tree,
     (el) => el.type === 'form' && normText(el).includes('إضافة مالك')
   )[0];
-  await ownerForm.props.onSubmit({ preventDefault() {} });
+  await ownerForm.props.onSubmit({ preventDefault() { } });
   tree = harness.rerender();
   assert.ok(normText(tree).includes('يرجى إدخال اسم المالك الجديد.'));
 });
@@ -669,3 +676,4 @@ test('7) shop-store uses hydrationSeqRef and forceRefresh to prevent stale overw
   assert.ok(storeSrc.includes('localizeAuthAndValidationError'));
   assert.ok(storeSrc.includes("successToast('تم حفظ مسودة الجرد الفعلي بنجاح')"));
 });
+
