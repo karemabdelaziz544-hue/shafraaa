@@ -388,3 +388,29 @@ test('D4) المتجر يتحقق من denyIfDateLocked وغياب 0027، وشا
   assert.strictEqual(editCalls[0].id, 'inv-edit-1');
   assert.strictEqual(editCalls[0].lines[0].quantity, 1);
 });
+
+test('B1/B2) المتجر لا يستعلم role_permissions عن sales.edit ويشترك cancel/edit في تحويل PGRST202 و42883', () => {
+  const storeSrc = readRepo('src/lib/store/shop-store.tsx');
+
+  // لا يوجد أي استعلام عن role_permissions لـ sales.edit
+  assert.ok(
+    !/from\(['"]role_permissions['"]\)[\s\S]{0,160}sales\.edit/.test(storeSrc),
+    'يجب حذف فحص role_permissions لـ sales.edit بالكامل'
+  );
+
+  // دالة مساعدة مشتركة تربط PGRST202 و42883 وcould not find the function برسالة Migration 0027
+  assert.ok(storeSrc.includes('const throwIfMissingMigration0027Rpc = ('));
+  assert.ok(storeSrc.includes("code === 'PGRST202'"));
+  assert.ok(storeSrc.includes("code === '42883'"));
+  assert.ok(storeSrc.includes('/could not find the function/i.test(rawMsg)'));
+  assert.ok(
+    storeSrc.includes(
+      "throwIfMissingMigration0027Rpc(rpcRes.error, 'cancel_sale_invoice', 'إلغاء الفاتورة');"
+    )
+  );
+  assert.ok(
+    storeSrc.includes(
+      "throwIfMissingMigration0027Rpc(rpcRes.error, 'edit_sale_invoice', 'تعديل الفاتورة');"
+    )
+  );
+});

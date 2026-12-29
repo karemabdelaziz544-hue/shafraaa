@@ -5157,6 +5157,25 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const throwIfMissingMigration0027Rpc = (
+    err: { code?: string | null; message?: string | null } | null | undefined,
+    fnName: 'cancel_sale_invoice' | 'edit_sale_invoice',
+    actionLabel: string
+  ) => {
+    if (!err) return;
+    const code = err.code || '';
+    const rawMsg = err.message || '';
+    if (
+      code === 'PGRST202' ||
+      code === '42883' ||
+      /could not find the function/i.test(rawMsg)
+    ) {
+      throw new Error(
+        `تعذر ${actionLabel} لأن دالة قاعدة البيانات (${fnName} — Migration 0027) غير موجودة بعد. يرجى تشغيل Migration 0027 أولاً.`
+      );
+    }
+  };
+
   // 5b. إلغاء فاتورة بيع كاملة (ترفض إذا كان عليها مرتجع، وتعيد المخزون وتخفض دين العميل وتعيد حساب الدرج)
   const cancelSaleInvoice = async (invoiceId: string, reason: string): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('sales.cancel');
@@ -5311,35 +5330,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     return runSupabaseWrite(
       'إلغاء فاتورة البيع',
-      async (sb, sId) => {
-        const migCheck = await sb
-          .from('role_permissions')
-          .select('permission_key')
-          .eq('shop_id', sId)
-          .eq('permission_key', 'sales.edit')
-          .limit(1);
-        if (migCheck.error || !migCheck.data || migCheck.data.length === 0) {
-          throw new Error(
-            'تعذر إلغاء الفاتورة لأن تحديث قاعدة البيانات (Migration 0027) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
-          );
-        }
+      async (sb) => {
         const rpcRes = await sb.rpc('cancel_sale_invoice', {
           p_invoice_id: invoiceId,
           p_reason: trimmedReason,
         });
-        if (rpcRes.error) {
-          const code = rpcRes.error.code || '';
-          const rawMsg = rpcRes.error.message || '';
-          if (
-            code === 'PGRST202' ||
-            code === '42883' ||
-            /cancel_sale_invoice|could not find the function/i.test(rawMsg)
-          ) {
-            throw new Error(
-              'تعذر إلغاء الفاتورة لأن تحديث قاعدة البيانات (Migration 0027) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
-            );
-          }
-        }
+        throwIfMissingMigration0027Rpc(rpcRes.error, 'cancel_sale_invoice', 'إلغاء الفاتورة');
         assertSupabaseOk(rpcRes, 'إلغاء فاتورة البيع');
       },
       `تم إلغاء الفاتورة ${invoice.invoiceNumber} بنجاح`
@@ -5620,19 +5616,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             preparation_id: l.preparationId || null,
           })),
         });
-        if (rpcRes.error) {
-          const code = rpcRes.error.code || '';
-          const rawMsg = rpcRes.error.message || '';
-          if (
-            code === 'PGRST202' ||
-            code === '42883' ||
-            /edit_sale_invoice|could not find the function/i.test(rawMsg)
-          ) {
-            throw new Error(
-              'تعذر تعديل الفاتورة لأن تحديث قاعدة البيانات (Migration 0027) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
-            );
-          }
-        }
+        throwIfMissingMigration0027Rpc(rpcRes.error, 'edit_sale_invoice', 'تعديل الفاتورة');
         const data = assertSupabaseOk(rpcRes, 'تعديل فاتورة البيع') as {
           overpaid_amount?: number;
         } | null;
