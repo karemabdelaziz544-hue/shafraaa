@@ -49,6 +49,8 @@ function ProductsContent() {
   const {
     products,
     categories,
+    features,
+    preparations = [],
     addCategory,
     getCategoryPath,
     getCategorySubtreeIds,
@@ -61,6 +63,13 @@ function ProductsContent() {
   } = useShop();
   const canViewCost = can('finance.view_cost_profit');
   const canManageCategories = can('categories.manage');
+  const activePreparations = useMemo(
+    () =>
+      [...preparations]
+        .filter((pr) => !pr.deletedAt && pr.isActive)
+        .sort((a, b) => (a.sortOrder ?? 100) - (b.sortOrder ?? 100)),
+    [preparations]
+  );
   const [productSaveState, setProductSaveState] = useState<SaveButtonState>('idle');
   const saveLockRef = useRef(false);
   const handledCategoryParamRef = useRef<string | null>(null);
@@ -79,6 +88,7 @@ function ProductsContent() {
   const [scannerTarget, setScannerTarget] = useState<'form' | 'search'>('form');
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [selectedPreparationIds, setSelectedPreparationIds] = useState<string[]>([]);
   const [productActionMsg, setProductActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [formData, setFormData] = useState({
     name: '',
@@ -131,6 +141,7 @@ function ProductsContent() {
       const autoCode = generateUniqueBarcode(existingCodes);
       setEditingProduct(null);
       setFormError(null);
+      setSelectedPreparationIds([]);
       setFormData({
         name: '',
         barcode: autoCode,
@@ -161,6 +172,7 @@ function ProductsContent() {
   const handleOpenAdd = () => {
     setEditingProduct(null);
     setFormError(null);
+    setSelectedPreparationIds([]);
     const existingCodes = products.map((p) => p.barcode).filter(Boolean);
     const autoCode = generateUniqueBarcode(existingCodes);
 
@@ -181,6 +193,7 @@ function ProductsContent() {
   const handleOpenEdit = (p: Product) => {
     setEditingProduct(p);
     setFormError(null);
+    setSelectedPreparationIds(Array.isArray(p.preparationIds) ? p.preparationIds : []);
     setFormData({
       name: p.name,
       barcode: p.barcode,
@@ -298,6 +311,7 @@ function ProductsContent() {
             salePrice: saleCheck.value,
             minStockAlert: alertCheck.value,
             unit: formData.unit.trim() || 'قطعة',
+            ...(features?.preparations ? { preparationIds: selectedPreparationIds } : {}),
           })
         : await addProduct({
             name: formData.name.trim(),
@@ -310,6 +324,7 @@ function ProductsContent() {
             openingStock: stockCheck.value,
             minStockAlert: alertCheck.value,
             unit: formData.unit.trim() || 'قطعة',
+            ...(features?.preparations ? { preparationIds: selectedPreparationIds } : {}),
           });
 
       if (!res.ok) {
@@ -835,6 +850,74 @@ function ProductsContent() {
                 className="w-full h-11 px-3 text-sm border border-line bg-surface text-ink-strong placeholder:text-ink-muted rounded-xl focus:outline-none focus:border-flame"
               />
             </div>
+
+            {features?.preparations && activePreparations.length > 0 && (
+              <div className="sm:col-span-2 p-3 rounded-xl border border-line bg-surface-alt/40 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="text-xs font-bold text-ink-strong">
+                    التجهيزات المتاحة لهذا الصنف
+                  </label>
+                  <div className="flex items-center gap-2 text-[11px] font-bold">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedPreparationIds(activePreparations.map((pr) => pr.id))
+                      }
+                      className="text-primary hover:underline"
+                    >
+                      تحديد الكل
+                    </button>
+                    <span className="text-ink-muted">•</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPreparationIds([])}
+                      className="text-ink-muted hover:text-ink-strong hover:underline"
+                    >
+                      إلغاء الكل
+                    </button>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {activePreparations.map((prep) => {
+                    const checked = selectedPreparationIds.includes(prep.id);
+                    const deltaLabel =
+                      prep.priceDelta > 0
+                        ? `+${Number.isInteger(prep.priceDelta) ? prep.priceDelta : prep.priceDelta.toFixed(2)} ج.م`
+                        : 'بدون زيادة';
+                    return (
+                      <label
+                        key={prep.id}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-primary-tint border-primary/40 text-primary font-bold'
+                            : 'bg-surface border-line text-ink hover:bg-surface-alt'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedPreparationIds((prev) =>
+                                prev.includes(prep.id)
+                                  ? prev.filter((id) => id !== prep.id)
+                                  : [...prev, prep.id]
+                              )
+                            }
+                            className="rounded accent-primary"
+                          />
+                          <span className="truncate">{prep.name}</span>
+                        </span>
+                        <span className="font-mono text-[11px] shrink-0">{deltaLabel}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-ink-muted">
+                  يختار الكاشير أحد هذه التجهيزات عند البيع.
+                </p>
+              </div>
+            )}
           </div>
 
           <div className="pt-3 border-t border-divider flex justify-end gap-2">

@@ -19,7 +19,7 @@ import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export function MobileBottomNav() {
   const pathname = usePathname();
-  const { can, newOnlineOrdersCount } = useShop();
+  const { can, features = { preparations: false }, newOnlineOrdersCount } = useShop();
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
 
   const quickNav: Array<{
@@ -36,7 +36,9 @@ export function MobileBottomNav() {
   ];
 
   const visibleQuickNav = quickNav.filter((item) => can(item.permission));
-  const visibleAllNav = NAV_ITEMS.filter((item) => can(item.permission));
+  const visibleAllNav = NAV_ITEMS.filter(
+    (item) => can(item.permission) && (!item.feature || features[item.feature])
+  );
 
   return (
     <>

@@ -279,7 +279,7 @@ test('3) getSiteOrigin uses NEXT_PUBLIC_SITE_URL or request origin, and shafraaa
   }
 });
 
-test('4) createShopWithOwner runs all 6 steps in order and seeds EGP/Cairo, is_open=false, 27 govs, 10 expense cats, 44 admin perms', async () => {
+test('4) createShopWithOwner runs all 6 steps in order and seeds EGP/Cairo, is_open=false, 27 govs, 10 expense cats, 45 admin perms', async () => {
   const { createShopWithOwner } = loadTsModule('lib/platform/create-shop.ts');
   const { adminSb, state, calls } = createFakeAdminSb();
 
@@ -304,7 +304,7 @@ test('4) createShopWithOwner runs all 6 steps in order and seeds EGP/Cairo, is_o
   assert.strictEqual(state.roles.length, 3);
   assert.strictEqual(
     state.role_permissions.filter((rp) => rp.role_key === 'admin' && rp.allowed === true).length,
-    44
+    45
   );
   assert.strictEqual(state.delivery_governorates.length, 27);
   assert.ok(state.delivery_governorates.every((g) => g.is_fee_configured === false));

@@ -9,6 +9,7 @@ import {
   ScrollText,
   Package,
   FolderTree,
+  UtensilsCrossed,
   Users,
   Truck,
   Boxes,
@@ -36,6 +37,7 @@ import {
 import { cn } from '@/components/ui/button';
 import { useShop } from '@/lib/store/shop-store';
 import { ROLE_LABELS, type PermissionKey } from '@/lib/rbac';
+import type { BusinessFeatures } from '@/lib/business-types';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 const SIDEBAR_STORAGE_KEY = 'shafra_sidebar_collapsed';
@@ -45,6 +47,7 @@ export interface NavItemConfig {
   label: string;
   icon: LucideIcon;
   permission: PermissionKey;
+  feature?: keyof BusinessFeatures;
   highlight?: boolean;
 }
 
@@ -55,6 +58,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { href: '/sales', label: 'سجل الفواتير والمرتجع', icon: ScrollText, permission: 'sales.view' },
   { href: '/products', label: 'المنتجات والأسعار', icon: Package, permission: 'products.view' },
   { href: '/categories', label: 'الأقسام والأصناف', icon: FolderTree, permission: 'categories.view' },
+  { href: '/preparations', label: 'التجهيزات', icon: UtensilsCrossed, permission: 'preparations.manage', feature: 'preparations' },
   { href: '/customers', label: 'العملاء والديون', icon: Users, permission: 'customers.view' },
   { href: '/suppliers', label: 'الموردين والمشتريات', icon: Truck, permission: 'suppliers.view' },
   { href: '/inventory', label: 'المخزون والجرد', icon: Boxes, permission: 'inventory.view' },
@@ -108,13 +112,16 @@ export function DesktopSidebar() {
     userRole,
     isPlatformAdmin = false,
     can,
+    features = { preparations: false },
     isSupabaseConfigured,
     isAuthenticated,
     newOnlineOrdersCount,
     signOut,
   } = useShop();
 
-  const visibleItems = NAV_ITEMS.filter((item) => can(item.permission));
+  const visibleItems = NAV_ITEMS.filter(
+    (item) => can(item.permission) && (!item.feature || features[item.feature])
+  );
   const displayName = (currentUserName || '').trim() || 'المستخدم';
 
   return (

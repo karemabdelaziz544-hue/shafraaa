@@ -109,12 +109,23 @@ import {
 } from '@/lib/categories-tree';
 export type { Category };
 
+export interface Preparation {
+  id: string;
+  name: string;
+  priceDelta: number;
+  sortOrder: number;
+  isActive: boolean;
+  createdAt: string;
+  deletedAt?: string | null;
+}
+
 export interface Product {
   id: string;
   name: string;
   barcode: string;
   categoryId: string | null;
   category: string;
+  preparationIds: string[];
   costPrice: number;
   extraCost: number;
   salePrice: number;
@@ -455,6 +466,7 @@ interface ShopContextType {
   signOut: (reason?: string) => Promise<void>;
   products: Product[];
   categories: Category[];
+  preparations: Preparation[];
   customers: Customer[];
   customerPayments?: Array<{
     id: string;
@@ -512,8 +524,25 @@ interface ShopContextType {
   getCategoryPath: (id: string | null | undefined) => string;
   getCategorySubtreeIds: (id: string | null | undefined) => string[];
 
-  addProduct: (product: Omit<Product, 'id' | 'createdAt' | 'currentStock'>) => Promise<ActionResult>;
+  addProduct: (
+    product: Omit<Product, 'id' | 'createdAt' | 'currentStock' | 'preparationIds'> & {
+      preparationIds?: string[];
+    }
+  ) => Promise<ActionResult>;
   updateProduct: (id: string, updates: Partial<Product>) => Promise<ActionResult>;
+  addPreparation: (input: {
+    name: string;
+    priceDelta?: number;
+    sortOrder?: number;
+    isActive?: boolean;
+  }) => Promise<ActionResult & { preparation?: Preparation }>;
+  updatePreparation: (
+    id: string,
+    updates: { name?: string; priceDelta?: number; sortOrder?: number; isActive?: boolean }
+  ) => Promise<ActionResult>;
+  deletePreparation: (id: string) => Promise<ActionResult>;
+  setProductPreparations: (productId: string, ids: string[]) => Promise<ActionResult>;
+  getProductPreparations: (product: Product | null | undefined) => Preparation[];
   adjustProductStock: (data: {
     productId: string;
     quantityDelta: number;
@@ -745,6 +774,7 @@ const defaultProducts: Product[] = [
     barcode: '6221001001',
     categoryId: 'cat-general',
     category: 'عام',
+    preparationIds: [],
     costPrice: 180,
     extraCost: 5,
     salePrice: 260,
@@ -760,6 +790,7 @@ const defaultProducts: Product[] = [
     barcode: '6221001002',
     categoryId: 'cat-general',
     category: 'عام',
+    preparationIds: [],
     costPrice: 120,
     extraCost: 0,
     salePrice: 195,
@@ -775,6 +806,7 @@ const defaultProducts: Product[] = [
     barcode: '6221001003',
     categoryId: 'cat-cables',
     category: 'كابلات',
+    preparationIds: [],
     costPrice: 25,
     extraCost: 2,
     salePrice: 55,
@@ -790,6 +822,7 @@ const defaultProducts: Product[] = [
     barcode: '6221001004',
     categoryId: 'cat-accessories',
     category: 'إكسسوارات',
+    preparationIds: [],
     costPrice: 15,
     extraCost: 0,
     salePrice: 40,
@@ -805,6 +838,7 @@ const defaultProducts: Product[] = [
     barcode: '6221001005',
     categoryId: 'cat-keychains',
     category: 'ميداليات',
+    preparationIds: [],
     costPrice: 0,
     extraCost: 0,
     salePrice: 85,
@@ -1612,6 +1646,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const [products, setProducts] = useState<Product[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [preparations, setPreparations] = useState<Preparation[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerPayments, setCustomerPayments] = useState<
     Array<{
@@ -1668,6 +1703,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setSyncError(null);
     setProducts([]);
     setCategories([]);
+    setPreparations([]);
     setCustomers([]);
     setSuppliers([]);
     setSupplierPayments([]);
@@ -1745,6 +1781,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setCloudError(null);
       setProducts(p.products);
       setCategories(p.categories || []);
+      setPreparations(p.preparations || []);
       setCustomers(p.customers);
       setCustomerPayments(p.customerPayments || []);
       setSuppliers(p.suppliers);
@@ -2131,8 +2168,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         const stored = localStorage.getItem(STORAGE_KEY);
         if (stored) {
           const parsed = JSON.parse(stored);
-          setProducts(parsed.products || defaultProducts);
+          setProducts(
+            (parsed.products || defaultProducts).map((pr: Product) => ({
+              ...pr,
+              preparationIds: Array.isArray(pr.preparationIds) ? pr.preparationIds : [],
+            }))
+          );
           setCategories(parsed.categories || defaultCategories);
+          setPreparations(Array.isArray(parsed.preparations) ? parsed.preparations : []);
           setCustomers(parsed.customers || defaultCustomers);
           setSuppliers(parsed.suppliers || defaultSuppliers);
           setSupplierPayments(parsed.supplierPayments || defaultSupplierPayments);
@@ -2160,6 +2203,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         } else {
           setProducts(defaultProducts);
           setCategories(defaultCategories);
+          setPreparations([]);
           setCustomers(defaultCustomers);
           setSuppliers(defaultSuppliers);
           setSupplierPayments(defaultSupplierPayments);
@@ -2296,6 +2340,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       const stateToSave = {
         products,
         categories,
+        preparations,
         customers,
         suppliers,
         supplierPayments,
@@ -2330,6 +2375,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     supabase,
     products,
     categories,
+    preparations,
     customers,
     suppliers,
     supplierPayments,
@@ -3178,9 +3224,353 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     return res;
   };
 
+  // 0b. التجهيزات (مفعّلة لأنشطة المطاعم فقط)
+  const denyIfPreparationsDisabled = (): ActionResult | null => {
+    if (!features.preparations) {
+      const msg = 'التجهيزات غير مفعّلة لنوع نشاط هذا المحل';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    return null;
+  };
+
+  const sortPreparationsList = (list: Preparation[]): Preparation[] =>
+    [...list].sort((a, b) => {
+      const diff = (a.sortOrder ?? 100) - (b.sortOrder ?? 100);
+      if (diff !== 0) return diff;
+      return (a.name || '').localeCompare(b.name || '', 'ar');
+    });
+
+  const getProductPreparations = useCallback(
+    (product: Product | null | undefined): Preparation[] => {
+      if (!features.preparations || !product || !Array.isArray(product.preparationIds) || product.preparationIds.length === 0) {
+        return [];
+      }
+      const allowed = new Set(product.preparationIds);
+      return sortPreparationsList(
+        preparations.filter((pr) => !pr.deletedAt && pr.isActive && allowed.has(pr.id))
+      );
+    },
+    [features.preparations, preparations]
+  );
+
+  const addPreparation = async (input: {
+    name: string;
+    priceDelta?: number;
+    sortOrder?: number;
+    isActive?: boolean;
+  }): Promise<ActionResult & { preparation?: Preparation }> => {
+    const disabled = denyIfPreparationsDisabled();
+    if (disabled) return disabled;
+    const denied = denyIfUnauthorized('preparations.manage');
+    if (denied) return denied;
+
+    const cleanName = (input.name || '').trim();
+    if (!cleanName) {
+      const msg = 'يرجى إدخال اسم التجهيز.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const dup = preparations.some(
+      (pr) => !pr.deletedAt && pr.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (dup) {
+      const msg = `التجهيز "${cleanName}" موجود بالفعل.`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const priceDelta = Number((input.priceDelta ?? 0).toFixed(2));
+    if (!Number.isFinite(priceDelta) || priceDelta < 0) {
+      const msg = 'قيمة زيادة السعر يجب أن تكون صفراً أو أكبر.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const existingOrders = preparations.filter((pr) => !pr.deletedAt).map((pr) => pr.sortOrder ?? 100);
+    const nextOrder =
+      input.sortOrder !== undefined
+        ? Number(input.sortOrder)
+        : existingOrders.length > 0
+          ? Math.max(...existingOrders) + 10
+          : 100;
+
+    const newPrep: Preparation = {
+      id: generateUuid(),
+      name: cleanName,
+      priceDelta,
+      sortOrder: nextOrder,
+      isActive: input.isActive !== false,
+      createdAt: new Date().toISOString(),
+      deletedAt: null,
+    };
+
+    if (!supabase) {
+      setPreparations((prev) => sortPreparationsList([...prev, newPrep]));
+      pushLocalAudit('CREATE', 'preparations', `إضافة تجهيز جديد: ${cleanName}`);
+      successToast(`تم إضافة التجهيز "${cleanName}" بنجاح`);
+      return { ok: true, preparation: newPrep };
+    }
+
+    const prevPreparations = preparations;
+    setPreparations((prev) => sortPreparationsList([...prev, newPrep]));
+
+    const res = await runSupabaseWrite('إضافة تجهيز', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb.from('preparations').insert({
+          id: newPrep.id,
+          shop_id: sId,
+          name: newPrep.name,
+          price_delta: newPrep.priceDelta,
+          sort_order: newPrep.sortOrder,
+          is_active: newPrep.isActive,
+        }),
+        'إضافة التجهيز'
+      );
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'CREATE',
+        'preparations',
+        `إضافة تجهيز جديد: ${newPrep.name}`,
+        newPrep.id
+      );
+    });
+
+    if (!res.ok) {
+      setPreparations(prevPreparations);
+      return res;
+    }
+    return { ok: true, preparation: newPrep };
+  };
+
+  const updatePreparation = async (
+    id: string,
+    updates: { name?: string; priceDelta?: number; sortOrder?: number; isActive?: boolean }
+  ): Promise<ActionResult> => {
+    const disabled = denyIfPreparationsDisabled();
+    if (disabled) return disabled;
+    const denied = denyIfUnauthorized('preparations.manage');
+    if (denied) return denied;
+
+    const current = preparations.find((pr) => pr.id === id && !pr.deletedAt);
+    if (!current) {
+      const msg = 'التجهيز غير موجود.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const nextName = updates.name !== undefined ? updates.name.trim() : current.name;
+    if (!nextName) {
+      const msg = 'يرجى إدخال اسم التجهيز.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const dup = preparations.some(
+      (pr) => !pr.deletedAt && pr.id !== id && pr.name.trim().toLowerCase() === nextName.toLowerCase()
+    );
+    if (dup) {
+      const msg = `التجهيز "${nextName}" موجود بالفعل.`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const nextDelta =
+      updates.priceDelta !== undefined ? Number(updates.priceDelta.toFixed(2)) : current.priceDelta;
+    if (!Number.isFinite(nextDelta) || nextDelta < 0) {
+      const msg = 'قيمة زيادة السعر يجب أن تكون صفراً أو أكبر.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const nextSortOrder =
+      updates.sortOrder !== undefined ? Number(updates.sortOrder) : current.sortOrder;
+    const nextIsActive = updates.isActive !== undefined ? updates.isActive : current.isActive;
+
+    const prevPreparations = preparations;
+    setPreparations((prev) =>
+      sortPreparationsList(
+        prev.map((pr) =>
+          pr.id === id
+            ? {
+                ...pr,
+                name: nextName,
+                priceDelta: nextDelta,
+                sortOrder: nextSortOrder,
+                isActive: nextIsActive,
+              }
+            : pr
+        )
+      )
+    );
+
+    if (!supabase) {
+      pushLocalAudit('UPDATE', 'preparations', `تعديل تجهيز: ${current.name} ← ${nextName}`);
+      successToast('تم حفظ تعديل التجهيز بنجاح');
+      return { ok: true };
+    }
+
+    const res = await runSupabaseWrite('تعديل تجهيز', async (sb, sId, uId) => {
+      const dbUpdates: Record<string, any> = { updated_at: new Date().toISOString() };
+      if (updates.name !== undefined) dbUpdates.name = nextName;
+      if (updates.priceDelta !== undefined) dbUpdates.price_delta = nextDelta;
+      if (updates.sortOrder !== undefined) dbUpdates.sort_order = nextSortOrder;
+      if (updates.isActive !== undefined) dbUpdates.is_active = nextIsActive;
+
+      assertSupabaseOk(
+        await sb.from('preparations').update(dbUpdates).eq('id', id).eq('shop_id', sId),
+        'تعديل التجهيز'
+      );
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'UPDATE',
+        'preparations',
+        `تعديل تجهيز "${current.name}"`,
+        id
+      );
+    });
+
+    if (!res.ok) setPreparations(prevPreparations);
+    return res;
+  };
+
+  const deletePreparation = async (id: string): Promise<ActionResult> => {
+    const disabled = denyIfPreparationsDisabled();
+    if (disabled) return disabled;
+    const denied = denyIfUnauthorized('preparations.manage');
+    if (denied) return denied;
+
+    const current = preparations.find((pr) => pr.id === id && !pr.deletedAt);
+    if (!current) {
+      const msg = 'التجهيز غير موجود.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const prevPreparations = preparations;
+    const prevProducts = products;
+    setPreparations((prev) => prev.filter((pr) => pr.id !== id));
+    setProducts((prev) =>
+      prev.map((p) =>
+        p.preparationIds?.includes(id)
+          ? { ...p, preparationIds: p.preparationIds.filter((pid) => pid !== id) }
+          : p
+      )
+    );
+
+    if (!supabase) {
+      pushLocalAudit('DELETE', 'preparations', `حذف تجهيز: ${current.name}`);
+      successToast(`تم حذف التجهيز "${current.name}" بنجاح`);
+      return { ok: true };
+    }
+
+    const res = await runSupabaseWrite('حذف تجهيز', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb
+          .from('preparations')
+          .update({ deleted_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+          .eq('id', id)
+          .eq('shop_id', sId),
+        'حذف التجهيز'
+      );
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'DELETE',
+        'preparations',
+        `حذف تجهيز (Soft Delete): ${current.name}`,
+        id
+      );
+    });
+
+    if (!res.ok) {
+      setPreparations(prevPreparations);
+      setProducts(prevProducts);
+    }
+    return res;
+  };
+
+  const setProductPreparations = async (
+    productId: string,
+    ids: string[]
+  ): Promise<ActionResult> => {
+    const disabled = denyIfPreparationsDisabled();
+    if (disabled) return disabled;
+    const denied = denyIfUnauthorized('preparations.manage');
+    if (denied) return denied;
+
+    const prod = products.find((p) => p.id === productId && !p.deletedAt);
+    if (!prod) {
+      const msg = 'الصنف غير موجود.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const validIds = new Set(preparations.filter((pr) => !pr.deletedAt).map((pr) => pr.id));
+    const cleanIds = Array.from(new Set(ids.filter((pid) => validIds.has(pid))));
+
+    const prevProducts = products;
+    setProducts((prev) =>
+      prev.map((p) => (p.id === productId ? { ...p, preparationIds: cleanIds } : p))
+    );
+
+    if (!supabase) {
+      pushLocalAudit(
+        'UPDATE',
+        'product_preparations',
+        `تحديث تجهيزات الصنف "${prod.name}" (${cleanIds.length})`
+      );
+      successToast('تم حفظ تجهيزات الصنف بنجاح');
+      return { ok: true };
+    }
+
+    const res = await runSupabaseWrite('تحديث تجهيزات الصنف', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb
+          .from('product_preparations')
+          .delete()
+          .eq('shop_id', sId)
+          .eq('product_id', productId),
+        'مسح روابط التجهيزات السابقة'
+      );
+      if (cleanIds.length > 0) {
+        assertSupabaseOk(
+          await sb.from('product_preparations').insert(
+            cleanIds.map((prepId) => ({
+              shop_id: sId,
+              product_id: productId,
+              preparation_id: prepId,
+            }))
+          ),
+          'ربط التجهيزات بالصنف'
+        );
+      }
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'UPDATE',
+        'product_preparations',
+        `تحديث تجهيزات الصنف "${prod.name}" (${cleanIds.length})`,
+        productId
+      );
+    });
+
+    if (!res.ok) setProducts(prevProducts);
+    return res;
+  };
+
   // 1. المنتجات
   const addProduct = async (
-    data: Omit<Product, 'id' | 'createdAt' | 'currentStock'>
+    data: Omit<Product, 'id' | 'createdAt' | 'currentStock' | 'preparationIds'> & {
+      preparationIds?: string[];
+    }
   ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('products.create');
     if (denied) return denied;
@@ -3194,6 +3584,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     const matchedCategory = categories.find((c) => c.id === cleanCategoryId);
     const resolvedCategoryName = matchedCategory?.name || data.category || 'عام';
+    const requestedPrepIds =
+      features.preparations && Array.isArray(data.preparationIds)
+        ? Array.from(new Set(data.preparationIds.filter(Boolean)))
+        : [];
 
     const cleanBarcode = (data.barcode || '').trim();
     if (cleanBarcode) {
@@ -3219,6 +3613,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       ...data,
       categoryId: cleanCategoryId,
       category: resolvedCategoryName,
+      preparationIds: requestedPrepIds,
       barcode: cleanBarcode,
       id: prodId,
       openingStock: openingQty,
@@ -3250,8 +3645,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const prevProducts = products;
     setProducts((prev) => [newProduct, ...prev]);
 
-    const res = await runSupabaseWrite('إضافة منتج', async (sb) => {
-      assertSupabaseOk(
+    const res = await runSupabaseWrite('إضافة منتج', async (sb, sId) => {
+      const rpcData = assertSupabaseOk(
         await sb.rpc('create_product_with_opening_stock_v2', {
           p_name: newProduct.name,
           p_barcode: cleanBarcode || null,
@@ -3264,7 +3659,27 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           p_unit: newProduct.unit || 'قطعة',
         }),
         'إضافة المنتج وتسجيل رصيد أول المدة ذرياً'
-      );
+      ) as { product_id?: string } | null;
+
+      const createdProductId = rpcData?.product_id;
+      if (createdProductId) {
+        setProducts((prev) =>
+          prev.map((p) => (p.id === prodId ? { ...p, id: createdProductId } : p))
+        );
+      }
+
+      if (features.preparations && requestedPrepIds.length > 0 && createdProductId && can('preparations.manage')) {
+        assertSupabaseOk(
+          await sb.from('product_preparations').insert(
+            requestedPrepIds.map((prepId) => ({
+              shop_id: sId,
+              product_id: createdProductId,
+              preparation_id: prepId,
+            }))
+          ),
+          'ربط التجهيزات بالصنف الجديد'
+        );
+      }
     });
     if (!res.ok) setProducts(prevProducts);
     return res;
@@ -3416,6 +3831,29 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         await sb.from('products').update(dbUpdates).eq('id', id).eq('shop_id', sId),
         'تعديل المنتج'
       );
+      if (features.preparations && safeUpdates.preparationIds !== undefined && can('preparations.manage')) {
+        const cleanPrepIds = Array.from(new Set(safeUpdates.preparationIds.filter(Boolean)));
+        assertSupabaseOk(
+          await sb
+            .from('product_preparations')
+            .delete()
+            .eq('shop_id', sId)
+            .eq('product_id', id),
+          'مسح روابط التجهيزات السابقة'
+        );
+        if (cleanPrepIds.length > 0) {
+          assertSupabaseOk(
+            await sb.from('product_preparations').insert(
+              cleanPrepIds.map((prepId) => ({
+                shop_id: sId,
+                product_id: id,
+                preparation_id: prepId,
+              }))
+            ),
+            'تحديث روابط التجهيزات'
+          );
+        }
+      }
       await insertAuditRow(sb, sId, uId, 'UPDATE', 'products', `تعديل بيانات المنتج معرف: ${id}`, id);
     });
     if (!res.ok) setProducts(prevProducts);
@@ -4547,6 +4985,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           barcode,
           categoryId: null,
           category: 'عام',
+          preparationIds: [],
           costPrice: item.unitCost,
           extraCost: 0,
           salePrice: chosenSalePrice,
@@ -6612,6 +7051,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             barcode: item.barcode || '',
             categoryId: null,
             category: 'عام',
+            preparationIds: [],
             costPrice: item.costPrice || 0,
             extraCost: 0,
             salePrice: Number(((item.costPrice || 0) * 1.25).toFixed(2)),
@@ -8121,6 +8561,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       ownerName,
       products: sanitizeExportDataByPermission(products, canSeeCostProfit),
       categories,
+      preparations,
       customers,
       suppliers,
       supplierPayments,
@@ -8154,6 +8595,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       const parsed = JSON.parse(json);
       if (parsed.products) setProducts(parsed.products);
       if (parsed.categories) setCategories(parsed.categories);
+      if (parsed.preparations) setPreparations(parsed.preparations);
       if (parsed.customers) setCustomers(parsed.customers);
       if (parsed.suppliers) setSuppliers(parsed.suppliers);
       if (parsed.supplierPayments) setSupplierPayments(parsed.supplierPayments);
@@ -8183,6 +8625,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setBusinessType(DEFAULT_BUSINESS_TYPE);
     setProducts(defaultProducts);
     setCategories(defaultCategories);
+    setPreparations([]);
     setCustomers(defaultCustomers);
     setSuppliers(defaultSuppliers);
     setSupplierPayments(defaultSupplierPayments);
@@ -8239,6 +8682,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         signOut,
         products: products.filter((p) => !p.deletedAt),
         categories,
+        preparations: preparations.filter((pr) => !pr.deletedAt),
         customers: customers.filter((c) => !c.deletedAt),
         customerPayments,
         suppliers: suppliers.filter((s) => !s.deletedAt),
@@ -8274,6 +8718,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         deleteCategory,
         getCategoryPath,
         getCategorySubtreeIds,
+        addPreparation,
+        updatePreparation,
+        deletePreparation,
+        setProductPreparations,
+        getProductPreparations,
         addProduct,
         updateProduct,
         adjustProductStock,

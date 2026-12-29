@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   Product,
+  Preparation,
   Customer,
   Supplier,
   SupplierPayment,
@@ -91,7 +92,11 @@ export async function uploadInvoicePhotoToStorage(
 }
 
 import { DEFAULT_SHOP_TIMEZONE } from '@/lib/timezone';
-import { normalizeBusinessType, type BusinessType } from '@/lib/business-types';
+import {
+  getBusinessFeatures,
+  normalizeBusinessType,
+  type BusinessType,
+} from '@/lib/business-types';
 
 export interface LoadedShopPayload {
   shopId: string;
@@ -107,6 +112,7 @@ export interface LoadedShopPayload {
   sessionTimeoutMinutes: number;
   products: Product[];
   categories: Category[];
+  preparations: Preparation[];
   customers: Customer[];
   customerPayments?: Array<{
     id: string;
@@ -328,6 +334,14 @@ export async function loadShopDataFromSupabase(
     permissions['products.view'] || permissions['categories.view'] || permissions['pos.view']
   );
 
+  const businessFeatures = getBusinessFeatures(businessType);
+  const canReadPreparations = Boolean(
+    businessFeatures.preparations &&
+      (permissions['preparations.manage'] ||
+        permissions['products.view'] ||
+        permissions['pos.view'])
+  );
+
   const productSelectCols = canSeeCostProfit
     ? '*'
     : 'id, shop_id, name, barcode, category_id, category_name, sale_price, opening_stock, current_stock, min_stock_alert, unit, created_at, deleted_at';
@@ -366,6 +380,8 @@ export async function loadShopDataFromSupabase(
     shopOwnersRes,
     customerPaymentsRes,
     categoriesRes,
+    preparationsRes,
+    productPreparationsRes,
   ] = await Promise.all([
     canReadProducts
       ? supabase
@@ -609,10 +625,30 @@ export async function loadShopDataFromSupabase(
         return primary;
       })()
       : Promise.resolve(okEmpty),
+    canReadPreparations
+      ? supabase
+        .from('preparations')
+        .select('id, name, price_delta, sort_order, is_active, created_at, deleted_at')
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('sort_order', { ascending: true })
+        .order('name', { ascending: true })
+      : Promise.resolve(okEmpty),
+    canReadPreparations
+      ? supabase
+        .from('product_preparations')
+        .select('product_id, preparation_id')
+        .eq('shop_id', shopId)
+      : Promise.resolve(okEmpty),
   ]);
 
   const isMissingTableErr = (err: any) =>
     Boolean(err && (err.code === '42P01' || err.code === 'PGRST205'));
+  const isMissingPrepErr = (err: any) =>
+    Boolean(err && (err.code === '42P01' || err.code === '42703' || err.code === 'PGRST205'));
+
+  const ignoreMissingPreparations = isMissingPrepErr(preparationsRes.error);
+  const ignoreMissingProductPreps = isMissingPrepErr(productPreparationsRes.error);
 
   const ignoreMissingOnlineTable = isMissingTableErr(onlineOrdersRes.error);
   const ignoreMissingStockMovements = isMissingTableErr(stockMovementsRes.error);
@@ -678,6 +714,32 @@ export async function loadShopDataFromSupabase(
 
   const supplierMap = new Map(suppliers.map((s) => [s.id, s.name]));
 
+  const preparations: Preparation[] = ignoreMissingPreparations
+    ? []
+    : (preparationsRes.data || [])
+        .filter((pr: any) => !pr.deleted_at)
+        .map((pr: any) => ({
+          id: pr.id,
+          name: pr.name,
+          priceDelta: Number(pr.price_delta || 0),
+          sortOrder: Number.isFinite(Number(pr.sort_order)) ? Number(pr.sort_order) : 100,
+          isActive: pr.is_active !== false,
+          createdAt: pr.created_at,
+          deletedAt: pr.deleted_at ?? null,
+        }));
+
+  const validPrepIds = new Set(preparations.map((pr) => pr.id));
+  const prepIdsByProduct = new Map<string, string[]>();
+  if (!ignoreMissingProductPreps) {
+    for (const link of productPreparationsRes.data || []) {
+      if (!link?.product_id || !link?.preparation_id) continue;
+      if (!validPrepIds.has(link.preparation_id)) continue;
+      const list = prepIdsByProduct.get(link.product_id) || [];
+      if (!list.includes(link.preparation_id)) list.push(link.preparation_id);
+      prepIdsByProduct.set(link.product_id, list);
+    }
+  }
+
   const products: Product[] = (productsRes.data || []).map((p: any) =>
     redactCostAndProfitFromProduct(
       {
@@ -686,6 +748,7 @@ export async function loadShopDataFromSupabase(
         barcode: p.barcode || '',
         categoryId: p.category_id ?? null,
         category: p.category_name || 'عام',
+        preparationIds: prepIdsByProduct.get(p.id) || [],
         costPrice: canSeeCostProfit ? Number(p.cost_price || 0) : 0,
         extraCost: canSeeCostProfit ? Number(p.extra_cost || 0) : 0,
         salePrice: Number(p.sale_price || 0),
@@ -1226,6 +1289,7 @@ export async function loadShopDataFromSupabase(
       sessionTimeoutMinutes,
       products,
       categories,
+      preparations,
       customers,
       customerPayments: (customerPaymentsRes.data || []).map((cp: any) => ({
         id: cp.id,
