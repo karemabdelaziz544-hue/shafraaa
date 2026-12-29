@@ -35,6 +35,12 @@ import {
   resolvePlatformStoreState,
   type PlatformStoreState,
 } from '@/lib/platform/store-readiness';
+import {
+  BUSINESS_TYPES,
+  DEFAULT_BUSINESS_TYPE,
+  getBusinessTypeLabel,
+  type BusinessType,
+} from '@/lib/business-types';
 
 interface PlatformShopRow {
   id: string;
@@ -44,6 +50,7 @@ interface PlatformShopRow {
   phone: string | null;
   currency: string;
   timezone: string;
+  businessType?: BusinessType;
   createdAt: string;
   isOpen: boolean;
   storeReady?: boolean;
@@ -72,6 +79,7 @@ export function PlatformShopsClient() {
   const [ownerName, setOwnerName] = useState('');
   const [ownerEmail, setOwnerEmail] = useState('');
   const [ownerPhone, setOwnerPhone] = useState('');
+  const [businessType, setBusinessType] = useState<BusinessType>(DEFAULT_BUSINESS_TYPE);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [steps, setSteps] = useState<CreateShopStepState[]>(makeInitialSteps);
@@ -117,6 +125,7 @@ export function PlatformShopsClient() {
     setOwnerName('');
     setOwnerEmail('');
     setOwnerPhone('');
+    setBusinessType(DEFAULT_BUSINESS_TYPE);
     setCreateError(null);
     setSteps(makeInitialSteps());
     setIsCreateOpen(true);
@@ -208,6 +217,7 @@ export function PlatformShopsClient() {
           ownerName: ownerName.trim(),
           ownerEmail: ownerEmail.trim(),
           ownerPhone: ownerPhone.trim() || null,
+          businessType,
         }),
       });
       const data = await res.json().catch(() => null);
@@ -228,6 +238,7 @@ export function PlatformShopsClient() {
       const okMsg = `تم إنشاء الداشبورد "${data.shopName}" وإرسال رابط تعيين كلمة المرور إلى ${data.ownerEmail} بنجاح.`;
       setFeedback({ ok: true, text: okMsg });
       successToast(okMsg);
+      setBusinessType(DEFAULT_BUSINESS_TYPE);
       setIsCreateOpen(false);
       await loadShops();
     } catch (err: any) {
@@ -333,6 +344,7 @@ export function PlatformShopsClient() {
                 <thead className="bg-surface-alt border-b border-line text-ink font-bold">
                   <tr>
                     <th className="p-3.5">اسم المحل</th>
+                    <th className="p-3.5 text-center">النوع</th>
                     <th className="p-3.5">اسم المالك</th>
                     <th className="p-3.5">إيميل المالك</th>
                     <th className="p-3.5 text-center">تاريخ الإنشاء</th>
@@ -346,6 +358,11 @@ export function PlatformShopsClient() {
                     <tr key={shop.id} className="hover:bg-surface-alt/40 transition-colors">
                       <td className="p-3.5 font-bold text-ink-strong whitespace-nowrap">
                         {shop.name}
+                      </td>
+                      <td className="p-3.5 text-center whitespace-nowrap">
+                        <Badge variant="default">
+                          {getBusinessTypeLabel(shop.businessType)}
+                        </Badge>
                       </td>
                       <td className="p-3.5 text-ink whitespace-nowrap">{shop.ownerName}</td>
                       <td className="p-3.5 text-ink-muted font-mono text-xs whitespace-nowrap" dir="ltr">
@@ -457,6 +474,24 @@ export function PlatformShopsClient() {
               disabled={isCreating}
               onChange={(e) => setOwnerPhone(e.target.value)}
             />
+            <div className="sm:col-span-2">
+              <label className="text-xs font-bold text-ink block mb-1.5">
+                نوع النشاط
+              </label>
+              <select
+                value={businessType}
+                disabled={isCreating}
+                onChange={(e) => setBusinessType(e.target.value as BusinessType)}
+                aria-label="نوع النشاط"
+                className="w-full h-11 px-3.5 rounded-xl border border-line bg-surface text-ink-strong text-sm font-semibold focus:outline-none focus:border-flame focus:ring-2 focus:ring-flame/25 disabled:opacity-60"
+              >
+                {BUSINESS_TYPES.map((t) => (
+                  <option key={t.key} value={t.key}>
+                    {t.label} — {t.description}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           <div className="p-3 rounded-xl bg-info-bg border border-info-border text-ink-strong text-xs font-semibold flex items-start gap-2">

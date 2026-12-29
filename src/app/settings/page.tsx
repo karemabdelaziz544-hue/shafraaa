@@ -20,6 +20,12 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
+import {
+  BUSINESS_TYPES,
+  DEFAULT_BUSINESS_TYPE,
+  getBusinessTypeLabel,
+  type BusinessType,
+} from '@/lib/business-types';
 import { canDeactivateOwner, canDeleteOwner } from '@/lib/owners';
 import { useTheme } from '@/components/layout/theme-provider';
 import { Button } from '@/components/ui/button';
@@ -34,6 +40,8 @@ export default function SettingsPage() {
   const {
     shopId,
     shopName,
+    businessType = DEFAULT_BUSINESS_TYPE,
+    updateBusinessType,
     shopTimezone,
     currentUserName,
     userEmail,
@@ -69,6 +77,9 @@ export default function SettingsPage() {
   const [shopNameInput, setShopNameInput] = useState(shopName);
   const [isSavingShopName, setIsSavingShopName] = useState(false);
   const [shopNameMsg, setShopNameMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [businessTypeInput, setBusinessTypeInput] = useState<BusinessType>(businessType);
+  const [isSavingBusinessType, setIsSavingBusinessType] = useState(false);
+  const [businessTypeMsg, setBusinessTypeMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [timeoutInput, setTimeoutInput] = useState<number>(sessionTimeoutMinutes || 60);
   const [isSavingTimeout, setIsSavingTimeout] = useState(false);
   const [timeoutMsg, setTimeoutMsg] = useState<string | null>(null);
@@ -115,6 +126,31 @@ export default function SettingsPage() {
   useEffect(() => {
     setShopNameInput(shopName);
   }, [shopName]);
+
+  useEffect(() => {
+    setBusinessTypeInput(businessType);
+  }, [businessType]);
+
+  const handleSaveBusinessType = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (businessTypeInput === businessType) {
+      setBusinessTypeMsg({
+        ok: true,
+        text: `نوع النشاط مطابق للنوع الحالي (${getBusinessTypeLabel(businessType)}). اختر نوعاً مختلفاً لتعديله.`,
+      });
+      return;
+    }
+    setIsSavingBusinessType(true);
+    setBusinessTypeMsg(null);
+    const res = await updateBusinessType(businessTypeInput);
+    setBusinessTypeMsg({
+      ok: res.ok,
+      text: res.ok
+        ? `تم تحديث نوع النشاط إلى «${getBusinessTypeLabel(businessTypeInput)}» بنجاح!`
+        : res.error || 'تعذر حفظ نوع النشاط',
+    });
+    setIsSavingBusinessType(false);
+  };
 
   const handleSaveShopName = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -282,17 +318,17 @@ export default function SettingsPage() {
       setCloudCheckResult(
         ok
           ? {
-              ok: true,
-              checkedAt,
-              text: `تم فحص الاتصال بقاعدة البيانات بنجاح — الاتصال نشط (${shopName}).`,
-            }
+            ok: true,
+            checkedAt,
+            text: `تم فحص الاتصال بقاعدة البيانات بنجاح — الاتصال نشط (${shopName}).`,
+          }
           : {
-              ok: false,
-              checkedAt,
-              text:
-                cloudError ||
-                'تعذر التحقق من الاتصال بقاعدة البيانات السحابية. يرجى المحاولة مرة أخرى.',
-            }
+            ok: false,
+            checkedAt,
+            text:
+              cloudError ||
+              'تعذر التحقق من الاتصال بقاعدة البيانات السحابية. يرجى المحاولة مرة أخرى.',
+          }
       );
     } catch (err: any) {
       const checkedAt = formatCheckTime();
@@ -354,11 +390,10 @@ export default function SettingsPage() {
                   {shopNameMsg && (
                     <div
                       role={shopNameMsg.ok ? 'status' : 'alert'}
-                      className={`p-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 ${
-                        shopNameMsg.ok
-                          ? 'bg-success-bg border-success-border text-success'
-                          : 'bg-danger-bg border-danger-border text-danger-text'
-                      }`}
+                      className={`p-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 ${shopNameMsg.ok
+                        ? 'bg-success-bg border-success-border text-success'
+                        : 'bg-danger-bg border-danger-border text-danger-text'
+                        }`}
                     >
                       {shopNameMsg.ok ? (
                         <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
@@ -371,6 +406,52 @@ export default function SettingsPage() {
                 </form>
               ) : (
                 <p className="font-bold text-base text-ink-strong">{shopName}</p>
+              )}
+            </div>
+            <div className="sm:col-span-2">
+              <span className="text-ink-muted block mb-1.5">نوع النشاط:</span>
+              {userRole === 'admin' ? (
+                <form onSubmit={handleSaveBusinessType} noValidate className="space-y-2">
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <select
+                      value={businessTypeInput}
+                      onChange={(e) => setBusinessTypeInput(e.target.value as BusinessType)}
+                      aria-label="نوع النشاط"
+                      className="flex-1 h-10 px-3.5 rounded-xl border border-line bg-surface text-ink-strong text-sm font-bold focus:outline-none focus:border-flame focus:ring-2 focus:ring-flame/25"
+                    >
+                      {BUSINESS_TYPES.map((t) => (
+                        <option key={t.key} value={t.key}>
+                          {t.label} — {t.description}
+                        </option>
+                      ))}
+                    </select>
+                    <Button type="submit" variant="primary" size="md" isLoading={isSavingBusinessType}>
+                      حفظ نوع النشاط
+                    </Button>
+                  </div>
+                  <p className="text-[11px] text-ink-muted">
+                    نوع النشاط بيحدد الميزات اللي بتظهر في الداشبورد. التجهيزات للمطاعم.
+                  </p>
+                  {businessTypeMsg && (
+                    <div
+                      role={businessTypeMsg.ok ? 'status' : 'alert'}
+                      className={`p-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 ${
+                        businessTypeMsg.ok
+                          ? 'bg-success-bg border-success-border text-success'
+                          : 'bg-danger-bg border-danger-border text-danger-text'
+                      }`}
+                    >
+                      {businessTypeMsg.ok ? (
+                        <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>{businessTypeMsg.text}</span>
+                    </div>
+                  )}
+                </form>
+              ) : (
+                <p className="font-bold text-base text-ink-strong">{getBusinessTypeLabel(businessType)}</p>
               )}
             </div>
             <div>
@@ -684,11 +765,10 @@ export default function SettingsPage() {
           {cloudCheckResult && (
             <div
               role={cloudCheckResult.ok ? 'status' : 'alert'}
-              className={`p-3 rounded-xl border text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
-                cloudCheckResult.ok
-                  ? 'bg-success-bg border-success-border text-success'
-                  : 'bg-danger-bg border-danger-border text-danger-text'
-              }`}
+              className={`p-3 rounded-xl border text-xs font-bold flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${cloudCheckResult.ok
+                ? 'bg-success-bg border-success-border text-success'
+                : 'bg-danger-bg border-danger-border text-danger-text'
+                }`}
             >
               <span className="flex items-center gap-2">
                 {cloudCheckResult.ok ? (

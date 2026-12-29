@@ -92,6 +92,13 @@ export type {
 } from '@/lib/closing';
 
 import {
+  DEFAULT_BUSINESS_TYPE,
+  getBusinessFeatures,
+  normalizeBusinessType,
+  type BusinessFeatures,
+  type BusinessType,
+} from '@/lib/business-types';
+import {
   checkCategoryMoveValidity,
   getCategoryDeleteBlockReason,
   getCategoryPath as computeCategoryPath,
@@ -402,6 +409,8 @@ interface ShopContextType {
   shopId: string | null;
   userId: string | null;
   shopName: string;
+  businessType: BusinessType;
+  features: BusinessFeatures;
   shopTimezone: string;
   closingVarianceThreshold: number;
   updateClosingVarianceThreshold: (threshold: number) => Promise<ActionResult>;
@@ -415,12 +424,14 @@ interface ShopContextType {
   sessionTimeoutMinutes: number;
   updateSessionTimeout: (minutes: number) => Promise<ActionResult>;
   updateShopName: (newName: string) => Promise<ActionResult>;
+  updateBusinessType: (type: BusinessType) => Promise<ActionResult>;
   completeFastLogin: (payload: {
     user: { id: string; email?: string | null };
     session?: { access_token: string; refresh_token: string } | null;
     bootstrap: {
       shopId: string;
       shopName: string;
+      businessType?: BusinessType;
       ownerName: string;
       fullName: string;
       role: RoleKey;
@@ -1576,6 +1587,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState<number>(120);
   const lastActivityRef = useRef<number>(Date.now());
   const [shopName, setShopName] = useState('محل شفرة');
+  const [businessType, setBusinessType] = useState<BusinessType>(DEFAULT_BUSINESS_TYPE);
+  const features = useMemo(() => getBusinessFeatures(businessType), [businessType]);
   const [shopTimezone, setShopTimezone] = useState<string>(DEFAULT_SHOP_TIMEZONE);
   const [closingVarianceThreshold, setClosingVarianceThreshold] = useState<number>(
     DEFAULT_CLOSING_VARIANCE_THRESHOLD
@@ -1650,6 +1663,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const clearShopState = useCallback(() => {
     setShopId(null);
+    setBusinessType(DEFAULT_BUSINESS_TYPE);
     setCloudError(null);
     setSyncError(null);
     setProducts([]);
@@ -1714,6 +1728,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     (p: NonNullable<Awaited<ReturnType<typeof loadShopDataFromSupabase>>['payload']>, email?: string | null) => {
       setShopId(p.shopId);
       setShopName(p.shopName);
+      setBusinessType(normalizeBusinessType(p.businessType));
       setShopTimezone(p.shopTimezone || DEFAULT_SHOP_TIMEZONE);
       setClosingVarianceThreshold(
         Number.isFinite(p.closingVarianceThreshold) && p.closingVarianceThreshold >= 0
@@ -1884,6 +1899,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       bootstrap: {
         shopId: string;
         shopName: string;
+        businessType?: BusinessType;
         ownerName: string;
         fullName: string;
         role: RoleKey;
@@ -1898,6 +1914,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setUserEmail(user.email || null);
       setShopId(bootstrap.shopId);
       setShopName(bootstrap.shopName);
+      setBusinessType(normalizeBusinessType(bootstrap.businessType));
       setOwnerName(bootstrap.ownerName);
       setCurrentUserName(bootstrap.fullName);
       setUserRole(bootstrap.role);
@@ -1968,6 +1985,50 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         return { ok: true };
       } catch {
         return { ok: false, error: 'تعذر الاتصال بالخادم لحفظ اسم المحل' };
+      }
+    },
+    [supabase, userRole, userId]
+  );
+
+  const updateBusinessType = useCallback(
+    async (nextType: BusinessType): Promise<ActionResult> => {
+      if (userRole !== 'admin') {
+        return { ok: false, error: 'تعديل نوع النشاط متاح لمدير النظام (Admin) فقط.' };
+      }
+      const normalized = normalizeBusinessType(nextType);
+
+      if (!supabase) {
+        setBusinessType(normalized);
+        return { ok: true };
+      }
+
+      try {
+        const res = await fetch('/api/settings/shop', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ businessType: normalized }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          return { ok: false, error: data.error || 'تعذر حفظ نوع النشاط' };
+        }
+        const savedType = normalizeBusinessType(data.businessType || normalized);
+        setBusinessType(savedType);
+        if (typeof window !== 'undefined' && userId) {
+          try {
+            const raw = sessionStorage.getItem(`shafra_snapshot_${userId}`);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              parsed.businessType = savedType;
+              sessionStorage.setItem(`shafra_snapshot_${userId}`, JSON.stringify(parsed));
+            }
+          } catch {
+            // ignore
+          }
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذر الاتصال بالخادم لحفظ نوع النشاط' };
       }
     },
     [supabase, userRole, userId]
@@ -8119,6 +8180,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const resetToSampleData = () => {
     if (supabase) return;
+    setBusinessType(DEFAULT_BUSINESS_TYPE);
     setProducts(defaultProducts);
     setCategories(defaultCategories);
     setCustomers(defaultCustomers);
@@ -8145,6 +8207,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         shopId,
         userId,
         shopName,
+        businessType,
+        features,
         shopTimezone,
         closingVarianceThreshold,
         updateClosingVarianceThreshold,
@@ -8158,6 +8222,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         sessionTimeoutMinutes,
         updateSessionTimeout,
         updateShopName,
+        updateBusinessType,
         completeFastLogin,
         isSupabaseConfigured,
         cloudStatus,

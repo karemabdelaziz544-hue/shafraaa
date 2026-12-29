@@ -91,10 +91,12 @@ export async function uploadInvoicePhotoToStorage(
 }
 
 import { DEFAULT_SHOP_TIMEZONE } from '@/lib/timezone';
+import { normalizeBusinessType, type BusinessType } from '@/lib/business-types';
 
 export interface LoadedShopPayload {
   shopId: string;
   shopName: string;
+  businessType: BusinessType;
   shopTimezone: string;
   closingVarianceThreshold: number;
   ownerName: string;
@@ -194,6 +196,9 @@ export async function loadShopDataFromSupabase(
   const shopId = profile.shop_id as string;
   const shopRow = Array.isArray(profile.shops) ? profile.shops[0] : profile.shops;
   const shopName = (shopRow as { name?: string } | null)?.name || 'محل شفرة';
+  const businessType = normalizeBusinessType(
+    (shopRow as { business_type?: string | null } | null)?.business_type
+  );
   const shopTimezone =
     ((shopRow as { timezone?: string } | null)?.timezone || '').trim() || DEFAULT_SHOP_TIMEZONE;
   const rawClosingThreshold = Number(
@@ -1210,6 +1215,7 @@ export async function loadShopDataFromSupabase(
     payload: {
       shopId,
       shopName,
+      businessType,
       shopTimezone,
       closingVarianceThreshold,
       ownerName,

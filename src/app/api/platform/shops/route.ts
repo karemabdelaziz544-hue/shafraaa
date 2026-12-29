@@ -7,6 +7,7 @@ import {
   computeStoreReadiness,
   resolvePlatformStoreState,
 } from '@/lib/platform/store-readiness';
+import { getBusinessTypeLabel, normalizeBusinessType } from '@/lib/business-types';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,12 +26,24 @@ export async function GET() {
   }
 
   try {
-    const [shopsRes, settingsRes, profilesRes, govsRes] = await Promise.all([
-      adminSb
+    const shopsQuery = async () => {
+      const primary = await adminSb
         .from('shops')
-        .select('id, name, owner_name, phone, currency, timezone, created_at')
+        .select('id, name, owner_name, phone, currency, timezone, business_type, created_at')
         .is('deleted_at', null)
-        .order('created_at', { ascending: false }),
+        .order('created_at', { ascending: false });
+      if (primary.error && primary.error.code === '42703') {
+        return adminSb
+          .from('shops')
+          .select('id, name, owner_name, phone, currency, timezone, created_at')
+          .is('deleted_at', null)
+          .order('created_at', { ascending: false });
+      }
+      return primary;
+    };
+
+    const [shopsRes, settingsRes, profilesRes, govsRes] = await Promise.all([
+      shopsQuery(),
       adminSb.from('store_settings').select('shop_id, is_open'),
       adminSb.from('profiles').select('id, shop_id, email, full_name, role, is_active'),
       adminSb
@@ -82,6 +95,7 @@ export async function GET() {
         phone: shop.phone || null,
         currency: shop.currency || 'EGP',
         timezone: shop.timezone || 'Africa/Cairo',
+        businessType: normalizeBusinessType(shop.business_type),
         createdAt: shop.created_at,
         isOpen,
         storeReady: readiness.isReady,
@@ -118,11 +132,14 @@ export async function POST(request: Request) {
   const body = await request.json().catch(() => ({}));
   const siteOrigin = getSiteOrigin(request);
 
+  const requestedBusinessType = normalizeBusinessType(body.businessType);
+
   const result = await createShopWithOwner(adminSb, {
     shopName: typeof body.shopName === 'string' ? body.shopName : '',
     ownerName: typeof body.ownerName === 'string' ? body.ownerName : '',
     ownerEmail: typeof body.ownerEmail === 'string' ? body.ownerEmail : '',
     ownerPhone: typeof body.ownerPhone === 'string' ? body.ownerPhone : null,
+    businessType: requestedBusinessType,
     siteOrigin,
     actorUserId: auth.ctx.userId,
   });
@@ -141,9 +158,10 @@ export async function POST(request: Request) {
     actor_role: 'platform_admin',
     new_data: {
       shop_name: result.shopName,
+      business_type: result.businessType,
       owner_name: result.ownerName,
       owner_email: result.ownerEmail,
-      details: `إنشاء داشبورد جديد من شاشة المنصة: ${result.shopName} (المالك: ${result.ownerName})`,
+      details: `إنشاء داشبورد جديد من شاشة المنصة: ${result.shopName} (النوع: ${getBusinessTypeLabel(result.businessType)}، المالك: ${result.ownerName})`,
     },
   });
 

@@ -13,12 +13,14 @@ import {
   type CreateShopStepKey,
   type CreateShopStepState,
 } from '@/lib/platform/constants';
+import { normalizeBusinessType, type BusinessType } from '@/lib/business-types';
 
 export interface CreateShopInput {
   shopName: string;
   ownerName: string;
   ownerEmail: string;
   ownerPhone?: string | null;
+  businessType?: BusinessType;
   siteOrigin: string;
   actorUserId: string;
   /** يُستخدم في اختبارات العزل فقط لإنشاء مستخدم مؤقت دون إرسال بريد إلكتروني */
@@ -30,6 +32,7 @@ export interface CreateShopSuccess {
   shopId: string;
   ownerUserId: string;
   shopName: string;
+  businessType: BusinessType;
   ownerName: string;
   ownerEmail: string;
   steps: CreateShopStepState[];
@@ -108,6 +111,7 @@ export async function createShopWithOwner(
   const ownerName = (input.ownerName || '').trim();
   const ownerEmail = (input.ownerEmail || '').trim().toLowerCase();
   const ownerPhone = (input.ownerPhone || '').trim() || null;
+  const businessType = normalizeBusinessType(input.businessType);
 
   if (shopName.length < 2) {
     return {
@@ -201,7 +205,7 @@ export async function createShopWithOwner(
   try {
     // 1. إنشاء الداشبورد وإعداداته الافتراضية (توقيت القاهرة، جنيه مصري، مغلق)
     markStep('create_shop', 'running');
-    const { data: insertedShop, error: shopErr } = await adminSb
+    let { data: insertedShop, error: shopErr } = await adminSb
       .from('shops')
       .insert({
         name: shopName,
@@ -209,9 +213,26 @@ export async function createShopWithOwner(
         phone: ownerPhone,
         currency: 'EGP',
         timezone: 'Africa/Cairo',
+        business_type: businessType,
       })
       .select('id')
       .single();
+
+    if (shopErr && shopErr.code === '42703' && businessType === 'general') {
+      const retry = await adminSb
+        .from('shops')
+        .insert({
+          name: shopName,
+          owner_name: ownerName,
+          phone: ownerPhone,
+          currency: 'EGP',
+          timezone: 'Africa/Cairo',
+        })
+        .select('id')
+        .single();
+      insertedShop = retry.data;
+      shopErr = retry.error;
+    }
 
     if (shopErr || !insertedShop?.id) {
       throw new StepError(
@@ -431,6 +452,7 @@ export async function createShopWithOwner(
       shopId: createdShopId!,
       ownerUserId: createdAuthUserId!,
       shopName,
+      businessType,
       ownerName,
       ownerEmail,
       steps,
