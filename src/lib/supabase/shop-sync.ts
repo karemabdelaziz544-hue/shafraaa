@@ -126,6 +126,7 @@ export interface LoadedShopPayload {
     customerId?: string | null;
     amount: number;
     paymentMethod: 'cash' | 'wallet' | 'instapay';
+    referenceId?: string | null;
     createdAt: string;
   }>;
   suppliers: Supplier[];
@@ -627,7 +628,7 @@ export async function loadShopDataFromSupabase(
     canReadDrawer || canReadCustomers
       ? supabase
         .from('customer_transactions')
-        .select('id, customer_id, amount, payment_method, created_at')
+        .select('id, customer_id, amount, payment_method, reference_id, created_at')
         .eq('shop_id', shopId)
         .eq('transaction_type', 'payment')
         .order('created_at', { ascending: false })
@@ -1430,6 +1431,7 @@ export async function loadShopDataFromSupabase(
         paymentMethod: (cp.payment_method === 'wallet' || cp.payment_method === 'instapay'
           ? cp.payment_method
           : 'cash') as 'cash' | 'wallet' | 'instapay',
+        referenceId: cp.reference_id || null,
         createdAt: cp.created_at,
       })),
       suppliers,

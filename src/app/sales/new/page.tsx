@@ -459,7 +459,7 @@ export default function NewSalePage() {
 
     const isDeliveryOrder = Boolean(features?.delivery && orderMode === 'delivery');
     let invoiceCustomerId: string | null = selectedCustomerId || null;
-    let invoicePaymentMethod = paymentMethod;
+    let invoicePaymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'pending' = paymentMethod;
     let invoicePaidAmount = actualPaidAmount;
     let normalizedDelivery: {
       name: string;
@@ -510,7 +510,7 @@ export default function NewSalePage() {
 
       const chosenNowMethod: 'cash' | 'wallet' | 'instapay' =
         paymentMethod === 'wallet' || paymentMethod === 'instapay' ? paymentMethod : 'cash';
-      invoicePaymentMethod = normalizedDelivery.paymentMode === 'now' ? chosenNowMethod : 'credit';
+      invoicePaymentMethod = normalizedDelivery.paymentMode === 'now' ? chosenNowMethod : 'pending';
       invoicePaidAmount = normalizedDelivery.paymentMode === 'now' ? totalAmount : 0;
     }
 

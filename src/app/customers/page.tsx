@@ -145,7 +145,9 @@ export default function CustomersPage() {
   };
 
   const customerInvoices = selectedCustomer
-    ? salesInvoices.filter((inv) => inv.customerId === selectedCustomer.id)
+    ? salesInvoices.filter(
+        (inv) => inv.customerId === selectedCustomer.id && inv.paymentMethod !== 'pending'
+      )
     : [];
 
   return (

@@ -395,7 +395,10 @@ test('5) عند فشل إدراج بنود الفاتورة بعد حفظ الت
   assert.ok(markerIdx > -1);
 
   const catchBlockStart = storeSrc.indexOf('} catch (err) {', markerIdx);
-  const afterCatchIdx = storeSrc.indexOf('if (data.customerId && totals.remainingDebt > 0)', catchBlockStart);
+  const afterCatchIdx = storeSrc.indexOf(
+    "if (data.customerId && totals.remainingDebt > 0 && data.paymentMethod !== 'pending')",
+    catchBlockStart
+  );
   assert.ok(catchBlockStart > -1 && afterCatchIdx > catchBlockStart);
   const catchBody = storeSrc.slice(catchBlockStart, afterCatchIdx);
 

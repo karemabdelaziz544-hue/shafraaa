@@ -573,7 +573,7 @@ export function computeDailyClosePreview(params: {
     subtotal: number;
     totalAmount: number;
     paidAmount: number;
-    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split';
+    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split' | 'pending';
     status: string;
   }>;
   salesReturns: Array<{

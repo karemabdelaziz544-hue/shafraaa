@@ -216,6 +216,7 @@ function createCommonMocks(ReactMock, shopState) {
     '@/lib/formatters': {
       formatCurrency: (n) => `${Number(n || 0).toFixed(2)} ج.م`,
       formatArabicDateTime: (d) => String(d),
+      formatUserGreeting: (name) => (name ? `أهلًا يا ${name}` : 'أهلًا بك'),
     },
     '@/lib/timezone': { getShopTodayDateKey: () => '2026-12-29' },
   };
@@ -462,7 +463,7 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
 
   await findAll(dialog, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0].props.onClick();
   assert.strictEqual(createdSales.length, 1);
-  assert.strictEqual(createdSales[0].paymentMethod, 'credit');
+  assert.strictEqual(createdSales[0].paymentMethod, 'pending');
   assert.strictEqual(createdSales[0].paidAmount, 0);
   assert.strictEqual(createdDeliveries.length, 1);
   assert.strictEqual(createdDeliveries[0].invoiceId, 'inv-del-1');
@@ -578,7 +579,7 @@ test('Follow-up 5 (D1/D2/D3): وضع الدليفري يخفي العميل ال
   assert.ok(!onDelText.includes('طريقة السداد'));
   assert.ok(!findAll(tree, (el) => el.type === 'input' && el.props.id === 'pos-paid-amount').length);
 
-  // إتمام طلب عند التسليم -> credit و paidAmount = 0
+  // إتمام طلب عند التسليم -> pending و paidAmount = 0
   findAll(tree, (el) => el.type === 'button' && getText(el).includes('سمك بلطي'))[0].props.onClick();
   tree = harness.rerender();
   findAll(tree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-name')[0].props.onChange({ target: { value: 'محمود' } });
@@ -589,7 +590,7 @@ test('Follow-up 5 (D1/D2/D3): وضع الدليفري يخفي العميل ال
   tree = harness.rerender();
   await findAll(tree, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0].props.onClick();
   assert.strictEqual(createdSales.length, 1);
-  assert.strictEqual(createdSales[0].paymentMethod, 'credit');
+  assert.strictEqual(createdSales[0].paymentMethod, 'pending');
   assert.strictEqual(createdSales[0].paidAmount, 0);
 
   // العودة إلى «استلام من الفرع» يعيد كامل الواجهة العادية
@@ -700,4 +701,271 @@ test('Follow-up 6 (C1/C2): المسار السحابي لا يحجب createDeliv
   assert.ok(udsAfterSupabaseCheck.includes('deliveryOrders.find'));
   assert.ok(udsAfterSupabaseCheck.includes('validateDeliveryTransition'));
   assert.ok(udsAfterSupabaseCheck.includes("sb.rpc('update_delivery_status'"));
+});
+
+test('Follow-up 7 (F1): Migration 0029 يوسع CHECK إلى 6 قيم ويستبدل collect_invoice_payment بدون تعديل رصيد العميل لـ pending', () => {
+  const mig29 = readRepo('supabase/migrations/20261229_000029_pending_payment_method.sql');
+
+  // توسيع قيد payment_method لست قيم بالضبط وبشكل قابل لإعادة التشغيل
+  assert.ok(mig29.includes('pg_constraint'));
+  assert.ok(mig29.includes("pg_get_constraintdef(oid) ILIKE '%payment_method%'"));
+  assert.ok(mig29.includes('DROP CONSTRAINT IF EXISTS %I'));
+  assert.ok(mig29.includes('ADD CONSTRAINT chk_sales_invoices_payment_method'));
+  assert.ok(
+    mig29.includes("CHECK (payment_method IN ('cash', 'wallet', 'instapay', 'credit', 'split', 'pending'))")
+  );
+
+  // استبدال collect_invoice_payment مع الحفاظ على reference_id وعدم لمس paid_amount وعدم خصم رصيد العميل لـ pending
+  assert.ok(mig29.includes('CREATE OR REPLACE FUNCTION public.collect_invoice_payment('));
+  assert.ok(mig29.includes("IF COALESCE(v_invoice.payment_method, '') <> 'pending' THEN"));
+  const guardIdx = mig29.indexOf("IF COALESCE(v_invoice.payment_method, '') <> 'pending' THEN");
+  const updateCustIdx = mig29.indexOf('UPDATE public.customers', guardIdx);
+  const endIfIdx = mig29.indexOf('END IF;', updateCustIdx);
+  assert.ok(guardIdx > -1 && updateCustIdx > guardIdx && endIfIdx > updateCustIdx);
+  assert.ok(mig29.includes('reference_id, notes, created_by'));
+  assert.ok(!/UPDATE\s+public\.sales_invoices\s+SET[\s\S]*?\bpaid_amount\s*=/i.test(mig29));
+  assert.ok(mig29.includes('REVOKE ALL ON FUNCTION public.collect_invoice_payment(UUID, NUMERIC, TEXT, TEXT, UUID) FROM PUBLIC, anon;'));
+  assert.ok(mig29.includes('GRANT EXECUTE ON FUNCTION public.collect_invoice_payment(UUID, NUMERIC, TEXT, TEXT, UUID) TO authenticated, service_role;'));
+});
+
+test('Follow-up 7 (F2): createSaleInvoice لا يحرك رصيد العميل لـ pending، والدرج والإقفال يحتسبان pending صفراً', () => {
+  const storeSrc = readRepo('src/lib/store/shop-store.tsx');
+  const csStart = storeSrc.indexOf('const createSaleInvoice = async (');
+  const csEnd = storeSrc.indexOf('const createSaleReturn = async (', csStart);
+  assert.ok(csStart > -1 && csEnd > csStart);
+  const csBody = storeSrc.slice(csStart, csEnd);
+
+  const debtGuardMatches = csBody.match(
+    /if \(data\.customerId && totals\.remainingDebt > 0 && data\.paymentMethod !== 'pending'\)/g
+  );
+  assert.strictEqual(
+    debtGuardMatches ? debtGuardMatches.length : 0,
+    2,
+    'يجب تخطي تحديث مديونية العميل في المسارين المحلي والسحابي عند paymentMethod === pending'
+  );
+  assert.ok(csBody.includes("headerInsertRes.error?.code === '23514' && data.paymentMethod === 'pending'"));
+
+  const colStart = storeSrc.indexOf('const collectInvoicePayment = async (');
+  const colEnd = storeSrc.indexOf("sb.rpc('collect_invoice_payment'", colStart);
+  const colLocal = storeSrc.slice(colStart, colEnd);
+  assert.ok(colLocal.includes("if (invoice.paymentMethod !== 'pending')"));
+  assert.ok(colLocal.includes('referenceId: invoice.id'));
+
+  // حسابات الدرج والإقفال اليومي تعطي pending صفراً
+  const calc = loadTsModule('lib/calculations.ts');
+  const closing = loadTsModule('lib/closing.ts');
+  const drawerTotals = calc.computeDrawerSessionTotals({
+    session: {
+      id: 'd1',
+      openedAt: '2026-12-29T08:00:00Z',
+      closedAt: null,
+      openingCash: 100,
+      actualCash: null,
+    },
+    salesInvoices: [
+      {
+        drawerSessionId: 'd1',
+        createdAt: '2026-12-29T09:00:00Z',
+        status: 'completed',
+        deletedAt: null,
+        paymentMethod: 'pending',
+        paidAmount: 0,
+      },
+    ],
+    salesReturns: [],
+    customerPayments: [],
+    supplierPayments: [],
+    expenses: [],
+    ownerWithdrawals: [],
+    employeeTransactions: [],
+  });
+  assert.strictEqual(drawerTotals.cashSales, 0);
+  assert.strictEqual(drawerTotals.walletTotal, 0);
+  assert.strictEqual(drawerTotals.instapayTotal, 0);
+  assert.strictEqual(drawerTotals.expectedCash, 100);
+
+  const preview = closing.computeDailyClosePreview({
+    closeDate: '2026-12-29',
+    timeZone: 'Africa/Cairo',
+    openingCash: 100,
+    drawerSessions: [],
+    salesInvoices: [
+      {
+        createdAt: '2026-12-29T09:00:00Z',
+        subtotal: 200,
+        totalAmount: 200,
+        paidAmount: 0,
+        paymentMethod: 'pending',
+        status: 'completed',
+      },
+    ],
+    salesReturns: [],
+    onlineOrders: [],
+    shippingSettlements: [],
+    expenses: [],
+    supplierPayments: [],
+    employeeTransactions: [],
+    closingAdjustments: [],
+  });
+  assert.strictEqual(preview.directCashCollected, 0);
+  assert.strictEqual(preview.transfersTotal, 0);
+});
+
+test('Follow-up 7 (F4): سجل المبيعات يعرض «تحصيل» و«معلقة» و«محصّلة» ويحسب المدفوع من المتبقي، والإيصال يعكس طريقة التحصيل', () => {
+  const pendingInv = {
+    id: 'inv-p1',
+    invoiceNumber: 'INV-P1',
+    customerId: 'c1',
+    customerName: 'عميل معلق',
+    items: [{ id: 'li1', productId: 'p1', productName: 'وجبة', barcode: '', quantity: 1, unitCost: 50, unitPrice: 200, discount: 0, lineTotal: 200, lineCost: 50, lineProfit: 150 }],
+    subtotal: 200,
+    discount: 0,
+    totalAmount: 200,
+    totalCost: 50,
+    grossProfit: 150,
+    paidAmount: 0,
+    remainingAmount: 200,
+    paymentMethod: 'pending',
+    status: 'completed',
+    createdAt: '2026-12-29T10:00:00Z',
+  };
+  const collectedInv = {
+    id: 'inv-p2',
+    invoiceNumber: 'INV-P2',
+    customerId: 'c1',
+    customerName: 'عميل محصل',
+    items: [{ id: 'li2', productId: 'p1', productName: 'وجبة', barcode: '', quantity: 1, unitCost: 50, unitPrice: 150, discount: 0, lineTotal: 150, lineCost: 50, lineProfit: 100 }],
+    subtotal: 150,
+    discount: 0,
+    totalAmount: 150,
+    totalCost: 50,
+    grossProfit: 100,
+    paidAmount: 0,
+    remainingAmount: 0,
+    paymentMethod: 'pending',
+    status: 'completed',
+    createdAt: '2026-12-29T11:00:00Z',
+  };
+
+  const hSales = createReactHarness();
+  const salesMod = loadTsModule(
+    'app/sales/page.tsx',
+    createCommonMocks(hSales.ReactMock, {
+      products: [],
+      salesInvoices: [pendingInv, collectedInv],
+      salesReturns: [],
+      ownerName: 'المالك',
+      shopName: 'السطوحي',
+      liveExpectedCash: 0,
+      features: { preparations: true, returns: false, delivery: true },
+      getProductPreparations: () => [],
+      deliveryOrders: [],
+      customers: [],
+      addCustomer: async () => ({ ok: false }),
+      createSaleReturn: async () => ({ ok: false }),
+      cancelSaleInvoice: async () => ({ ok: false }),
+      editSaleInvoice: async () => ({ ok: false }),
+      createDeliveryOrder: async () => ({ ok: false }),
+      collectInvoicePayment: async () => ({ ok: true }),
+      can: (perm) => perm === 'customers.collect_payment',
+      isInitialLoading: false,
+    })
+  );
+  const salesTree = hSales.render(salesMod.default);
+  const salesText = getText(salesTree);
+  assert.ok(salesText.includes('معلقة'));
+  assert.ok(salesText.includes('محصّلة'));
+  assert.ok(salesText.includes('تحصيل'));
+  assert.ok(salesText.includes('150.00'), 'يجب عرض المبلغ المحصّل (150.00) للفاتورة المحصلة بدلاً من 0');
+
+  // فحص الإيصال للحالتين: معلقة ومحصّلة
+  const hPrintPending = createReactHarness();
+  const printPendingMod = loadTsModule(
+    'components/invoice-print-view.tsx',
+    createCommonMocks(hPrintPending.ReactMock, {
+      shopName: 'السطوحي',
+      shopAddress: 'دمياط الجديدة',
+      customerPayments: [],
+    })
+  );
+  const pendingPrintText = getText(
+    hPrintPending.render(printPendingMod.InvoicePrintView, { invoice: pendingInv, onClose: () => {} })
+  );
+  assert.ok(pendingPrintText.includes('طريقة السداد: معلقة (دفع عند التسليم)'));
+  assert.ok(pendingPrintText.includes('المتبقي (عند التسليم):'));
+
+  const hPrintCollected = createReactHarness();
+  const printCollectedMod = loadTsModule(
+    'components/invoice-print-view.tsx',
+    createCommonMocks(hPrintCollected.ReactMock, {
+      shopName: 'السطوحي',
+      shopAddress: 'دمياط الجديدة',
+      customerPayments: [
+        {
+          id: 'cp-1',
+          customerId: 'c1',
+          amount: 150,
+          paymentMethod: 'instapay',
+          referenceId: 'inv-p2',
+          createdAt: '2026-12-29T12:00:00Z',
+        },
+      ],
+    })
+  );
+  const collectedPrintText = getText(
+    hPrintCollected.render(printCollectedMod.InvoicePrintView, { invoice: collectedInv, onClose: () => {} })
+  );
+  assert.ok(collectedPrintText.includes('طريقة السداد: إنستاباي'));
+  assert.ok(collectedPrintText.includes('150.00'));
+  assert.ok(!collectedPrintText.includes('المتبقي ('));
+});
+
+test('Follow-up 7 (F5): صفحة العملاء تستثني الفواتير المعلقة من كشف الحساب وتبقي تحصيل الديون الحقيقية', () => {
+  const hCust = createReactHarness();
+  const custMod = loadTsModule(
+    'app/customers/page.tsx',
+    createCommonMocks(hCust.ReactMock, {
+      customers: [{ id: 'c1', name: 'محمود', phone: '01099998888', creditLimit: 500, currentBalance: 50, notes: '' }],
+      salesInvoices: [
+        {
+          id: 'inv-pending',
+          invoiceNumber: 'INV-PEND-99',
+          customerId: 'c1',
+          customerName: 'محمود',
+          totalAmount: 200,
+          paidAmount: 0,
+          remainingAmount: 200,
+          paymentMethod: 'pending',
+          createdAt: '2026-12-29T10:00:00Z',
+        },
+        {
+          id: 'inv-credit',
+          invoiceNumber: 'INV-CRED-77',
+          customerId: 'c1',
+          customerName: 'محمود',
+          totalAmount: 50,
+          paidAmount: 0,
+          remainingAmount: 50,
+          paymentMethod: 'credit',
+          createdAt: '2026-12-29T11:00:00Z',
+        },
+      ],
+      currentUserName: 'المدير',
+      addCustomer: async () => ({ ok: true }),
+      addCustomerPayment: async () => ({ ok: true }),
+      can: () => true,
+      isInitialLoading: false,
+    })
+  );
+
+  let tree = hCust.render(custMod.default);
+  assert.ok(getText(tree).includes('تحصيل دفعة'), 'يجب إبقاء زر تحصيل دفعة للديون الحقيقية');
+
+  // فتح كشف الحساب
+  findAll(tree, (el) => el.type === 'button' && getText(el).includes('كشف الحساب'))[0].props.onClick();
+  tree = hCust.rerender();
+  const stmtDialog = findAll(tree, (el) => el.props['data-dialog'] === 'open')[0];
+  const stmtText = getText(stmtDialog);
+  assert.ok(!stmtText.includes('INV-PEND-99'), 'يجب استثناء الفاتورة المعلقة من كشف حساب العميل');
+  assert.ok(stmtText.includes('INV-CRED-77'), 'يجب عرض فاتورة الآجل الحقيقية في كشف حساب العميل');
 });

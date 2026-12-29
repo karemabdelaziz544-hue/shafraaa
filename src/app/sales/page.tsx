@@ -59,6 +59,40 @@ function getInvoiceStatusBadge(status: SaleInvoice['status']) {
   return <Badge variant="success">مكتملة</Badge>;
 }
 
+function getInvoicePaidDisplayAmount(inv: SaleInvoice): number {
+  if (inv.paymentMethod === 'pending') {
+    return Number(Math.max(0, inv.totalAmount - inv.remainingAmount).toFixed(2));
+  }
+  return inv.paidAmount;
+}
+
+function getPaymentMethodBadge(inv: SaleInvoice) {
+  if (inv.paymentMethod === 'pending') {
+    return inv.remainingAmount > 0 ? (
+      <Badge variant="warning">معلقة</Badge>
+    ) : (
+      <Badge variant="success">محصّلة</Badge>
+    );
+  }
+  const variant =
+    inv.paymentMethod === 'cash'
+      ? 'success'
+      : inv.paymentMethod === 'wallet'
+      ? 'accent'
+      : inv.paymentMethod === 'instapay'
+      ? 'info'
+      : 'danger';
+  const label =
+    inv.paymentMethod === 'cash'
+      ? 'كاش'
+      : inv.paymentMethod === 'wallet'
+      ? 'محفظة'
+      : inv.paymentMethod === 'instapay'
+      ? 'إنستاباي'
+      : 'آجل';
+  return <Badge variant={variant}>{label}</Badge>;
+}
+
 export default function SalesHistoryPage() {
   const {
     products,
@@ -507,7 +541,11 @@ export default function SalesHistoryPage() {
     return (
       inv.invoiceNumber.toLowerCase().includes(q) ||
       inv.customerName.toLowerCase().includes(q) ||
-      inv.paymentMethod.toLowerCase().includes(q)
+      inv.paymentMethod.toLowerCase().includes(q) ||
+      (inv.paymentMethod === 'pending' &&
+        (inv.remainingAmount > 0
+          ? 'معلقة'.includes(q)
+          : 'محصّلة'.includes(q) || 'محصلة'.includes(q)))
     );
   });
 
@@ -663,7 +701,7 @@ export default function SalesHistoryPage() {
         <CardContent className="p-0">
           {isInitialLoading && salesInvoices.length === 0 ? (
             <div className="p-4">
-              <TableSkeletonRows columns={8} rows={4} />
+              <TableSkeletonRows columns={9} rows={4} />
             </div>
           ) : filteredInvoices.length === 0 ? (
             <div className="p-12 text-center text-ink-muted text-sm">
@@ -691,40 +729,32 @@ export default function SalesHistoryPage() {
                         {deliveryByInvoiceId.has(inv.id) && (
                           <>
                             <Badge variant="info" className="text-[10px]">دليفري</Badge>
-                            {inv.remainingAmount > 0 && inv.status !== 'cancelled' && (
-                              <Badge variant="warning" className="text-[10px]">معلقة</Badge>
-                            )}
+                            {inv.paymentMethod !== 'pending' &&
+                              inv.remainingAmount > 0 &&
+                              inv.status !== 'cancelled' && (
+                                <Badge variant="warning" className="text-[10px]">معلقة</Badge>
+                              )}
                           </>
                         )}
-                        <Badge
-                          variant={
-                            inv.paymentMethod === 'cash'
-                              ? 'success'
-                              : inv.paymentMethod === 'wallet'
-                              ? 'accent'
-                              : inv.paymentMethod === 'instapay'
-                              ? 'info'
-                              : 'danger'
-                          }
-                        >
-                          {inv.paymentMethod === 'cash'
-                            ? 'كاش'
-                            : inv.paymentMethod === 'wallet'
-                            ? 'محفظة'
-                            : inv.paymentMethod === 'instapay'
-                            ? 'إنستاباي'
-                            : 'آجل'}
-                        </Badge>
+                        {getPaymentMethodBadge(inv)}
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 p-2.5 rounded-xl bg-surface-alt border border-divider text-xs">
+                    <div className="grid grid-cols-3 gap-2 p-2.5 rounded-xl bg-surface-alt border border-divider text-xs">
                       <div>
                         <span className="text-ink-muted block text-[11px]">الإجمالي</span>
                         <span className="font-mono font-black text-ink-kpi">{formatCurrency(inv.totalAmount)}</span>
                       </div>
                       <div>
-                        <span className="text-ink-muted block text-[11px]">المتبقي (دين)</span>
+                        <span className="text-ink-muted block text-[11px]">المدفوع</span>
+                        <span className="font-mono font-black text-success">
+                          {formatCurrency(getInvoicePaidDisplayAmount(inv))}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-ink-muted block text-[11px]">
+                          {inv.paymentMethod === 'pending' ? 'المتبقي' : 'المتبقي (دين)'}
+                        </span>
                         {inv.remainingAmount > 0 ? (
                           <span className="font-mono font-black text-danger-text">{formatCurrency(inv.remainingAmount)}</span>
                         ) : (
@@ -734,7 +764,7 @@ export default function SalesHistoryPage() {
                       {can('finance.view_cost_profit') && (() => {
                         const profitInfo = computeNetInvoiceGrossProfit(inv, salesReturns);
                         return (
-                          <div className="col-span-2 pt-1 border-t border-divider flex items-center justify-between gap-2">
+                          <div className="col-span-3 pt-1 border-t border-divider flex items-center justify-between gap-2">
                             <span className="text-ink-muted text-[11px]">مجمل الربح</span>
                             <div className="text-left">
                               <span
@@ -760,7 +790,7 @@ export default function SalesHistoryPage() {
                     </div>
 
                     <div className="flex items-center justify-end gap-2">
-                      {deliveryByInvoiceId.has(inv.id) &&
+                      {(inv.paymentMethod === 'pending' || deliveryByInvoiceId.has(inv.id)) &&
                         inv.remainingAmount > 0 &&
                         inv.status !== 'cancelled' &&
                         can('customers.collect_payment') && (
@@ -806,6 +836,7 @@ export default function SalesHistoryPage() {
                       <th className="p-3 sm:p-4">الحالة</th>
                       <th className="p-3 sm:p-4">طريقة الدفع</th>
                       <th className="p-3 sm:p-4">الإجمالي</th>
+                      <th className="p-3 sm:p-4">المدفوع</th>
                       {can('finance.view_cost_profit') && <th className="p-3 sm:p-4">مجمل الربح</th>}
                       <th className="p-3 sm:p-4">المتبقي (دين)</th>
                       <th className="p-3 sm:p-4 text-center">إجراءات</th>
@@ -828,36 +859,21 @@ export default function SalesHistoryPage() {
                             {deliveryByInvoiceId.has(inv.id) && (
                               <>
                                 <Badge variant="info" className="text-[10px]">دليفري</Badge>
-                                {inv.remainingAmount > 0 && inv.status !== 'cancelled' && (
-                                  <Badge variant="warning" className="text-[10px]">معلقة</Badge>
-                                )}
+                                {inv.paymentMethod !== 'pending' &&
+                                  inv.remainingAmount > 0 &&
+                                  inv.status !== 'cancelled' && (
+                                    <Badge variant="warning" className="text-[10px]">معلقة</Badge>
+                                  )}
                               </>
                             )}
                           </div>
                         </td>
-                        <td className="p-3 sm:p-4">
-                          <Badge
-                            variant={
-                              inv.paymentMethod === 'cash'
-                                ? 'success'
-                                : inv.paymentMethod === 'wallet'
-                                ? 'accent'
-                                : inv.paymentMethod === 'instapay'
-                                ? 'info'
-                                : 'danger'
-                            }
-                          >
-                            {inv.paymentMethod === 'cash'
-                              ? 'كاش'
-                              : inv.paymentMethod === 'wallet'
-                              ? 'محفظة'
-                              : inv.paymentMethod === 'instapay'
-                              ? 'إنستاباي'
-                              : 'آجل'}
-                          </Badge>
-                        </td>
+                        <td className="p-3 sm:p-4">{getPaymentMethodBadge(inv)}</td>
                         <td className="p-3 sm:p-4 font-black text-ink-kpi">
                           {formatCurrency(inv.totalAmount)}
+                        </td>
+                        <td className="p-3 sm:p-4 font-mono font-bold text-success">
+                          {formatCurrency(getInvoicePaidDisplayAmount(inv))}
                         </td>
                         {can('finance.view_cost_profit') && (() => {
                           const profitInfo = computeNetInvoiceGrossProfit(inv, salesReturns);
@@ -891,7 +907,7 @@ export default function SalesHistoryPage() {
                         </td>
                         <td className="p-3 sm:p-4 text-center">
                           <div className="flex items-center justify-center gap-1.5">
-                            {deliveryByInvoiceId.has(inv.id) &&
+                            {(inv.paymentMethod === 'pending' || deliveryByInvoiceId.has(inv.id)) &&
                               inv.remainingAmount > 0 &&
                               inv.status !== 'cancelled' &&
                               can('customers.collect_payment') && (
@@ -955,6 +971,12 @@ export default function SalesHistoryPage() {
                 <span className="text-ink-muted block">الإجمالي:</span>
                 <p className="font-bold text-truffle dark:text-flame mt-0.5">{formatCurrency(selectedInvoice.totalAmount)}</p>
               </div>
+              <div>
+                <span className="text-ink-muted block">المدفوع:</span>
+                <p className="font-bold font-mono text-success mt-0.5">
+                  {formatCurrency(getInvoicePaidDisplayAmount(selectedInvoice))}
+                </p>
+              </div>
               {can('finance.view_cost_profit') && (() => {
                 const detailProfit = computeNetInvoiceGrossProfit(selectedInvoice, salesReturns);
                 return (
@@ -975,7 +997,9 @@ export default function SalesHistoryPage() {
                 );
               })()}
               <div>
-                <span className="text-ink-muted block">المتبقي (آجل):</span>
+                <span className="text-ink-muted block">
+                  {selectedInvoice.paymentMethod === 'pending' ? 'المتبقي (عند التسليم):' : 'المتبقي (آجل):'}
+                </span>
                 <p className={`font-bold mt-0.5 ${selectedInvoice.remainingAmount > 0 ? 'text-danger-text' : 'text-success'}`}>
                   {selectedInvoice.remainingAmount > 0 ? formatCurrency(selectedInvoice.remainingAmount) : 'خالص'}
                 </p>
@@ -1110,11 +1134,13 @@ export default function SalesHistoryPage() {
               (can('sales.edit') ||
                 can('sales.cancel') ||
                 (features?.delivery && can('pos.create') && !deliveryByInvoiceId.has(selectedInvoice.id)) ||
-                (deliveryByInvoiceId.has(selectedInvoice.id) &&
+                ((selectedInvoice.paymentMethod === 'pending' ||
+                  deliveryByInvoiceId.has(selectedInvoice.id)) &&
                   selectedInvoice.remainingAmount > 0 &&
                   can('customers.collect_payment'))) && (
               <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-divider">
-                {deliveryByInvoiceId.has(selectedInvoice.id) &&
+                {(selectedInvoice.paymentMethod === 'pending' ||
+                  deliveryByInvoiceId.has(selectedInvoice.id)) &&
                   selectedInvoice.remainingAmount > 0 &&
                   can('customers.collect_payment') && (
                     <Button
@@ -1415,7 +1441,11 @@ export default function SalesHistoryPage() {
               <div>
                 <span className="text-ink-muted block text-[11px]">طريقة الدفع:</span>
                 <p className="font-bold text-ink-strong">
-                  {selectedInvoice.paymentMethod === 'cash'
+                  {selectedInvoice.paymentMethod === 'pending'
+                    ? selectedInvoice.remainingAmount > 0
+                      ? 'معلقة'
+                      : 'محصّلة'
+                    : selectedInvoice.paymentMethod === 'cash'
                     ? 'كاش'
                     : selectedInvoice.paymentMethod === 'wallet'
                     ? 'محفظة'
@@ -1427,7 +1457,7 @@ export default function SalesHistoryPage() {
               <div>
                 <span className="text-ink-muted block text-[11px]">المدفوع (ثابت):</span>
                 <p className="font-mono font-bold text-success">
-                  {formatCurrency(selectedInvoice.paidAmount)}
+                  {formatCurrency(getInvoicePaidDisplayAmount(selectedInvoice))}
                 </p>
               </div>
             </div>

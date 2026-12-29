@@ -238,7 +238,7 @@ export default function ReportsPage() {
     const salesExport = filteredSales.map((inv) => ({
       'رقم الفاتورة': inv.invoiceNumber,
       'العميل': inv.customerName,
-      'طريقة الدفع': inv.paymentMethod,
+      'طريقة الدفع': inv.paymentMethod === 'pending' ? 'معلقة' : inv.paymentMethod,
       'إجمالي الفاتورة': inv.totalAmount,
       ...(canViewCost
         ? {
@@ -246,7 +246,10 @@ export default function ReportsPage() {
           'مجمل الربح': inv.grossProfit,
         }
         : {}),
-      'المدفوع': inv.paidAmount,
+      'المدفوع':
+        inv.paymentMethod === 'pending'
+          ? Number(Math.max(0, inv.totalAmount - inv.remainingAmount).toFixed(2))
+          : inv.paidAmount,
       'المتبقي (دين)': inv.remainingAmount,
       'التاريخ': inv.createdAt,
     }));

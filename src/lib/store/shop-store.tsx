@@ -262,7 +262,7 @@ export interface SaleInvoice {
   grossProfit: number;
   paidAmount: number;
   remainingAmount: number;
-  paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split';
+  paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split' | 'pending';
   drawerSessionId?: string | null;
   notes?: string;
   status: 'completed' | 'returned_partial' | 'returned_full' | 'cancelled';
@@ -504,6 +504,7 @@ interface ShopContextType {
     customerId?: string | null;
     amount: number;
     paymentMethod: 'cash' | 'wallet' | 'instapay';
+    referenceId?: string | null;
     createdAt: string;
   }>;
   suppliers: Supplier[];
@@ -626,7 +627,7 @@ interface ShopContextType {
       discount?: number;
     }>;
     overallDiscount?: number;
-    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split';
+    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split' | 'pending';
     paidAmount: number;
     notes?: string;
   }) => Promise<{ ok: boolean; invoice: SaleInvoice | null; warning?: string; error?: string }>;
@@ -1725,6 +1726,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       customerId?: string | null;
       amount: number;
       paymentMethod: 'cash' | 'wallet' | 'instapay';
+      referenceId?: string | null;
       createdAt: string;
     }>
   >([]);
@@ -4397,7 +4399,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       discount?: number;
     }>;
     overallDiscount?: number;
-    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split';
+    paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split' | 'pending';
     paidAmount: number;
     notes?: string;
   }): Promise<{ ok: boolean; invoice: SaleInvoice | null; warning?: string; error?: string }> => {
@@ -4642,7 +4644,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     });
 
     let nextCustomerBalance: number | null = null;
-    if (data.customerId && totals.remainingDebt > 0) {
+    if (data.customerId && totals.remainingDebt > 0 && data.paymentMethod !== 'pending') {
       const targetCust = customers.find((c) => c.id === data.customerId);
       if (targetCust) {
         nextCustomerBalance = Number((targetCust.currentBalance + totals.remainingDebt).toFixed(2));
@@ -4805,8 +4807,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }
 
         // 3. إدراج رأس وبنود فاتورة البيع
-        assertSupabaseOk(
-          await sb.from('sales_invoices').insert({
+        const headerInsertRes = await sb.from('sales_invoices').insert({
             id: invId,
             shop_id: sId,
             invoice_number: invoiceNumber,
@@ -4825,9 +4826,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             notes: newInvoice.notes || null,
             created_by: uId,
             created_by_name: currentUserName,
-          }),
-          'حفظ رأس فاتورة البيع'
-        );
+          });
+        if (headerInsertRes.error?.code === '23514' && data.paymentMethod === 'pending') {
+          throw new Error(
+            'تعذر حفظ الفاتورة بحالة «معلقة» لأن تحديث قاعدة البيانات (Migration 0029: 20261229_000029_pending_payment_method.sql) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+          );
+        }
+        assertSupabaseOk(headerInsertRes, 'حفظ رأس فاتورة البيع');
         invoicePersisted = true;
 
         if (processedItems.length > 0) {
@@ -4928,7 +4933,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         throw err;
       }
 
-      if (data.customerId && totals.remainingDebt > 0) {
+      if (data.customerId && totals.remainingDebt > 0 && data.paymentMethod !== 'pending') {
         const custLiveRes = await sb
           .from('customers')
           .select('current_balance')
@@ -5876,19 +5881,22 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           inv.id === invoice.id ? { ...inv, remainingAmount: nextRemaining } : inv
         )
       );
-      setCustomers((prev) =>
-        prev.map((c) =>
-          c.id === invoice.customerId
-            ? { ...c, currentBalance: Number(Math.max(0, c.currentBalance - amt).toFixed(2)) }
-            : c
-        )
-      );
+      if (invoice.paymentMethod !== 'pending') {
+        setCustomers((prev) =>
+          prev.map((c) =>
+            c.id === invoice.customerId
+              ? { ...c, currentBalance: Number(Math.max(0, c.currentBalance - amt).toFixed(2)) }
+              : c
+          )
+        );
+      }
       setCustomerPayments((prev) => [
         {
           id: generateUuid(),
           customerId: invoice.customerId,
           amount: amt,
           paymentMethod: input.method,
+          referenceId: invoice.id,
           createdAt: new Date().toISOString(),
         },
         ...prev,

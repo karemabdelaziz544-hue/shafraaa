@@ -14,8 +14,37 @@ interface InvoicePrintViewProps {
 }
 
 export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }: InvoicePrintViewProps) {
-  const { shopName, shopAddress = '' } = useShop();
+  const { shopName, shopAddress = '', customerPayments = [] } = useShop();
   const trimmedAddress = shopAddress.trim();
+  const isPending = invoice.paymentMethod === 'pending';
+  const displayPaidAmount = isPending
+    ? Number(Math.max(0, invoice.totalAmount - invoice.remainingAmount).toFixed(2))
+    : invoice.paidAmount;
+  const collectedPayment =
+    isPending && invoice.remainingAmount <= 0
+      ? customerPayments.find((cp) => cp.referenceId === invoice.id)
+      : undefined;
+  const collectedMethodLabel =
+    collectedPayment?.paymentMethod === 'cash'
+      ? 'كاش'
+      : collectedPayment?.paymentMethod === 'wallet'
+      ? 'محفظة'
+      : collectedPayment?.paymentMethod === 'instapay'
+      ? 'إنستاباي'
+      : 'محصّلة';
+  const paymentLabel = isPending
+    ? invoice.remainingAmount > 0
+      ? 'طريقة السداد: معلقة (دفع عند التسليم)'
+      : `طريقة السداد: ${collectedMethodLabel}`
+    : `الدفع: ${
+        invoice.paymentMethod === 'cash'
+          ? 'كاش'
+          : invoice.paymentMethod === 'wallet'
+          ? 'محفظة'
+          : invoice.paymentMethod === 'instapay'
+          ? 'إنستاباي'
+          : 'آجل'
+      }`;
 
   const handlePrint = () => {
     window.print();
@@ -65,16 +94,7 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
 
           <div className="flex justify-between text-[11px] font-semibold border-b border-dashed border-line pb-1">
             <span>العميل: {invoice.customerName}</span>
-            <span>
-              الدفع:{' '}
-              {invoice.paymentMethod === 'cash'
-                ? 'كاش'
-                : invoice.paymentMethod === 'wallet'
-                ? 'محفظة'
-                : invoice.paymentMethod === 'instapay'
-                ? 'إنستاباي'
-                : 'آجل'}
-            </span>
+            <span>{paymentLabel}</span>
           </div>
 
           {/* جدول البنود */}
@@ -124,11 +144,11 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
             </div>
             <div className="flex justify-between font-bold text-success">
               <span>المدفوع:</span>
-              <span>{formatCurrency(invoice.paidAmount)}</span>
+              <span>{formatCurrency(displayPaidAmount)}</span>
             </div>
             {invoice.remainingAmount > 0 && (
               <div className="flex justify-between font-bold text-danger-text">
-                <span>المتبقي (آجل على العميل):</span>
+                <span>{isPending ? 'المتبقي (عند التسليم):' : 'المتبقي (آجل على العميل):'}</span>
                 <span>{formatCurrency(invoice.remainingAmount)}</span>
               </div>
             )}
