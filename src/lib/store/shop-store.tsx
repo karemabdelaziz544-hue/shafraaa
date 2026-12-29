@@ -5654,15 +5654,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       return { ok: false, error: validated.error || 'بيانات طلب الدليفري غير صالحة.' };
     }
 
-    const invoice = salesInvoices.find((inv) => inv.id === input.invoiceId && !inv.deletedAt);
-    if (!invoice) {
-      return { ok: false, error: 'الفاتورة غير موجودة.' };
-    }
-    if (invoice.status === 'cancelled') {
-      return { ok: false, error: 'لا يمكن إنشاء طلب دليفري لفاتورة ملغاة.' };
-    }
+    // فحص مسبق اختياري للتكرار فقط إذا كان الطلب موجوداً في الذاكرة المحلية (لا يحجب عند غياب السجل)
     if (deliveryOrders.some((d) => d.invoiceId === input.invoiceId)) {
-      return { ok: false, error: 'يوجد طلب دليفري مسجل لهذه الفاتورة بالفعل.' };
+      return { ok: false, error: 'هذه الفاتورة لها طلب دليفري بالفعل.' };
     }
 
     const norm = validated.normalized;
@@ -5670,6 +5664,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const driverName = (input.driverName || '').trim();
 
     if (!supabase) {
+      const invoice = salesInvoices.find((inv) => inv.id === input.invoiceId && !inv.deletedAt);
+      if (!invoice) {
+        return { ok: false, error: 'الفاتورة غير موجودة.' };
+      }
+      if (invoice.status === 'cancelled') {
+        return { ok: false, error: 'لا يمكن إنشاء طلب دليفري لفاتورة ملغاة.' };
+      }
+
       const deliveryId = generateUuid();
       const nowIso = new Date().toISOString();
       const newOrder: DeliveryOrder = {
@@ -5758,17 +5760,17 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const denied = denyIfUnauthorized('delivery.update_status');
     if (denied) return denied;
 
-    const target = deliveryOrders.find((d) => d.id === deliveryId);
-    if (!target) {
-      return { ok: false, error: 'طلب الدليفري غير موجود.' };
-    }
-    const check = validateDeliveryTransition(target.status, status, note);
-    if (!check.ok) {
-      return { ok: false, error: check.error };
-    }
-
     const trimmedNote = (note || '').trim();
     if (!supabase) {
+      const target = deliveryOrders.find((d) => d.id === deliveryId);
+      if (!target) {
+        return { ok: false, error: 'طلب الدليفري غير موجود.' };
+      }
+      const check = validateDeliveryTransition(target.status, status, note);
+      if (!check.ok) {
+        return { ok: false, error: check.error };
+      }
+
       const nowIso = new Date().toISOString();
       setDeliveryOrders((prev) =>
         prev.map((d) =>

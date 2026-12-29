@@ -655,3 +655,49 @@ test('Follow-up 5 (D1/D2/D3): وضع الدليفري يخفي العميل ال
   assert.strictEqual(createdSales[1].paymentMethod, 'instapay');
   assert.strictEqual(createdSales[1].paidAmount, 100);
 });
+
+test('Follow-up 6 (C1/C2): المسار السحابي لا يحجب createDeliveryOrder أو updateDeliveryStatus بفحص الكاش المحلي', () => {
+  const storeSrc = readRepo('src/lib/store/shop-store.tsx');
+
+  // createDeliveryOrder
+  const cdoStart = storeSrc.indexOf('const createDeliveryOrder = async (');
+  const cdoLocalIdx = storeSrc.indexOf('if (!supabase) {', cdoStart);
+  const cdoEnd = storeSrc.indexOf('const updateDeliveryStatus = async (', cdoStart);
+  assert.ok(cdoStart > -1 && cdoLocalIdx > cdoStart && cdoEnd > cdoLocalIdx);
+
+  const cdoBeforeSupabaseCheck = storeSrc.slice(cdoStart, cdoLocalIdx);
+  const cdoAfterSupabaseCheck = storeSrc.slice(cdoLocalIdx, cdoEnd);
+
+  assert.ok(
+    !cdoBeforeSupabaseCheck.includes('salesInvoices.find'),
+    'يجب ألا يفحص createDeliveryOrder المصفوفة المحلية salesInvoices قبل المسار السحابي'
+  );
+  assert.ok(
+    !cdoBeforeSupabaseCheck.includes('الفاتورة غير موجودة'),
+    'يجب ألا يعيد createDeliveryOrder خطأ الفاتورة غير موجودة من الكاش على المسار السحابي'
+  );
+  assert.ok(cdoBeforeSupabaseCheck.includes('deliveryOrders.some'));
+  assert.ok(cdoAfterSupabaseCheck.includes('salesInvoices.find'));
+  assert.ok(cdoAfterSupabaseCheck.includes("sb.rpc('create_delivery_order'"));
+
+  // updateDeliveryStatus
+  const udsStart = cdoEnd;
+  const udsLocalIdx = storeSrc.indexOf('if (!supabase) {', udsStart);
+  const udsEnd = storeSrc.indexOf('const collectInvoicePayment = async (', udsStart);
+  assert.ok(udsStart > -1 && udsLocalIdx > udsStart && udsEnd > udsLocalIdx);
+
+  const udsBeforeSupabaseCheck = storeSrc.slice(udsStart, udsLocalIdx);
+  const udsAfterSupabaseCheck = storeSrc.slice(udsLocalIdx, udsEnd);
+
+  assert.ok(
+    !udsBeforeSupabaseCheck.includes('deliveryOrders.find'),
+    'يجب ألا يفحص updateDeliveryStatus المصفوفة المحلية deliveryOrders قبل المسار السحابي'
+  );
+  assert.ok(
+    !udsBeforeSupabaseCheck.includes('validateDeliveryTransition'),
+    'يجب ألا يفرض updateDeliveryStatus فحص الانتقال المحلي قبل المسار السحابي'
+  );
+  assert.ok(udsAfterSupabaseCheck.includes('deliveryOrders.find'));
+  assert.ok(udsAfterSupabaseCheck.includes('validateDeliveryTransition'));
+  assert.ok(udsAfterSupabaseCheck.includes("sb.rpc('update_delivery_status'"));
+});
