@@ -312,8 +312,10 @@ export async function loadShopDataFromSupabase(
     permissions['sales.view'] ||
     permissions['sales.view_all'] ||
     permissions['reports.view'] ||
-    permissions['dashboard.view'] ||
-    Boolean(businessFeatures.delivery && permissions['delivery.view']);
+    permissions['dashboard.view'];
+  const useDeliveryInvoiceView = Boolean(
+    !canReadSales && businessFeatures.delivery && permissions['delivery.view']
+  );
   const canReadExpenses =
     permissions['expenses.view'] || permissions['reports.view'] || permissions['dashboard.view'];
   const canReadWithdrawals = permissions['withdrawals.view'] || permissions['reports.view'];
@@ -464,6 +466,12 @@ export async function loadShopDataFromSupabase(
         }
         return primary;
       })()
+      : useDeliveryInvoiceView
+      ? supabase
+        .from('delivery_invoice_view')
+        .select('*')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadSales
       ? (() => {
@@ -717,7 +725,7 @@ export async function loadShopDataFromSupabase(
     { name: 'suppliers', err: suppliersRes.error },
     { name: 'supplier_payments', err: supPayRes.error },
     { name: 'damaged_items', err: damagedRes.error },
-    { name: 'sales_invoices', err: salesRes.error },
+    { name: 'sales_invoices', err: useDeliveryInvoiceView && isMissingPrepErr(salesRes.error) ? null : salesRes.error },
     { name: 'sales_returns', err: returnsRes.error },
     { name: 'purchase_invoices', err: purchasesRes.error },
     { name: 'expenses', err: expensesRes.error },
@@ -850,7 +858,44 @@ export async function loadShopDataFromSupabase(
     createdAt: d.created_at,
   }));
 
-  const salesInvoices: SaleInvoice[] = (salesRes.data || []).map((inv: any) =>
+  const salesInvoices: SaleInvoice[] = useDeliveryInvoiceView
+    ? (isMissingPrepErr(salesRes.error) ? [] : (salesRes.data || [])).map((inv: any) => ({
+        id: inv.id,
+        invoiceNumber: inv.invoice_number,
+        customerId: null,
+        customerName: inv.customer_name || 'عميل نقدي',
+        items: (Array.isArray(inv.items) ? inv.items : []).map((item: any) => ({
+          id: item.id,
+          productId: '',
+          productName: item.product_name,
+          barcode: '',
+          preparationId: null,
+          preparationName: item.preparation_name ?? null,
+          preparationPrice: 0,
+          quantity: Number(item.quantity || 0),
+          returnedQuantity: 0,
+          unitCost: 0,
+          unitPrice: Number(item.unit_price || 0),
+          discount: 0,
+          lineTotal: Number((Number(item.quantity || 0) * Number(item.unit_price || 0)).toFixed(2)),
+          lineCost: 0,
+          lineProfit: 0,
+        })),
+        subtotal: Number(inv.subtotal || 0),
+        discount: Number(inv.discount || 0),
+        totalAmount: Number(inv.total_amount || 0),
+        totalCost: 0,
+        grossProfit: 0,
+        paidAmount: Number(inv.paid_amount || 0),
+        remainingAmount: Number(inv.remaining_amount || 0),
+        paymentMethod: inv.payment_method,
+        drawerSessionId: null,
+        notes: '',
+        status: inv.status || 'completed',
+        createdBy: null,
+        createdAt: inv.created_at,
+      }))
+    : (salesRes.data || []).map((inv: any) =>
     redactCostAndProfitFromInvoice(
       {
         id: inv.id,

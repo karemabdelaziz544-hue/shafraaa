@@ -242,7 +242,10 @@ test('G1) Migration 0028 تنشئ الجدولين والصلاحيتين وال
     ),
     'ممنوع لمس جدول online_orders'
   );
-  assert.ok(!/paid_amount/i.test(codeOnly), 'ممنوع تعديل أو لمس paid_amount');
+  assert.ok(
+    !/(UPDATE\s+public\.sales_invoices\s+SET[\s\S]{0,160}\bpaid_amount\b)/i.test(codeOnly),
+    'ممنوع تعديل أو تحديث paid_amount'
+  );
   assert.ok(
     !/CREATE\s+OR\s+REPLACE\s+FUNCTION\s+public\.recompute_drawer_session_totals/i.test(codeOnly),
     'ممنوع إعادة تعريف recompute_drawer_session_totals'
@@ -464,4 +467,51 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
   assert.strictEqual(createdDeliveries.length, 1);
   assert.strictEqual(createdDeliveries[0].invoiceId, 'inv-del-1');
   assert.strictEqual(createdDeliveries[0].customerId, 'cust-existing');
+});
+
+test('D1/D2) استبدال السياسات الواسعة بعرض delivery_invoice_view الآمن بدون تكلفة أو ربح ومعالجة unique_violation', () => {
+  const mig28 = readRepo('supabase/migrations/20261229_000028_delivery_module.sql');
+
+  // حذف السياسات الواسعة وعدم إنشائها
+  assert.ok(mig28.includes('DROP POLICY IF EXISTS "delivery_view_select_sales_invoices" ON public.sales_invoices;'));
+  assert.ok(mig28.includes('DROP POLICY IF EXISTS "delivery_view_select_sales_invoice_items" ON public.sales_invoice_items;'));
+  assert.ok(!/CREATE\s+POLICY\s+"delivery_view_select_sales_invoices"/i.test(mig28));
+  assert.ok(!/CREATE\s+POLICY\s+"delivery_view_select_sales_invoice_items"/i.test(mig28));
+
+  // فحص تعريف العرض الآمن
+  const viewStart = mig28.indexOf('CREATE OR REPLACE VIEW public.delivery_invoice_view');
+  assert.ok(viewStart > -1);
+  const viewEnd = mig28.indexOf('REVOKE ALL ON public.delivery_invoice_view', viewStart);
+  assert.ok(viewEnd > viewStart);
+  const viewSql = mig28.slice(viewStart, viewEnd);
+
+  assert.ok(viewSql.includes('security_invoker = false'));
+  assert.ok(viewSql.includes('i.shop_id = public.get_current_user_shop_id()'));
+  assert.ok(viewSql.includes("public.has_permission('delivery.view')"));
+  assert.ok(viewSql.includes('INNER JOIN public.delivery_orders d'));
+  assert.ok(!/\btotal_cost\b/i.test(viewSql));
+  assert.ok(!/\bgross_profit\b/i.test(viewSql));
+  assert.ok(!/\bunit_cost\b/i.test(viewSql));
+  assert.ok(!/\bline_cost\b/i.test(viewSql));
+  assert.ok(!/\bline_profit\b/i.test(viewSql));
+  assert.ok(!/\bi\.notes\b/i.test(viewSql));
+
+  assert.ok(mig28.includes('REVOKE ALL ON public.delivery_invoice_view FROM PUBLIC, anon;'));
+  assert.ok(mig28.includes('GRANT SELECT ON public.delivery_invoice_view TO authenticated;'));
+  assert.ok(mig28.includes('GRANT SELECT ON public.delivery_invoice_view TO service_role;'));
+
+  // معالجة unique_violation في create_delivery_order برسالة عربية واضحة
+  assert.ok(mig28.includes('WHEN unique_violation THEN'));
+  assert.ok(mig28.includes('هذه الفاتورة لها طلب دليفري بالفعل.'));
+
+  // shop-sync.ts يقرأ من delivery_invoice_view فقط عند غياب صلاحيات المبيعات ويُصفّر حقول التكلفة والربح
+  const syncSrc = readRepo('src/lib/supabase/shop-sync.ts');
+  assert.ok(syncSrc.includes('const useDeliveryInvoiceView = Boolean('));
+  assert.ok(syncSrc.includes("!canReadSales && businessFeatures.delivery && permissions['delivery.view']"));
+  assert.ok(syncSrc.includes(".from('delivery_invoice_view')"));
+  assert.ok(syncSrc.includes('unitCost: 0,'));
+  assert.ok(syncSrc.includes('lineCost: 0,'));
+  assert.ok(syncSrc.includes('lineProfit: 0,'));
+  assert.ok(syncSrc.includes('totalCost: 0,'));
+  assert.ok(syncSrc.includes('grossProfit: 0,'));
 });

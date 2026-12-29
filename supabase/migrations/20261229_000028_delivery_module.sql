@@ -199,7 +199,7 @@ BEGIN
         FROM public.delivery_orders
         WHERE invoice_id = p_invoice_id
     ) THEN
-        RAISE EXCEPTION 'يوجد طلب دليفري مسجل لهذه الفاتورة بالفعل.' USING ERRCODE = '23505';
+        RAISE EXCEPTION 'هذه الفاتورة لها طلب دليفري بالفعل.' USING ERRCODE = '23505';
     END IF;
 
     IF p_customer_id IS NULL OR NOT EXISTS (
@@ -233,17 +233,22 @@ BEGIN
     v_driver := NULLIF(btrim(COALESCE(p_driver_name, '')), '');
     v_delivery_id := gen_random_uuid();
 
-    INSERT INTO public.delivery_orders (
-        id, shop_id, invoice_id, customer_id,
-        customer_name, customer_phone, customer_address,
-        notes, driver_name, payment_mode,
-        status, received_at, created_by
-    ) VALUES (
-        v_delivery_id, v_shop_id, p_invoice_id, p_customer_id,
-        v_name, v_phone, v_address,
-        v_notes, v_driver, p_payment_mode,
-        'received', now(), v_user_id
-    );
+    BEGIN
+        INSERT INTO public.delivery_orders (
+            id, shop_id, invoice_id, customer_id,
+            customer_name, customer_phone, customer_address,
+            notes, driver_name, payment_mode,
+            status, received_at, created_by
+        ) VALUES (
+            v_delivery_id, v_shop_id, p_invoice_id, p_customer_id,
+            v_name, v_phone, v_address,
+            v_notes, v_driver, p_payment_mode,
+            'received', now(), v_user_id
+        );
+    EXCEPTION
+        WHEN unique_violation THEN
+            RAISE EXCEPTION 'هذه الفاتورة لها طلب دليفري بالفعل.' USING ERRCODE = '23505';
+    END;
 
     INSERT INTO public.delivery_order_events (
         shop_id, delivery_id, from_status, to_status, note, changed_by
@@ -559,35 +564,58 @@ CREATE POLICY "delivery_order_events_select_policy"
         )
     );
 
--- Additive SELECT-only policies so kitchen users with only delivery.view
--- can read the invoice number & items linked to their shop's delivery orders.
+-- Drop broad SELECT policies on sales_invoices / sales_invoice_items;
+-- delivery-only users read exclusively through public.delivery_invoice_view.
 DROP POLICY IF EXISTS "delivery_view_select_sales_invoices" ON public.sales_invoices;
-CREATE POLICY "delivery_view_select_sales_invoices"
-    ON public.sales_invoices FOR SELECT TO authenticated
-    USING (
-        shop_id = public.get_current_user_shop_id()
-        AND public.has_permission('delivery.view')
-        AND EXISTS (
-            SELECT 1
-            FROM public.delivery_orders d
-            WHERE d.invoice_id = public.sales_invoices.id
-              AND d.shop_id = public.sales_invoices.shop_id
-        )
-    );
-
 DROP POLICY IF EXISTS "delivery_view_select_sales_invoice_items" ON public.sales_invoice_items;
-CREATE POLICY "delivery_view_select_sales_invoice_items"
-    ON public.sales_invoice_items FOR SELECT TO authenticated
-    USING (
-        shop_id = public.get_current_user_shop_id()
-        AND public.has_permission('delivery.view')
-        AND EXISTS (
-            SELECT 1
-            FROM public.delivery_orders d
-            WHERE d.invoice_id = public.sales_invoice_items.invoice_id
-              AND d.shop_id = public.sales_invoice_items.shop_id
-        )
-    );
+
+-- -----------------------------------------------------------------------------
+-- 8. Safe read-only view for delivery-only users (no cost, no profit, no notes)
+-- -----------------------------------------------------------------------------
+CREATE OR REPLACE VIEW public.delivery_invoice_view
+WITH (security_invoker = false) AS
+SELECT
+    i.id,
+    i.shop_id,
+    i.invoice_number,
+    i.customer_name,
+    i.subtotal,
+    i.discount,
+    i.total_amount,
+    i.paid_amount,
+    i.remaining_amount,
+    i.payment_method,
+    i.status,
+    i.created_at,
+    COALESCE(
+        (
+            SELECT jsonb_agg(
+                jsonb_build_object(
+                    'id', it.id,
+                    'product_name', it.product_name,
+                    'quantity', it.quantity,
+                    'unit_price', it.unit_price,
+                    'preparation_name', it.preparation_name
+                )
+                ORDER BY it.id
+            )
+            FROM public.sales_invoice_items it
+            WHERE it.invoice_id = i.id
+              AND it.shop_id = i.shop_id
+        ),
+        '[]'::jsonb
+    ) AS items
+FROM public.sales_invoices i
+INNER JOIN public.delivery_orders d
+    ON d.invoice_id = i.id
+   AND d.shop_id = i.shop_id
+WHERE i.deleted_at IS NULL
+  AND i.shop_id = public.get_current_user_shop_id()
+  AND public.has_permission('delivery.view');
+
+REVOKE ALL ON public.delivery_invoice_view FROM PUBLIC, anon;
+GRANT SELECT ON public.delivery_invoice_view TO authenticated;
+GRANT SELECT ON public.delivery_invoice_view TO service_role;
 
 REVOKE ALL ON TABLE public.delivery_orders FROM PUBLIC, anon;
 REVOKE ALL ON TABLE public.delivery_order_events FROM PUBLIC, anon;
