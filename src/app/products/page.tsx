@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState, Suspense } from 'react';
+import React, { useEffect, useMemo, useRef, useState, Suspense } from 'react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { useSearchParams } from 'next/navigation';
@@ -28,6 +28,8 @@ import { formatCurrency, formatPercent, formatUserGreeting } from '@/lib/formatt
 import { generateUniqueBarcode } from '@/lib/barcode-generator';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { validateNumberField, MAX_SAFE_MONEY } from '@/lib/validation';
+import { buildCategoryTree, flattenCategoryTree } from '@/lib/categories-tree';
+import { CategoryPicker } from '@/components/products/category-picker';
 
 const BarcodeScannerModal = dynamic(
   () => import('@/components/barcode-scanner-modal').then((mod) => mod.BarcodeScannerModal),
@@ -42,11 +44,26 @@ const BarcodeLabelPrinterModal = dynamic(
 function ProductsContent() {
   const searchParams = useSearchParams();
   const filterParam = searchParams.get('filter');
+  const categoryIdParam = searchParams.get('categoryId');
 
-  const { products, addProduct, updateProduct, deleteProduct, currentUserName, can, isInitialLoading } = useShop();
+  const {
+    products,
+    categories,
+    addCategory,
+    getCategoryPath,
+    getCategorySubtreeIds,
+    addProduct,
+    updateProduct,
+    deleteProduct,
+    currentUserName,
+    can,
+    isInitialLoading,
+  } = useShop();
   const canViewCost = can('finance.view_cost_profit');
+  const canManageCategories = can('categories.manage');
   const [productSaveState, setProductSaveState] = useState<SaveButtonState>('idle');
   const saveLockRef = useRef(false);
+  const handledCategoryParamRef = useRef<string | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
@@ -66,7 +83,7 @@ function ProductsContent() {
   const [formData, setFormData] = useState({
     name: '',
     barcode: '',
-    category: 'إلكترونيات',
+    categoryId: '',
     costPrice: '',
     extraCost: '0',
     salePrice: '',
@@ -79,19 +96,55 @@ function ProductsContent() {
   const parsedExtraCost = Number(formData.extraCost) || 0;
   const parsedSalePrice = Number(formData.salePrice) || 0;
 
-  const categories = Array.from(new Set(products.map((p) => p.category || 'عام')));
+  const categoryFilterOptions = useMemo(
+    () => flattenCategoryTree(buildCategoryTree(categories, products)),
+    [categories, products]
+  );
+
+  const selectedSubtreeSet = useMemo(() => {
+    if (selectedCategory === 'all') return null;
+    const ids = getCategorySubtreeIds(selectedCategory);
+    return ids.length > 0 ? new Set(ids) : new Set([selectedCategory]);
+  }, [selectedCategory, getCategorySubtreeIds]);
 
   const filteredProducts = products.filter((p) => {
     if (isLowStockFilter && p.currentStock > p.minStockAlert) return false;
-    if (selectedCategory !== 'all' && p.category !== selectedCategory) return false;
+    if (selectedSubtreeSet) {
+      if (!p.categoryId || !selectedSubtreeSet.has(p.categoryId)) return false;
+    }
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
+    const catPath = getCategoryPath(p.categoryId) || p.category || '';
     return (
       p.name.toLowerCase().includes(q) ||
       (p.barcode && p.barcode.includes(q)) ||
-      (p.category && p.category.toLowerCase().includes(q))
+      catPath.toLowerCase().includes(q)
     );
   });
+
+  useEffect(() => {
+    if (!categoryIdParam || handledCategoryParamRef.current === categoryIdParam) return;
+    handledCategoryParamRef.current = categoryIdParam;
+    setSelectedCategory(categoryIdParam);
+    if (can('products.create')) {
+      const existingCodes = products.map((p) => p.barcode).filter(Boolean);
+      const autoCode = generateUniqueBarcode(existingCodes);
+      setEditingProduct(null);
+      setFormError(null);
+      setFormData({
+        name: '',
+        barcode: autoCode,
+        categoryId: categoryIdParam,
+        costPrice: '',
+        extraCost: '0',
+        salePrice: '',
+        openingStock: '0',
+        minStockAlert: '5',
+        unit: 'قطعة',
+      });
+      setIsAddModalOpen(true);
+    }
+  }, [categoryIdParam, can, products]);
 
   const liveMargin = calculateProfitMargin(
     parsedCostPrice,
@@ -114,7 +167,7 @@ function ProductsContent() {
     setFormData({
       name: '',
       barcode: autoCode,
-      category: 'إلكترونيات',
+      categoryId: selectedCategory !== 'all' ? selectedCategory : '',
       costPrice: '',
       extraCost: '0',
       salePrice: '',
@@ -131,7 +184,7 @@ function ProductsContent() {
     setFormData({
       name: p.name,
       barcode: p.barcode,
-      category: p.category,
+      categoryId: p.categoryId || '',
       costPrice: String(p.costPrice),
       extraCost: String(p.extraCost),
       salePrice: String(p.salePrice),
@@ -149,6 +202,11 @@ function ProductsContent() {
 
     if (!formData.name.trim()) {
       setFormError('اسم المنتج / الصنف مطلوب.');
+      return;
+    }
+
+    if (!formData.categoryId.trim()) {
+      setFormError('يجب اختيار قسم للصنف');
       return;
     }
 
@@ -227,22 +285,25 @@ function ProductsContent() {
     setProductActionMsg(null);
 
     try {
+      const selectedCatName =
+        categories.find((c) => c.id === formData.categoryId)?.name || 'عام';
       const res = editingProduct
         ? await updateProduct(editingProduct.id, {
-          name: formData.name.trim(),
-          barcode: trimmedBarcode,
-          category: formData.category.trim() || 'عام',
-          costPrice: costCheck.value,
-          extraCost: extraCheck.value,
-          salePrice: saleCheck.value,
-          minStockAlert: alertCheck.value,
-          unit: formData.unit.trim() || 'قطعة',
-        })
+            name: formData.name.trim(),
+            barcode: trimmedBarcode,
+            categoryId: formData.categoryId,
+            category: selectedCatName,
+            costPrice: costCheck.value,
+            extraCost: extraCheck.value,
+            salePrice: saleCheck.value,
+            minStockAlert: alertCheck.value,
+            unit: formData.unit.trim() || 'قطعة',
+          })
         : await addProduct({
             name: formData.name.trim(),
             barcode: trimmedBarcode,
-            categoryId: null,
-            category: formData.category.trim() || 'عام',
+            categoryId: formData.categoryId,
+            category: selectedCatName,
             costPrice: costCheck.value,
             extraCost: extraCheck.value,
             salePrice: saleCheck.value,
@@ -375,12 +436,13 @@ function ProductsContent() {
         <select
           value={selectedCategory}
           onChange={(e) => setSelectedCategory(e.target.value)}
-          className="h-11 px-3 text-xs sm:text-sm border border-line rounded-xl bg-surface text-ink-strong focus:outline-none focus:border-flame"
+          aria-label="تصفية حسب القسم"
+          className="h-11 px-3 text-xs sm:text-sm border border-line rounded-xl bg-surface text-ink-strong focus:outline-none focus:border-flame max-w-xs"
         >
           <option value="all">جميع الأقسام</option>
-          {categories.map((c) => (
-            <option key={c} value={c}>
-              {c}
+          {categoryFilterOptions.map((opt) => (
+            <option key={opt.id} value={opt.id} title={opt.path}>
+              {opt.depth > 0 ? `${opt.indentedLabel} (${opt.path})` : opt.name}
             </option>
           ))}
         </select>
@@ -465,7 +527,7 @@ function ProductsContent() {
                       </td>
                       <td className="p-3 sm:p-4">
                         <Badge variant="default" className="text-[11px]">
-                          {p.category || 'عام'}
+                          {getCategoryPath(p.categoryId) || p.category || 'عام'}
                         </Badge>
                       </td>
                       {canViewCost && (
@@ -657,13 +719,19 @@ function ProductsContent() {
             </div>
 
             <div>
-              <label className="text-xs font-bold text-ink block mb-1">القسم / التصنيف</label>
-              <input
-                type="text"
-                value={formData.category}
-                onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                placeholder="إلكترونيات، كابلات، مفاتيح..."
-                className="w-full h-11 px-3 text-sm border border-line bg-surface text-ink-strong placeholder:text-ink-muted rounded-xl focus:outline-none focus:border-flame"
+              <label className="text-xs font-bold text-ink block mb-1">
+                القسم / التصنيف <span className="text-danger-text">*</span>
+              </label>
+              <CategoryPicker
+                categories={categories}
+                value={formData.categoryId}
+                onChange={(categoryId) => {
+                  setFormData((prev) => ({ ...prev, categoryId }));
+                  if (formError === 'يجب اختيار قسم للصنف') setFormError(null);
+                }}
+                onCreateCategory={canManageCategories ? addCategory : undefined}
+                canCreate={canManageCategories}
+                placeholder="اختر القسم..."
               />
             </div>
 

@@ -50,6 +50,7 @@ export default function ProductDetailPage() {
     products,
     stockMovements,
     adjustProductStock,
+    getCategoryPath,
     can,
     isInitialLoading,
   } = useShop();
@@ -195,7 +196,7 @@ export default function ProductDetailPage() {
               <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-primary shrink-0" />
               <span>{product.name}</span>
             </h1>
-            <Badge variant="default">{product.category || 'عام'}</Badge>
+            <Badge variant="default">{getCategoryPath(product.categoryId) || product.category || 'عام'}</Badge>
             {isLow && (
               <Badge variant="danger">
                 <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 ml-1" />
@@ -470,7 +471,7 @@ export default function ProductDetailPage() {
               </div>
               <div className="flex justify-between py-2 border-b border-divider">
                 <span className="text-ink-muted">القسم</span>
-                <Badge variant="default">{product.category || 'عام'}</Badge>
+                <Badge variant="default">{getCategoryPath(product.categoryId) || product.category || 'عام'}</Badge>
               </div>
               <div className="flex justify-between py-2 border-b border-divider">
                 <span className="text-ink-muted">سعر البيع</span>

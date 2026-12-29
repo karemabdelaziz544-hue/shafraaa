@@ -8,6 +8,7 @@ import {
   ShoppingCart,
   ScrollText,
   Package,
+  FolderTree,
   Users,
   Truck,
   Boxes,
@@ -53,6 +54,7 @@ export const NAV_ITEMS: NavItemConfig[] = [
   { href: '/online-orders', label: 'الطلبات الأونلاين', icon: ShoppingBag, permission: 'online_orders.view' },
   { href: '/sales', label: 'سجل الفواتير والمرتجع', icon: ScrollText, permission: 'sales.view' },
   { href: '/products', label: 'المنتجات والأسعار', icon: Package, permission: 'products.view' },
+  { href: '/categories', label: 'الأقسام والأصناف', icon: FolderTree, permission: 'categories.view' },
   { href: '/customers', label: 'العملاء والديون', icon: Users, permission: 'customers.view' },
   { href: '/suppliers', label: 'الموردين والمشتريات', icon: Truck, permission: 'suppliers.view' },
   { href: '/inventory', label: 'المخزون والجرد', icon: Boxes, permission: 'inventory.view' },
@@ -181,6 +183,7 @@ export function DesktopSidebar() {
           const isActive =
             pathname === item.href ||
             (item.href === '/products' && pathname.startsWith('/products/')) ||
+            (item.href === '/categories' && pathname.startsWith('/categories/')) ||
             (item.href === '/employees' &&
               pathname.startsWith('/employees/') &&
               !pathname.startsWith('/employees/payroll')) ||
