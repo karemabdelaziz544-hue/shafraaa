@@ -387,3 +387,167 @@ test('4) قالب الطباعة يعرض التجهيز على سطر الصن�
   assert.ok(productsSrc.includes('features?.preparations && canManagePreparations && activePreparations.length > 0'));
   assert.ok(productsSrc.includes('features?.preparations && canManagePreparations'));
 });
+
+test('5) عند فشل إدراج بنود الفاتورة بعد حفظ الترويسة تُحذف الترويسة ويُحرَّر الرقم دون إخفاء الخطأ الأصلي', () => {
+  const storeSrc = readRepo('src/lib/store/shop-store.tsx');
+  const marker = 'assertSupabaseOk(itemsInsertRes, \'حفظ بنود فاتورة البيع\');';
+  const markerIdx = storeSrc.indexOf(marker);
+  assert.ok(markerIdx > -1);
+
+  const catchBlockStart = storeSrc.indexOf('} catch (err) {', markerIdx);
+  const afterCatchIdx = storeSrc.indexOf('if (data.customerId && totals.remainingDebt > 0)', catchBlockStart);
+  assert.ok(catchBlockStart > -1 && afterCatchIdx > catchBlockStart);
+  const catchBody = storeSrc.slice(catchBlockStart, afterCatchIdx);
+
+  // حذف ترويسة الفاتورة اليتيمة عند invoicePersisted
+  assert.ok(catchBody.includes('if (invoicePersisted) {'));
+  assert.ok(catchBody.includes(".from('sales_invoices')"));
+  assert.ok(catchBody.includes('.delete()'));
+  assert.ok(catchBody.includes(".eq('id', invId)"));
+  assert.ok(catchBody.includes(".eq('shop_id', sId)"));
+  assert.ok(catchBody.includes("console.error('Failed to delete orphan sales_invoices header:', delRes.error);"));
+  assert.ok(catchBody.includes("console.error('Exception deleting orphan sales_invoices header:', cleanupErr);"));
+
+  // تحرير الرقم التسلسلي سواء أُدرجت الترويسة أم لا مع تسجيل الخطأ دون ابتلاعه أو إخفاء err
+  assert.ok(catchBody.includes('if (serverAllocatedInvoiceNumber) {'));
+  assert.ok(!catchBody.includes('if (serverAllocatedInvoiceNumber && !invoicePersisted)'));
+  assert.ok(catchBody.includes("sb.rpc('release_unused_sales_invoice_number'"));
+  assert.ok(catchBody.includes("console.error('Failed to release unused sales invoice number:', releaseRes.error);"));
+  assert.ok(catchBody.includes("console.error('Exception releasing unused sales invoice number:', releaseErr);"));
+
+  // الحفاظ على حلقة استرداد المخزون وإعادة رمي الخطأ الأصلي
+  assert.ok(catchBody.includes('for (const comp of [...deductedSoFar].reverse()) {'));
+  assert.ok(catchBody.includes('throw err;'));
+});
+
+test('6) مسح باركود لصنف له تجهيزات يفتح نافذة الاختيار دون إظهار تلميح الإضافة، ويظهر التلميح فقط عند الإضافة الفعلية', () => {
+  const preps = [
+    { id: 'prep-grill', name: 'مشوي', priceDelta: 15, sortOrder: 10, isActive: true, createdAt: '' },
+  ];
+  const categories = [
+    { id: 'cat-fish', name: 'أسماك', parentId: null, sortOrder: 10 },
+    { id: 'cat-grocery', name: 'بقالة', parentId: null, sortOrder: 20 },
+  ];
+  const fish = {
+    id: 'prod-fish',
+    name: 'سمك بوري',
+    barcode: '9001',
+    categoryId: 'cat-fish',
+    category: 'أسماك',
+    preparationIds: ['prep-grill'],
+    costPrice: 120,
+    extraCost: 0,
+    salePrice: 200,
+    openingStock: 10,
+    currentStock: 10,
+    minStockAlert: 2,
+    unit: 'كيلو',
+    createdAt: '',
+  };
+  const oil = {
+    id: 'prod-oil',
+    name: 'زيت',
+    barcode: '9002',
+    categoryId: 'cat-grocery',
+    category: 'بقالة',
+    preparationIds: [],
+    costPrice: 40,
+    extraCost: 0,
+    salePrice: 60,
+    openingStock: 10,
+    currentStock: 10,
+    minStockAlert: 2,
+    unit: 'زجاجة',
+    createdAt: '',
+  };
+
+  let capturedOnScan = null;
+  const harness = createReactHarness();
+  const shopState = {
+    products: [fish, oil],
+    categories,
+    preparations: preps,
+    features: { preparations: true },
+    getProductPreparations: (p) => (p.id === 'prod-fish' ? preps : []),
+    getCategoryPath: (id) => (id === 'cat-fish' ? 'أسماك' : id === 'cat-grocery' ? 'بقالة' : ''),
+    customers: [],
+    shopName: 'السطوحي',
+    shopTimezone: 'Africa/Cairo',
+    isDateLocked: () => ({ locked: false }),
+    createSaleInvoice: async () => ({ ok: true, invoice: { id: 'inv-1', items: [] } }),
+    activeDrawer: { id: 'd1', status: 'open', openedAt: '2026-12-29T08:00:00Z' },
+    drawerSessions: [],
+    reopenDrawerSession: async () => ({ ok: true }),
+    addCustomer: async () => ({ ok: false }),
+    can: () => true,
+    isInitialLoading: false,
+  };
+
+  const mocks = createCommonMocks(harness.ReactMock, shopState);
+  mocks['next/dynamic'] = () => (props) => {
+    if (props && typeof props.onScan === 'function') {
+      capturedOnScan = props.onScan;
+    }
+    return null;
+  };
+
+  const mod = loadTsModule('app/sales/new/page.tsx', mocks);
+  let tree = harness.render(mod.default);
+
+  // الدخول إلى قسم بقالة ثم مسح باركود سمك بوري (من قسم أسماك وله تجهيز)
+  const isBtnOrCard = (el) => el.type === 'button' || el.props?.role === 'button';
+  const groceryBtn = findAll(tree, (el) => isBtnOrCard(el) && getText(el).includes('بقالة'))[0];
+  assert.ok(groceryBtn, 'يجب العثور على زر قسم بقالة');
+  groceryBtn.props.onClick();
+  tree = harness.rerender();
+
+  assert.ok(typeof capturedOnScan === 'function');
+  capturedOnScan('9001');
+  tree = harness.rerender();
+
+  const dialog = findAll(tree, (el) => el.props['data-dialog'] === 'open')[0];
+  assert.ok(dialog, 'يجب فتح نافذة اختيار التجهيز عند مسح باركود صنف له تجهيزات');
+  assert.ok(
+    !getText(tree).includes('تمت إضافة "سمك بوري" من قسم'),
+    'يجب عدم إظهار تلميح الإضافة قبل اختيار التجهيز وإضافة البند فعلياً'
+  );
+
+  // العودة إلى قسم أسماك ثم مسح باركود زيت (من قسم بقالة وبدون تجهيزات) -> يظهر التلميح
+  const backBtn = findAll(tree, (el) => isBtnOrCard(el) && getText(el).includes('كل الأقسام'))[0];
+  assert.ok(backBtn, 'يجب العثور على زر العودة إلى كل الأقسام');
+  backBtn.props.onClick();
+  tree = harness.rerender();
+  const fishCatBtn = findAll(tree, (el) => isBtnOrCard(el) && getText(el).includes('أسماك'))[0];
+  assert.ok(fishCatBtn, 'يجب العثور على زر قسم أسماك');
+  fishCatBtn.props.onClick();
+  tree = harness.rerender();
+
+  capturedOnScan('9002');
+  tree = harness.rerender();
+  assert.ok(
+    getText(tree).includes('تمت إضافة "زيت" من قسم: بقالة'),
+    'يجب إظهار تلميح القسم عند إضافة الصنف فعلياً للسلة من خارج القسم المفتوح'
+  );
+
+  // مسح باركود سمك بوري بعد التلميح -> يختفي التلميح السابق لأن الاختيار لم يكتمل بعد
+  capturedOnScan('9001');
+  tree = harness.rerender();
+  assert.ok(
+    !getText(tree).includes('تمت إضافة "زيت" من قسم: بقالة'),
+    'يجب مسح التلميح السابق عند فتح نافذة اختيار التجهيز دون إضافة'
+  );
+  assert.ok(
+    !getText(tree).includes('تمت إضافة "سمك بوري" من قسم'),
+    'يجب عدم إظهار تلميح جديد قبل الإضافة الفعلية'
+  );
+});
+
+test('7) رسالة غياب تحديث Migration 0025 تصل للكاشير كما هي عبر localizeAuthAndValidationError', () => {
+  const { localizeAuthAndValidationError } = loadTsModule('lib/error-messages.ts');
+  const expectedMsg =
+    'تعذر حفظ التجهيز على الفاتورة لأن تحديث قاعدة البيانات (Migration 0025) لم يُطبَّق بعد. يرجى تشغيله أولاً أو البيع بدون تجهيز.';
+  assert.strictEqual(
+    localizeAuthAndValidationError(expectedMsg, 'فشل تنفيذ "حفظ فاتورة البيع" في قاعدة البيانات'),
+    expectedMsg
+  );
+});

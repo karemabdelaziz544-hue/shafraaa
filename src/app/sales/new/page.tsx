@@ -170,12 +170,12 @@ export default function NewSalePage() {
       .filter((it) => it.product.id === productId && it.lineKey !== excludeLineKey)
       .reduce((sum, it) => Number((sum + it.quantity).toFixed(3)), 0);
 
-  const addToCart = (product: Product, preparation?: Preparation | null) => {
+  const addToCart = (product: Product, preparation?: Preparation | null): boolean => {
     if (product.currentStock <= 0) {
       const msg = `لا يمكن إضافة "${product.name}" للسلة لأن رصيده الحالي صفر.`;
       setInvoiceWarning(msg);
       errorToast(msg);
-      return;
+      return false;
     }
 
     if (preparation === undefined) {
@@ -185,7 +185,7 @@ export default function NewSalePage() {
           : [];
       if (linkedPreps.length > 0) {
         setPendingPrepProduct(product);
-        return;
+        return false;
       }
     }
 
@@ -202,7 +202,7 @@ export default function NewSalePage() {
       const msg = `لا يمكن تجاوز الرصيد المتاح (${product.currentStock}) للصنف "${product.name}".`;
       setInvoiceWarning(msg);
       errorToast(msg);
-      return;
+      return false;
     }
 
     const lineUnitPrice = Number((product.salePrice + (chosenPrep?.priceDelta || 0)).toFixed(2));
@@ -233,6 +233,7 @@ export default function NewSalePage() {
     });
     const prepSuffix = chosenPrep ? ` (${chosenPrep.name})` : '';
     successToast(`أضيف "${product.name}"${prepSuffix} إلى السلة`);
+    return true;
   };
 
   const updateQuantity = (lineKey: string, delta: number): boolean => {
@@ -332,7 +333,11 @@ export default function NewSalePage() {
   const handleBarcodeScan = (barcode: string) => {
     const found = products.find((p) => p.barcode === barcode);
     if (found) {
-      addToCart(found);
+      const added = addToCart(found);
+      if (!added) {
+        setScannedHint(null);
+        return;
+      }
       if (
         categories.length > 0 &&
         activeCategoryId !== null &&

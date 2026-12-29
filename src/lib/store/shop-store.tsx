@@ -4756,15 +4756,33 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           assertSupabaseOk(itemsInsertRes, 'حفظ بنود فاتورة البيع');
         }
       } catch (err) {
-        // تحرير الرقم التسلسلي غير المستخدم إن فشل إدراج الفاتورة حتى لا يُترك فراغ
-        if (serverAllocatedInvoiceNumber && !invoicePersisted) {
+        // حذف ترويسة الفاتورة اليتيمة إن كان قد تم إدراجها ثم فشل إدراج البنود
+        if (invoicePersisted) {
           try {
-            await sb.rpc('release_unused_sales_invoice_number', {
+            const delRes = await sb
+              .from('sales_invoices')
+              .delete()
+              .eq('id', invId)
+              .eq('shop_id', sId);
+            if (delRes.error) {
+              console.error('Failed to delete orphan sales_invoices header:', delRes.error);
+            }
+          } catch (cleanupErr) {
+            console.error('Exception deleting orphan sales_invoices header:', cleanupErr);
+          }
+        }
+        // تحرير الرقم التسلسلي غير المستخدم إن فشل إدراج الفاتورة أو البنود حتى لا يُترك فراغ
+        if (serverAllocatedInvoiceNumber) {
+          try {
+            const releaseRes = await sb.rpc('release_unused_sales_invoice_number', {
               p_shop_id: sId,
               p_invoice_number: serverAllocatedInvoiceNumber,
             });
-          } catch {
-            // لا نغطي على الخطأ الأصلي إن لم تكن دالة الميجريشن 20 مفعلة بعد
+            if (releaseRes?.error) {
+              console.error('Failed to release unused sales invoice number:', releaseRes.error);
+            }
+          } catch (releaseErr) {
+            console.error('Exception releasing unused sales invoice number:', releaseErr);
           }
         }
         // استرداد أي كميات خُصمت قبل فشل العملية عبر نفس الدالة المشتركة لمنع ضياع مخزون بدون فاتورة
