@@ -58,22 +58,31 @@ export async function GET(request: Request) {
   }
 
   if (scope === 'sales') {
-    let query = supabase
-      .from('sales_invoices')
-      .select(
-        canSeeCostProfit
-          ? '*, sales_invoice_items(*)'
-          : 'id, invoice_number, customer_id, customer_name, subtotal, discount, total_amount, paid_amount, remaining_amount, payment_method, status, created_by, created_by_name, created_at, sales_invoice_items(id, product_id, product_name, barcode, quantity, returned_quantity, unit_price, discount, line_total)'
-      )
-      .eq('shop_id', shopId)
-      .is('deleted_at', null)
-      .order('created_at', { ascending: false });
+    const redactedCols =
+      'id, invoice_number, customer_id, customer_name, subtotal, discount, total_amount, paid_amount, remaining_amount, payment_method, status, created_by, created_by_name, created_at, sales_invoice_items(id, product_id, product_name, barcode, quantity, returned_quantity, unit_price, discount, line_total, preparation_id, preparation_name, preparation_price)';
+    const fallbackRedactedCols =
+      'id, invoice_number, customer_id, customer_name, subtotal, discount, total_amount, paid_amount, remaining_amount, payment_method, status, created_by, created_by_name, created_at, sales_invoice_items(id, product_id, product_name, barcode, quantity, returned_quantity, unit_price, discount, line_total)';
 
-    if (!permissions['sales.view_all']) {
-      query = query.eq('created_by', userId);
+    const runQuery = (selectCols: string) => {
+      let q = supabase
+        .from('sales_invoices')
+        .select(selectCols)
+        .eq('shop_id', shopId)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false });
+      if (!permissions['sales.view_all']) {
+        q = q.eq('created_by', userId);
+      }
+      return q;
+    };
+
+    let { data, error } = await runQuery(canSeeCostProfit ? '*, sales_invoice_items(*)' : redactedCols);
+    if (!canSeeCostProfit && error && error.code === '42703') {
+      const retry = await runQuery(fallbackRedactedCols);
+      data = retry.data;
+      error = retry.error;
     }
 
-    const { data, error } = await query;
     if (error) return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
 
     return NextResponse.json({

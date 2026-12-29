@@ -537,7 +537,17 @@ export default function SalesHistoryPage() {
                   return (
                     <div key={item.id} className="p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-surface">
                       <div>
-                        <p className="text-xs font-bold text-ink-strong">{item.productName}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-xs font-bold text-ink-strong">{item.productName}</p>
+                          {item.preparationName && (
+                            <Badge variant="info" className="text-[10px]">
+                              {item.preparationName}
+                              {item.preparationPrice && item.preparationPrice > 0
+                                ? ` (+${item.preparationPrice} ج.م)`
+                                : ''}
+                            </Badge>
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px]">
                           <span className="px-2 py-0.5 rounded bg-surface-alt border border-line text-ink font-bold">
                             المباع: {lineState.soldQuantity}
@@ -598,7 +608,11 @@ export default function SalesHistoryPage() {
                     <div key={ret.id} className="p-3 text-xs space-y-1">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="font-bold text-ink-strong">
-                          {ret.items.map((ri) => `${ri.productName} (${ri.quantity} ${getProductUnit(ri.productId)} - ${ri.condition === 'sellable' ? 'سليم' : 'تالف'})`).join('، ')}
+                          {ret.items.map((ri) => {
+                            const matchedLine = selectedInvoice.items.find((it) => it.id === ri.invoiceItemId);
+                            const prepSuffix = matchedLine?.preparationName ? ` [${matchedLine.preparationName}]` : '';
+                            return `${ri.productName}${prepSuffix} (${ri.quantity} ${getProductUnit(ri.productId)} - ${ri.condition === 'sellable' ? 'سليم' : 'تالف'})`;
+                          }).join('، ')}
                         </span>
                         <span className="font-mono font-black text-danger-text">
                           استرداد: {formatCurrency(ret.refundAmount)}

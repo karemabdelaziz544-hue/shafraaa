@@ -348,7 +348,9 @@ export async function loadShopDataFromSupabase(
 
   const salesSelectCols = canSeeCostProfit
     ? '*, sales_invoice_items(*)'
-    : 'id, shop_id, invoice_number, customer_id, customer_name, subtotal, discount, total_amount, paid_amount, remaining_amount, payment_method, status, drawer_session_id, notes, created_by, created_by_name, created_at, deleted_at, sales_invoice_items(id, shop_id, invoice_id, product_id, product_name, barcode, quantity, returned_quantity, unit_price, discount, line_total)';
+    : 'id, shop_id, invoice_number, customer_id, customer_name, subtotal, discount, total_amount, paid_amount, remaining_amount, payment_method, status, drawer_session_id, notes, created_by, created_by_name, created_at, deleted_at, sales_invoice_items(id, shop_id, invoice_id, product_id, product_name, barcode, preparation_id, preparation_name, preparation_price, quantity, returned_quantity, unit_price, discount, line_total)';
+  const salesSelectColsLegacy =
+    'id, shop_id, invoice_number, customer_id, customer_name, subtotal, discount, total_amount, paid_amount, remaining_amount, payment_method, status, drawer_session_id, notes, created_by, created_by_name, created_at, deleted_at, sales_invoice_items(id, shop_id, invoice_id, product_id, product_name, barcode, quantity, returned_quantity, unit_price, discount, line_total)';
 
   const okEmpty = { data: [] as any[], error: null as any };
 
@@ -423,17 +425,24 @@ export async function loadShopDataFromSupabase(
         .order('created_at', { ascending: false })
       : Promise.resolve(okEmpty),
     canReadSales
-      ? (() => {
-        let q = supabase
-          .from('sales_invoices')
-          .select(salesSelectCols)
-          .eq('shop_id', shopId)
-          .is('deleted_at', null)
-          .order('created_at', { ascending: false });
-        if (!permissions['sales.view_all'] && !permissions['reports.view'] && !permissions['dashboard.view']) {
-          q = q.eq('created_by', userId);
+      ? (async () => {
+        const buildQuery = (cols: string) => {
+          let q = supabase
+            .from('sales_invoices')
+            .select(cols)
+            .eq('shop_id', shopId)
+            .is('deleted_at', null)
+            .order('created_at', { ascending: false });
+          if (!permissions['sales.view_all'] && !permissions['reports.view'] && !permissions['dashboard.view']) {
+            q = q.eq('created_by', userId);
+          }
+          return q;
+        };
+        const primary = await buildQuery(salesSelectCols);
+        if (!canSeeCostProfit && primary.error && primary.error.code === '42703') {
+          return buildQuery(salesSelectColsLegacy);
         }
-        return q;
+        return primary;
       })()
       : Promise.resolve(okEmpty),
     canReadSales
@@ -815,6 +824,9 @@ export async function loadShopDataFromSupabase(
           productId: item.product_id,
           productName: item.product_name,
           barcode: item.barcode || '',
+          preparationId: item.preparation_id ?? null,
+          preparationName: item.preparation_name ?? null,
+          preparationPrice: Number(item.preparation_price || 0),
           quantity: Number(item.quantity || 0),
           returnedQuantity: Number(item.returned_quantity || 0),
           unitCost: canSeeCostProfit ? Number(item.unit_cost || 0) : 0,

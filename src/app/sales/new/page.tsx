@@ -14,7 +14,7 @@ import {
   RotateCcw,
   Info,
 } from 'lucide-react';
-import { useShop, Product } from '@/lib/store/shop-store';
+import { useShop, Product, type Preparation } from '@/lib/store/shop-store';
 import {
   PosCategoryBrowser,
   POS_ALL_PRODUCTS_ID,
@@ -43,8 +43,14 @@ const InvoicePrintView = dynamic(
   { ssr: false }
 );
 
+function getCartLineKey(productId: string, preparationId?: string | null): string {
+  return `${productId}:${preparationId || 'none'}`;
+}
+
 interface CartItem {
+  lineKey: string;
   product: Product;
+  preparation: Preparation | null;
   quantity: number;
   unitPrice: number;
   discount: number;
@@ -55,6 +61,8 @@ export default function NewSalePage() {
     products,
     categories = [],
     getCategoryPath,
+    features,
+    getProductPreparations,
     customers,
     shopName,
     shopTimezone,
@@ -72,6 +80,7 @@ export default function NewSalePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategoryId, setActiveCategoryId] = useState<string | null>(null);
   const [scannedHint, setScannedHint] = useState<string | null>(null);
+  const [pendingPrepProduct, setPendingPrepProduct] = useState<Product | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string>('');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
@@ -147,38 +156,65 @@ export default function NewSalePage() {
     }, 450);
   };
 
-  const clearQuantityDraft = (productId: string) => {
+  const clearQuantityDraft = (lineKey: string) => {
     setQuantityDrafts((prev) => {
-      if (!(productId in prev)) return prev;
+      if (!(lineKey in prev)) return prev;
       const next = { ...prev };
-      delete next[productId];
+      delete next[lineKey];
       return next;
     });
   };
 
-  const addToCart = (product: Product) => {
+  const getProductCartQuantity = (items: CartItem[], productId: string, excludeLineKey?: string) =>
+    items
+      .filter((it) => it.product.id === productId && it.lineKey !== excludeLineKey)
+      .reduce((sum, it) => Number((sum + it.quantity).toFixed(3)), 0);
+
+  const addToCart = (product: Product, preparation?: Preparation | null) => {
     if (product.currentStock <= 0) {
       const msg = `لا يمكن إضافة "${product.name}" للسلة لأن رصيده الحالي صفر.`;
       setInvoiceWarning(msg);
       errorToast(msg);
       return;
     }
-    const existing = cart.find((item) => item.product.id === product.id);
-    const defaultAddQty = existing ? 1 : Math.min(1, product.currentStock);
+
+    if (preparation === undefined) {
+      const linkedPreps =
+        features?.preparations && typeof getProductPreparations === 'function'
+          ? getProductPreparations(product)
+          : [];
+      if (linkedPreps.length > 0) {
+        setPendingPrepProduct(product);
+        return;
+      }
+    }
+
+    const chosenPrep = preparation ?? null;
+    const lineKey = getCartLineKey(product.id, chosenPrep?.id ?? null);
+    const existing = cart.find((item) => item.lineKey === lineKey);
+    const otherLinesQty = getProductCartQuantity(cart, product.id, lineKey);
+    const availableForLine = Number(Math.max(0, product.currentStock - otherLinesQty).toFixed(3));
+    const defaultAddQty = existing ? 1 : Math.min(1, availableForLine);
     const nextQty = Number(((existing?.quantity || 0) + defaultAddQty).toFixed(3));
-    if (nextQty > product.currentStock) {
+    const nextTotalForProduct = Number((otherLinesQty + nextQty).toFixed(3));
+
+    if (defaultAddQty <= 0 || nextTotalForProduct > product.currentStock) {
       const msg = `لا يمكن تجاوز الرصيد المتاح (${product.currentStock}) للصنف "${product.name}".`;
       setInvoiceWarning(msg);
       errorToast(msg);
       return;
     }
+
+    const lineUnitPrice = Number((product.salePrice + (chosenPrep?.priceDelta || 0)).toFixed(2));
+
     setInvoiceWarning(null);
-    clearQuantityDraft(product.id);
+    clearQuantityDraft(lineKey);
+    setPendingPrepProduct(null);
     setCart((prev) => {
-      const curr = prev.find((item) => item.product.id === product.id);
+      const curr = prev.find((item) => item.lineKey === lineKey);
       if (curr) {
         return prev.map((item) =>
-          item.product.id === product.id
+          item.lineKey === lineKey
             ? { ...item, product, quantity: Number((item.quantity + 1).toFixed(3)) }
             : item
         );
@@ -186,24 +222,31 @@ export default function NewSalePage() {
       return [
         ...prev,
         {
+          lineKey,
           product,
+          preparation: chosenPrep,
           quantity: defaultAddQty,
-          unitPrice: product.salePrice,
+          unitPrice: lineUnitPrice,
           discount: 0,
         },
       ];
     });
-    successToast(`أضيف "${product.name}" إلى السلة`);
+    const prepSuffix = chosenPrep ? ` (${chosenPrep.name})` : '';
+    successToast(`أضيف "${product.name}"${prepSuffix} إلى السلة`);
   };
 
-  const updateQuantity = (productId: string, delta: number): boolean => {
+  const updateQuantity = (lineKey: string, delta: number): boolean => {
+    const cartItem = cart.find((c) => c.lineKey === lineKey);
+    if (!cartItem) return false;
+
     if (delta > 0) {
-      const liveProd = products.find((p) => p.id === productId);
-      const cartItem = cart.find((c) => c.product.id === productId);
-      const maxStock = liveProd ? liveProd.currentStock : cartItem?.product.currentStock || 0;
-      const nextQty = Number(((cartItem?.quantity || 0) + delta).toFixed(3));
-      if (maxStock <= 0 || nextQty > maxStock) {
-        const name = liveProd?.name || cartItem?.product.name || 'الصنف';
+      const liveProd = products.find((p) => p.id === cartItem.product.id);
+      const maxStock = liveProd ? liveProd.currentStock : cartItem.product.currentStock || 0;
+      const otherLinesQty = getProductCartQuantity(cart, cartItem.product.id, lineKey);
+      const nextLineQty = Number((cartItem.quantity + delta).toFixed(3));
+      const nextTotalQty = Number((otherLinesQty + nextLineQty).toFixed(3));
+      if (maxStock <= 0 || nextTotalQty > maxStock) {
+        const name = liveProd?.name || cartItem.product.name || 'الصنف';
         const msg = `لا يمكن تجاوز الرصيد المتاح (${maxStock}) للصنف "${name}".`;
         setInvoiceWarning(msg);
         errorToast(msg);
@@ -214,7 +257,7 @@ export default function NewSalePage() {
     setCart((prev) =>
       prev
         .map((item) => {
-          if (item.product.id === productId) {
+          if (item.lineKey === lineKey) {
             const newQty = Number((item.quantity + delta).toFixed(3));
             return newQty > 0 ? { ...item, quantity: newQty } : null;
           }
@@ -225,30 +268,32 @@ export default function NewSalePage() {
     return true;
   };
 
-  const handleQuantityInputChange = (productId: string, rawValue: string) => {
-    const cartItem = cart.find((c) => c.product.id === productId);
+  const handleQuantityInputChange = (lineKey: string, rawValue: string) => {
+    const cartItem = cart.find((c) => c.lineKey === lineKey);
     if (!cartItem) return;
 
     if (rawValue.trim() === '') {
-      const liveProd = products.find((p) => p.id === productId);
+      const liveProd = products.find((p) => p.id === cartItem.product.id);
       const maxStock = liveProd ? liveProd.currentStock : cartItem.product.currentStock || 0;
-      const resetQty = maxStock > 0 && maxStock < 1 ? maxStock : 1;
-      setQuantityDrafts((prev) => ({ ...prev, [productId]: '' }));
-      updateQuantity(productId, resetQty - cartItem.quantity);
+      const otherLinesQty = getProductCartQuantity(cart, cartItem.product.id, lineKey);
+      const available = Number(Math.max(0, maxStock - otherLinesQty).toFixed(3));
+      const resetQty = available > 0 && available < 1 ? available : 1;
+      setQuantityDrafts((prev) => ({ ...prev, [lineKey]: '' }));
+      updateQuantity(lineKey, resetQty - cartItem.quantity);
       return;
     }
 
     const parsed = parseFloat(rawValue);
     if (!Number.isFinite(parsed) || parsed < 0.001) {
-      setQuantityDrafts((prev) => ({ ...prev, [productId]: rawValue }));
+      setQuantityDrafts((prev) => ({ ...prev, [lineKey]: rawValue }));
       return;
     }
 
-    const applied = updateQuantity(productId, parsed - cartItem.quantity);
+    const applied = updateQuantity(lineKey, parsed - cartItem.quantity);
     if (applied) {
-      setQuantityDrafts((prev) => ({ ...prev, [productId]: rawValue }));
+      setQuantityDrafts((prev) => ({ ...prev, [lineKey]: rawValue }));
     } else {
-      clearQuantityDraft(productId);
+      clearQuantityDraft(lineKey);
     }
   };
 
@@ -260,7 +305,7 @@ export default function NewSalePage() {
     }
   }, [canEditPriceOrDiscount, overallDiscount]);
 
-  const updateUnitPrice = (productId: string, newPrice: number) => {
+  const updateUnitPrice = (lineKey: string, newPrice: number) => {
     if (!canEditPriceOrDiscount) {
       const msg = 'ليس لديك صلاحية تعديل سعر الوحدة في نقطة البيع.';
       setInvoiceWarning(msg);
@@ -274,14 +319,14 @@ export default function NewSalePage() {
     setInvoiceWarning(null);
     setCart((prev) =>
       prev.map((item) =>
-        item.product.id === productId ? { ...item, unitPrice: Number(newPrice.toFixed(2)) } : item
+        item.lineKey === lineKey ? { ...item, unitPrice: Number(newPrice.toFixed(2)) } : item
       )
     );
   };
 
-  const removeFromCart = (productId: string) => {
-    clearQuantityDraft(productId);
-    setCart((prev) => prev.filter((item) => item.product.id !== productId));
+  const removeFromCart = (lineKey: string) => {
+    clearQuantityDraft(lineKey);
+    setCart((prev) => prev.filter((item) => item.lineKey !== lineKey));
   };
 
   const handleBarcodeScan = (barcode: string) => {
@@ -372,6 +417,7 @@ export default function NewSalePage() {
       customerId: selectedCustomerId || null,
       items: cart.map((item) => ({
         productId: item.product.id,
+        preparationId: item.preparation?.id ?? null,
         quantity: item.quantity,
         unitPrice: item.unitPrice,
         discount: canEditPriceOrDiscount ? item.discount : 0,
@@ -405,6 +451,7 @@ export default function NewSalePage() {
     setPaidAmountInput('');
     setActiveCategoryId(null);
     setScannedHint(null);
+    setPendingPrepProduct(null);
     setTimeout(() => {
       setSaleSaveState('idle');
       saleLockRef.current = false;
@@ -608,7 +655,7 @@ export default function NewSalePage() {
                   <AnimatePresence initial={false}>
                     {cart.map((item) => (
                       <m.div
-                        key={item.product.id}
+                        key={item.lineKey}
                         initial={LIST_ITEM_TRANSITION.initial}
                         animate={LIST_ITEM_TRANSITION.animate}
                         exit={LIST_ITEM_TRANSITION.exit}
@@ -616,9 +663,19 @@ export default function NewSalePage() {
                         className="pt-2 flex items-center justify-between gap-2"
                       >
                         <div className="flex-1 min-w-0">
-                          <p className="text-xs font-bold text-ink-strong truncate">
-                            {item.product.name}
-                          </p>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <p className="text-xs font-bold text-ink-strong truncate">
+                              {item.product.name}
+                            </p>
+                            {item.preparation && (
+                              <Badge variant="info" className="text-[10px]">
+                                {item.preparation.name}
+                                {item.preparation.priceDelta > 0
+                                  ? ` (+${item.preparation.priceDelta} ج.م)`
+                                  : ''}
+                              </Badge>
+                            )}
+                          </div>
                           <div className="flex items-center gap-2 mt-1">
                             {canEditPriceOrDiscount ? (
                               <input
@@ -634,7 +691,7 @@ export default function NewSalePage() {
                                     );
                                     return;
                                   }
-                                  updateUnitPrice(item.product.id, parsed);
+                                  updateUnitPrice(item.lineKey, parsed);
                                 }}
                                 className="w-20 h-7 text-xs px-1.5 border border-line bg-surface text-ink-strong rounded text-center font-bold focus:outline-none focus:border-flame"
                                 title="تعديل سعر البيع لهذا البند"
@@ -658,8 +715,8 @@ export default function NewSalePage() {
                           <button
                             type="button"
                             onClick={() => {
-                              clearQuantityDraft(item.product.id);
-                              updateQuantity(item.product.id, -1);
+                              clearQuantityDraft(item.lineKey);
+                              updateQuantity(item.lineKey, -1);
                             }}
                             className="w-6 h-6 rounded-lg bg-surface flex items-center justify-center text-ink-strong hover:bg-oatmeal/60 font-bold active:scale-95 transition-transform"
                           >
@@ -671,16 +728,16 @@ export default function NewSalePage() {
                             step="0.001"
                             min="0.001"
                             aria-label={`كمية ${item.product.name}`}
-                            value={quantityDrafts[item.product.id] ?? item.quantity}
-                            onChange={(e) => handleQuantityInputChange(item.product.id, e.target.value)}
-                            onBlur={() => clearQuantityDraft(item.product.id)}
+                            value={quantityDrafts[item.lineKey] ?? item.quantity}
+                            onChange={(e) => handleQuantityInputChange(item.lineKey, e.target.value)}
+                            onBlur={() => clearQuantityDraft(item.lineKey)}
                             className="w-16 h-6 text-center font-bold text-xs text-ink-strong bg-surface border border-line rounded-lg px-1 focus:outline-none focus:border-flame"
                           />
                           <button
                             type="button"
                             onClick={() => {
-                              clearQuantityDraft(item.product.id);
-                              updateQuantity(item.product.id, 1);
+                              clearQuantityDraft(item.lineKey);
+                              updateQuantity(item.lineKey, 1);
                             }}
                             className="w-6 h-6 rounded-lg bg-surface flex items-center justify-center text-ink-strong hover:bg-oatmeal/60 font-bold active:scale-95 transition-transform"
                           >
@@ -694,7 +751,7 @@ export default function NewSalePage() {
                           </p>
                           <button
                             type="button"
-                            onClick={() => removeFromCart(item.product.id)}
+                            onClick={() => removeFromCart(item.lineKey)}
                             className="text-danger-text hover:underline text-[10px] mt-0.5 font-semibold"
                           >
                             حذف
@@ -944,6 +1001,76 @@ export default function NewSalePage() {
             </Button>
           </div>
         </form>
+      </Dialog>
+
+      <Dialog
+        isOpen={Boolean(pendingPrepProduct)}
+        onClose={() => setPendingPrepProduct(null)}
+        title={`اختر التجهيز: ${pendingPrepProduct?.name || ''}`}
+        description={
+          pendingPrepProduct
+            ? `السعر الأساسي: ${formatCurrency(pendingPrepProduct.salePrice)}`
+            : undefined
+        }
+        maxWidth="sm"
+        isDirty={false}
+      >
+        {pendingPrepProduct && (
+          <div className="space-y-2.5">
+            {(features?.preparations && typeof getProductPreparations === 'function'
+              ? getProductPreparations(pendingPrepProduct)
+              : []
+            ).map((prep) => {
+              const finalPrice = Number(
+                (pendingPrepProduct.salePrice + (prep.priceDelta || 0)).toFixed(2)
+              );
+              const deltaLabel =
+                prep.priceDelta > 0
+                  ? `+${Number.isInteger(prep.priceDelta) ? prep.priceDelta : prep.priceDelta.toFixed(2)} ج.م`
+                  : 'بدون زيادة';
+              return (
+                <button
+                  key={prep.id}
+                  type="button"
+                  onClick={() => addToCart(pendingPrepProduct, prep)}
+                  className="w-full p-3 rounded-xl border border-line bg-surface hover:border-primary hover:bg-primary-tint/50 transition-colors flex items-center justify-between gap-2 text-right"
+                >
+                  <div className="min-w-0">
+                    <span className="block text-sm font-bold text-ink-strong truncate">
+                      {prep.name}
+                    </span>
+                    <span className="block text-[11px] text-ink-muted">{deltaLabel}</span>
+                  </div>
+                  <Badge variant="info" className="font-mono text-xs shrink-0">
+                    {formatCurrency(finalPrice)}
+                  </Badge>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={() => addToCart(pendingPrepProduct, null)}
+              className="w-full p-3 rounded-xl border border-dashed border-line bg-surface-alt/50 hover:bg-surface-alt transition-colors flex items-center justify-between gap-2 text-right"
+            >
+              <span className="text-sm font-bold text-ink">بدون تجهيز</span>
+              <span className="font-mono text-xs font-bold text-ink-muted">
+                {formatCurrency(pendingPrepProduct.salePrice)}
+              </span>
+            </button>
+
+            <div className="flex justify-end pt-2 border-t border-divider">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setPendingPrepProduct(null)}
+              >
+                إلغاء
+              </Button>
+            </div>
+          </div>
+        )}
       </Dialog>
 
       <BarcodeScannerModal

@@ -63,6 +63,7 @@ function ProductsContent() {
   } = useShop();
   const canViewCost = can('finance.view_cost_profit');
   const canManageCategories = can('categories.manage');
+  const canManagePreparations = can('preparations.manage');
   const activePreparations = useMemo(
     () =>
       [...preparations]
@@ -311,7 +312,9 @@ function ProductsContent() {
             salePrice: saleCheck.value,
             minStockAlert: alertCheck.value,
             unit: formData.unit.trim() || 'قطعة',
-            ...(features?.preparations ? { preparationIds: selectedPreparationIds } : {}),
+            ...(features?.preparations && canManagePreparations
+              ? { preparationIds: selectedPreparationIds }
+              : {}),
           })
         : await addProduct({
             name: formData.name.trim(),
@@ -324,7 +327,9 @@ function ProductsContent() {
             openingStock: stockCheck.value,
             minStockAlert: alertCheck.value,
             unit: formData.unit.trim() || 'قطعة',
-            ...(features?.preparations ? { preparationIds: selectedPreparationIds } : {}),
+            ...(features?.preparations && canManagePreparations
+              ? { preparationIds: selectedPreparationIds }
+              : {}),
           });
 
       if (!res.ok) {
@@ -851,7 +856,7 @@ function ProductsContent() {
               />
             </div>
 
-            {features?.preparations && activePreparations.length > 0 && (
+            {features?.preparations && canManagePreparations && activePreparations.length > 0 && (
               <div className="sm:col-span-2 p-3 rounded-xl border border-line bg-surface-alt/40 space-y-2.5">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <label className="text-xs font-bold text-ink-strong">
@@ -887,11 +892,10 @@ function ProductsContent() {
                     return (
                       <label
                         key={prep.id}
-                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
-                          checked
-                            ? 'bg-primary-tint border-primary/40 text-primary font-bold'
-                            : 'bg-surface border-line text-ink hover:bg-surface-alt'
-                        }`}
+                        className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${checked
+                          ? 'bg-primary-tint border-primary/40 text-primary font-bold'
+                          : 'bg-surface border-line text-ink hover:bg-surface-alt'
+                          }`}
                       >
                         <span className="flex items-center gap-2 min-w-0">
                           <input
@@ -918,6 +922,30 @@ function ProductsContent() {
                 </p>
               </div>
             )}
+
+            {features?.preparations &&
+              !canManagePreparations &&
+              editingProduct &&
+              Array.isArray(editingProduct.preparationIds) &&
+              editingProduct.preparationIds.length > 0 && (() => {
+                const linked = preparations.filter(
+                  (pr) => !pr.deletedAt && editingProduct.preparationIds.includes(pr.id)
+                );
+                if (linked.length === 0) return null;
+                return (
+                  <div className="sm:col-span-2 p-3 rounded-xl border border-line bg-surface-alt/40 space-y-2">
+                    <p className="text-xs font-bold text-ink-strong">التجهيزات المرتبطة بهذا الصنف</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {linked.map((prep) => (
+                        <Badge key={prep.id} variant="default" className="text-[11px]">
+                          {prep.name}
+                          {prep.priceDelta > 0 ? ` (+${prep.priceDelta} ج.م)` : ''}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
           </div>
 
           <div className="pt-3 border-t border-divider flex justify-end gap-2">

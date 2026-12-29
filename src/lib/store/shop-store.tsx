@@ -193,6 +193,9 @@ export interface SaleInvoiceItem {
   productId: string;
   productName: string;
   barcode: string;
+  preparationId?: string | null;
+  preparationName?: string | null;
+  preparationPrice?: number;
   quantity: number;
   returnedQuantity?: number;
   unitCost: number;
@@ -585,7 +588,13 @@ interface ShopContextType {
   createSaleInvoice: (data: {
     customerId?: string | null;
     customerName?: string;
-    items: Array<{ productId: string; quantity: number; unitPrice?: number; discount?: number }>;
+    items: Array<{
+      productId: string;
+      preparationId?: string | null;
+      quantity: number;
+      unitPrice?: number;
+      discount?: number;
+    }>;
     overallDiscount?: number;
     paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split';
     paidAmount: number;
@@ -3642,9 +3651,6 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       return { ok: true };
     }
 
-    const prevProducts = products;
-    setProducts((prev) => [newProduct, ...prev]);
-
     const res = await runSupabaseWrite('إضافة منتج', async (sb, sId) => {
       const rpcData = assertSupabaseOk(
         await sb.rpc('create_product_with_opening_stock_v2', {
@@ -3662,12 +3668,6 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       ) as { product_id?: string } | null;
 
       const createdProductId = rpcData?.product_id;
-      if (createdProductId) {
-        setProducts((prev) =>
-          prev.map((p) => (p.id === prodId ? { ...p, id: createdProductId } : p))
-        );
-      }
-
       if (features.preparations && requestedPrepIds.length > 0 && createdProductId && can('preparations.manage')) {
         assertSupabaseOk(
           await sb.from('product_preparations').insert(
@@ -3680,8 +3680,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           'ربط التجهيزات بالصنف الجديد'
         );
       }
+
+      if (createdProductId) {
+        const persistedProduct: Product = { ...newProduct, id: createdProductId };
+        setProducts((prev) =>
+          prev.some((p) => p.id === createdProductId) ? prev : [persistedProduct, ...prev]
+        );
+      }
     });
-    if (!res.ok) setProducts(prevProducts);
     return res;
   };
 
@@ -4257,7 +4263,13 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const createSaleInvoice = async (data: {
     customerId?: string | null;
     customerName?: string;
-    items: Array<{ productId: string; quantity: number; unitPrice?: number; discount?: number }>;
+    items: Array<{
+      productId: string;
+      preparationId?: string | null;
+      quantity: number;
+      unitPrice?: number;
+      discount?: number;
+    }>;
     overallDiscount?: number;
     paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split';
     paidAmount: number;
@@ -4318,8 +4330,42 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         localStock: prod.currentStock,
       });
 
+      let preparationId: string | null = null;
+      let preparationName: string | null = null;
+      let preparationPrice = 0;
+
+      if (item.preparationId) {
+        if (!features.preparations) {
+          return {
+            ok: false,
+            invoice: null,
+            error: 'التجهيزات غير مفعّلة لنوع نشاط هذا المحل',
+          };
+        }
+        const matchedPrep = preparations.find(
+          (pr) => pr.id === item.preparationId && !pr.deletedAt && pr.isActive
+        );
+        const isLinkedToProduct =
+          Boolean(matchedPrep) &&
+          Array.isArray(prod.preparationIds) &&
+          prod.preparationIds.includes(item.preparationId);
+
+        if (!matchedPrep || !isLinkedToProduct) {
+          return {
+            ok: false,
+            invoice: null,
+            error: `التجهيز المختار غير صالح أو غير مرتبط بالصنف "${prod.name}".`,
+          };
+        }
+
+        preparationId = matchedPrep.id;
+        preparationName = matchedPrep.name;
+        preparationPrice = Number((matchedPrep.priceDelta || 0).toFixed(2));
+      }
+
+      const expectedUnitPrice = Number((Number(prod.salePrice) + preparationPrice).toFixed(2));
       const unitCost = Number((prod.costPrice + prod.extraCost).toFixed(2));
-      const unitPrice = item.unitPrice !== undefined ? Number(item.unitPrice) : prod.salePrice;
+      const unitPrice = item.unitPrice !== undefined ? Number(item.unitPrice) : expectedUnitPrice;
       const discount = Number(item.discount || 0);
 
       // حظر أي بند بسعر صفر أو سالب (مطلقاً)
@@ -4332,7 +4378,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       }
 
       // تقييد تعديل سعر الوحدة أو الخصم بصلاحية pos.apply_discount
-      const priceWasEdited = Math.abs(unitPrice - Number(prod.salePrice)) > 0.009;
+      const priceWasEdited = Math.abs(unitPrice - expectedUnitPrice) > 0.009;
       if ((priceWasEdited || discount > 0) && !can('pos.apply_discount')) {
         return {
           ok: false,
@@ -4350,6 +4396,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         productId: prod.id,
         productName: prod.name,
         barcode: prod.barcode,
+        preparationId,
+        preparationName,
+        preparationPrice,
         quantity: item.quantity,
         returnedQuantity: 0,
         unitCost,
@@ -4656,27 +4705,55 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         invoicePersisted = true;
 
         if (processedItems.length > 0) {
-          assertSupabaseOk(
-            await sb.from('sales_invoice_items').insert(
-              processedItems.map((it) => ({
-                id: it.id,
-                shop_id: sId,
-                invoice_id: invId,
-                product_id: it.productId,
-                product_name: it.productName,
-                barcode: it.barcode || null,
-                quantity: it.quantity,
-                returned_quantity: 0,
-                unit_cost: it.unitCost,
-                unit_price: it.unitPrice,
-                discount: it.discount,
-                line_total: it.lineTotal,
-                line_cost: it.lineCost,
-                line_profit: it.lineProfit,
-              }))
-            ),
-            'حفظ بنود فاتورة البيع'
-          );
+          const itemRowsWithPrep = processedItems.map((it) => ({
+            id: it.id,
+            shop_id: sId,
+            invoice_id: invId,
+            product_id: it.productId,
+            product_name: it.productName,
+            barcode: it.barcode || null,
+            preparation_id: it.preparationId ?? null,
+            preparation_name: it.preparationName ?? null,
+            preparation_price: Number(it.preparationPrice || 0),
+            quantity: it.quantity,
+            returned_quantity: 0,
+            unit_cost: it.unitCost,
+            unit_price: it.unitPrice,
+            discount: it.discount,
+            line_total: it.lineTotal,
+            line_cost: it.lineCost,
+            line_profit: it.lineProfit,
+          }));
+
+          const hasAnyPrep = processedItems.some((it) => Boolean(it.preparationId));
+          let itemsInsertRes = await sb.from('sales_invoice_items').insert(itemRowsWithPrep);
+
+          if (itemsInsertRes.error && itemsInsertRes.error.code === '42703') {
+            if (hasAnyPrep) {
+              throw new Error(
+                'تعذر حفظ التجهيز على الفاتورة لأن تحديث قاعدة البيانات (Migration 0025) لم يُطبَّق بعد. يرجى تشغيله أولاً أو البيع بدون تجهيز.'
+              );
+            }
+            const itemRowsBase = processedItems.map((it) => ({
+              id: it.id,
+              shop_id: sId,
+              invoice_id: invId,
+              product_id: it.productId,
+              product_name: it.productName,
+              barcode: it.barcode || null,
+              quantity: it.quantity,
+              returned_quantity: 0,
+              unit_cost: it.unitCost,
+              unit_price: it.unitPrice,
+              discount: it.discount,
+              line_total: it.lineTotal,
+              line_cost: it.lineCost,
+              line_profit: it.lineProfit,
+            }));
+            itemsInsertRes = await sb.from('sales_invoice_items').insert(itemRowsBase);
+          }
+
+          assertSupabaseOk(itemsInsertRes, 'حفظ بنود فاتورة البيع');
         }
       } catch (err) {
         // تحرير الرقم التسلسلي غير المستخدم إن فشل إدراج الفاتورة حتى لا يُترك فراغ

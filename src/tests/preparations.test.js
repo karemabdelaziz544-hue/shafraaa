@@ -104,7 +104,7 @@ test('4) عنصر القائمة يحمل permission وfeature، وصفحة ال
   assert.ok(mobileSrc.includes('(!item.feature || features[item.feature])'));
 
   const productsSrc = readRepo('src/app/products/page.tsx');
-  assert.ok(productsSrc.includes('features?.preparations && activePreparations.length > 0'));
+  assert.ok(productsSrc.includes('features?.preparations && canManagePreparations && activePreparations.length > 0'));
   assert.ok(productsSrc.includes('التجهيزات المتاحة لهذا الصنف'));
   assert.ok(productsSrc.includes('تحديد الكل'));
   assert.ok(productsSrc.includes('إلغاء الكل'));

@@ -87,7 +87,17 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
             <tbody className="divide-y divide-dashed divide-line/60">
               {invoice.items.map((item, idx) => (
                 <tr key={idx} className="py-1">
-                  <td className="py-1 max-w-[120px] truncate">{item.productName}</td>
+                  <td className="py-1 max-w-[120px]">
+                    <span className="block truncate">{item.productName}</span>
+                    {item.preparationName && (
+                      <span className="block text-[9px] text-ink-muted truncate">
+                        التجهيز: {item.preparationName}
+                        {item.preparationPrice && item.preparationPrice > 0
+                          ? ` (+${item.preparationPrice} ج.م)`
+                          : ''}
+                      </span>
+                    )}
+                  </td>
                   <td className="text-center py-1">{item.quantity}</td>
                   <td className="text-center py-1">{item.unitPrice}</td>
                   <td className="text-left py-1 font-bold">{formatCurrency(item.lineTotal)}</td>
