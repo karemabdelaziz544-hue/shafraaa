@@ -91,10 +91,22 @@ export type {
   ClosingAdjustment,
 } from '@/lib/closing';
 
+import {
+  checkCategoryMoveValidity,
+  getCategoryDeleteBlockReason,
+  getCategoryPath as computeCategoryPath,
+  getCategorySubtreeIds as computeCategorySubtreeIds,
+  hasDuplicateSiblingName,
+  sortCategories,
+  type Category,
+} from '@/lib/categories-tree';
+export type { Category };
+
 export interface Product {
   id: string;
   name: string;
   barcode: string;
+  categoryId: string | null;
   category: string;
   costPrice: number;
   extraCost: number;
@@ -431,6 +443,7 @@ interface ShopContextType {
   refreshFromCloud: () => Promise<boolean>;
   signOut: (reason?: string) => Promise<void>;
   products: Product[];
+  categories: Category[];
   customers: Customer[];
   customerPayments?: Array<{
     id: string;
@@ -475,6 +488,19 @@ interface ShopContextType {
   ) => Promise<ActionResult>;
 
   // Actions
+  addCategory: (input: {
+    name: string;
+    parentId?: string | null;
+    sortOrder?: number;
+  }) => Promise<ActionResult & { category?: Category }>;
+  updateCategory: (
+    id: string,
+    updates: { name?: string; parentId?: string | null; sortOrder?: number }
+  ) => Promise<ActionResult>;
+  deleteCategory: (id: string) => Promise<ActionResult>;
+  getCategoryPath: (id: string | null | undefined) => string;
+  getCategorySubtreeIds: (id: string | null | undefined) => string[];
+
   addProduct: (product: Omit<Product, 'id' | 'createdAt' | 'currentStock'>) => Promise<ActionResult>;
   updateProduct: (id: string, updates: Partial<Product>) => Promise<ActionResult>;
   adjustProductStock: (data: {
@@ -694,12 +720,20 @@ const defaultDrawer: DrawerSession = {
   instapayTotal: 0,
 };
 
+const defaultCategories: Category[] = [
+  { id: 'cat-general', name: 'عام', parentId: null, sortOrder: 10 },
+  { id: 'cat-cables', name: 'كابلات', parentId: null, sortOrder: 20 },
+  { id: 'cat-accessories', name: 'إكسسوارات', parentId: null, sortOrder: 30 },
+  { id: 'cat-keychains', name: 'ميداليات', parentId: null, sortOrder: 40 },
+];
+
 const defaultProducts: Product[] = [
   {
     id: 'prod-1',
     name: 'شاحن سامسونج أصلي 25W سريع',
     barcode: '6221001001',
-    category: 'إلكترونيات',
+    categoryId: 'cat-general',
+    category: 'عام',
     costPrice: 180,
     extraCost: 5,
     salePrice: 260,
@@ -713,7 +747,8 @@ const defaultProducts: Product[] = [
     id: 'prod-2',
     name: 'سماعة بلوتوث لاسلكية Pro',
     barcode: '6221001002',
-    category: 'إلكترونيات',
+    categoryId: 'cat-general',
+    category: 'عام',
     costPrice: 120,
     extraCost: 0,
     salePrice: 195,
@@ -727,6 +762,7 @@ const defaultProducts: Product[] = [
     id: 'prod-3',
     name: 'كابل شحن تايب سي قماش مصفح 1.2M',
     barcode: '6221001003',
+    categoryId: 'cat-cables',
     category: 'كابلات',
     costPrice: 25,
     extraCost: 2,
@@ -741,6 +777,7 @@ const defaultProducts: Product[] = [
     id: 'prod-4',
     name: 'جراب سيليكون شفاف مقاوم للصدمات',
     barcode: '6221001004',
+    categoryId: 'cat-accessories',
     category: 'إكسسوارات',
     costPrice: 15,
     extraCost: 0,
@@ -755,6 +792,7 @@ const defaultProducts: Product[] = [
     id: 'prod-5',
     name: 'ميدالية جلد طبيعي بشعار سيارة (تكلفة غير مسجلة)',
     barcode: '6221001005',
+    categoryId: 'cat-keychains',
     category: 'ميداليات',
     costPrice: 0,
     extraCost: 0,
@@ -1560,6 +1598,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   );
 
   const [products, setProducts] = useState<Product[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [customerPayments, setCustomerPayments] = useState<
     Array<{
@@ -1614,6 +1653,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setCloudError(null);
     setSyncError(null);
     setProducts([]);
+    setCategories([]);
     setCustomers([]);
     setSuppliers([]);
     setSupplierPayments([]);
@@ -1689,6 +1729,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setUserEmail(email || null);
       setCloudError(null);
       setProducts(p.products);
+      setCategories(p.categories || []);
       setCustomers(p.customers);
       setCustomerPayments(p.customerPayments || []);
       setSuppliers(p.suppliers);
@@ -2030,6 +2071,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         if (stored) {
           const parsed = JSON.parse(stored);
           setProducts(parsed.products || defaultProducts);
+          setCategories(parsed.categories || defaultCategories);
           setCustomers(parsed.customers || defaultCustomers);
           setSuppliers(parsed.suppliers || defaultSuppliers);
           setSupplierPayments(parsed.supplierPayments || defaultSupplierPayments);
@@ -2056,6 +2098,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           setClosingAdjustments(parsed.closingAdjustments || []);
         } else {
           setProducts(defaultProducts);
+          setCategories(defaultCategories);
           setCustomers(defaultCustomers);
           setSuppliers(defaultSuppliers);
           setSupplierPayments(defaultSupplierPayments);
@@ -2191,6 +2234,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     try {
       const stateToSave = {
         products,
+        categories,
         customers,
         suppliers,
         supplierPayments,
@@ -2224,6 +2268,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     isLoaded,
     supabase,
     products,
+    categories,
     customers,
     suppliers,
     supplierPayments,
@@ -2820,12 +2865,274 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
+  // 0. شجرة أقسام المنتجات
+  const getCategoryPath = useCallback(
+    (id: string | null | undefined) => computeCategoryPath(categories, id),
+    [categories]
+  );
+
+  const getCategorySubtreeIds = useCallback(
+    (id: string | null | undefined) => computeCategorySubtreeIds(categories, id),
+    [categories]
+  );
+
+  const addCategory = async (input: {
+    name: string;
+    parentId?: string | null;
+    sortOrder?: number;
+  }): Promise<ActionResult & { category?: Category }> => {
+    const denied = denyIfUnauthorized('categories.manage');
+    if (denied) return denied;
+
+    const cleanName = (input.name || '').trim();
+    if (!cleanName) {
+      const msg = 'يجب إدخال اسم القسم.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const parentId = input.parentId || null;
+    if (parentId) {
+      const parentExists = categories.some((c) => c.id === parentId);
+      if (!parentExists) {
+        const msg = 'القسم الأب غير موجود.';
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+      const depthCheck = checkCategoryMoveValidity(categories, '__new__', parentId);
+      if (!depthCheck.valid) {
+        const msg = depthCheck.reason || 'تعذر إضافة القسم الفرعي.';
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+
+    if (hasDuplicateSiblingName(categories, cleanName, parentId)) {
+      const msg = `يوجد قسم بنفس الاسم "${cleanName}" تحت نفس القسم الأب بالفعل.`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const siblingOrders = categories
+      .filter((c) => (c.parentId || null) === parentId)
+      .map((c) => c.sortOrder ?? 100);
+    const nextOrder =
+      input.sortOrder !== undefined
+        ? Number(input.sortOrder)
+        : siblingOrders.length > 0
+          ? Math.max(...siblingOrders) + 10
+          : 100;
+
+    const newCategory: Category = {
+      id: generateUuid(),
+      name: cleanName,
+      parentId,
+      sortOrder: nextOrder,
+    };
+
+    if (!supabase) {
+      setCategories((prev) => sortCategories([...prev, newCategory]));
+      pushLocalAudit('CREATE', 'categories', `إضافة قسم جديد: ${cleanName}`);
+      successToast(`تم إضافة القسم "${cleanName}" بنجاح`);
+      return { ok: true, category: newCategory };
+    }
+
+    const prevCategories = categories;
+    setCategories((prev) => sortCategories([...prev, newCategory]));
+
+    const res = await runSupabaseWrite('إضافة قسم', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb.from('categories').insert({
+          id: newCategory.id,
+          shop_id: sId,
+          name: newCategory.name,
+          parent_id: newCategory.parentId,
+          sort_order: newCategory.sortOrder,
+        }),
+        'إضافة القسم'
+      );
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'CREATE',
+        'categories',
+        `إضافة قسم جديد: ${newCategory.name}`,
+        newCategory.id
+      );
+    });
+
+    if (!res.ok) {
+      setCategories(prevCategories);
+      return res;
+    }
+    return { ok: true, category: newCategory };
+  };
+
+  const updateCategory = async (
+    id: string,
+    updates: { name?: string; parentId?: string | null; sortOrder?: number }
+  ): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('categories.manage');
+    if (denied) return denied;
+
+    const current = categories.find((c) => c.id === id);
+    if (!current) {
+      const msg = 'القسم غير موجود.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const nextName = updates.name !== undefined ? updates.name.trim() : current.name;
+    if (!nextName) {
+      const msg = 'يجب إدخال اسم القسم.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const nextParentId = updates.parentId !== undefined ? updates.parentId || null : current.parentId;
+    const nextSortOrder =
+      updates.sortOrder !== undefined ? Number(updates.sortOrder) : current.sortOrder;
+
+    if (updates.parentId !== undefined) {
+      const moveCheck = checkCategoryMoveValidity(categories, id, nextParentId);
+      if (!moveCheck.valid) {
+        const msg = moveCheck.reason || 'لا يمكن نقل القسم إلى هذا الموقع.';
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+    }
+
+    if (hasDuplicateSiblingName(categories, nextName, nextParentId, id)) {
+      const msg = `يوجد قسم بنفس الاسم "${nextName}" تحت نفس القسم الأب بالفعل.`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const prevCategories = categories;
+    const prevProducts = products;
+    const renamed = nextName !== current.name;
+
+    setCategories((prev) =>
+      sortCategories(
+        prev.map((c) =>
+          c.id === id
+            ? { ...c, name: nextName, parentId: nextParentId, sortOrder: nextSortOrder }
+            : c
+        )
+      )
+    );
+    if (renamed) {
+      setProducts((prev) =>
+        prev.map((p) => (p.categoryId === id ? { ...p, category: nextName } : p))
+      );
+    }
+
+    if (!supabase) {
+      pushLocalAudit('UPDATE', 'categories', `تعديل قسم: ${current.name} ← ${nextName}`);
+      successToast('تم حفظ تعديل القسم بنجاح');
+      return { ok: true };
+    }
+
+    const res = await runSupabaseWrite('تعديل قسم', async (sb, sId, uId) => {
+      const dbUpdates: Record<string, any> = {};
+      if (updates.name !== undefined) dbUpdates.name = nextName;
+      if (updates.parentId !== undefined) dbUpdates.parent_id = nextParentId;
+      if (updates.sortOrder !== undefined) dbUpdates.sort_order = nextSortOrder;
+
+      assertSupabaseOk(
+        await sb.from('categories').update(dbUpdates).eq('id', id).eq('shop_id', sId),
+        'تعديل القسم'
+      );
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'UPDATE',
+        'categories',
+        `تعديل قسم "${current.name}"${renamed ? ` إلى "${nextName}"` : ''}`,
+        id
+      );
+    });
+
+    if (!res.ok) {
+      setCategories(prevCategories);
+      if (renamed) setProducts(prevProducts);
+    }
+    return res;
+  };
+
+  const deleteCategory = async (id: string): Promise<ActionResult> => {
+    const denied = denyIfUnauthorized('categories.manage');
+    if (denied) return denied;
+
+    const current = categories.find((c) => c.id === id);
+    if (!current) {
+      const msg = 'القسم غير موجود.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const guard = getCategoryDeleteBlockReason(
+      categories,
+      products.filter((p) => !p.deletedAt),
+      id
+    );
+    if (!guard.canDelete) {
+      const msg = guard.message || 'لا يمكن حذف هذا القسم حالياً.';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const prevCategories = categories;
+    setCategories((prev) => prev.filter((c) => c.id !== id));
+
+    if (!supabase) {
+      pushLocalAudit('DELETE', 'categories', `حذف قسم: ${current.name}`);
+      successToast(`تم حذف القسم "${current.name}" بنجاح`);
+      return { ok: true };
+    }
+
+    const res = await runSupabaseWrite('حذف قسم', async (sb, sId, uId) => {
+      assertSupabaseOk(
+        await sb
+          .from('categories')
+          .update({ deleted_at: new Date().toISOString() })
+          .eq('id', id)
+          .eq('shop_id', sId),
+        'حذف القسم'
+      );
+      await insertAuditRow(
+        sb,
+        sId,
+        uId,
+        'DELETE',
+        'categories',
+        `حذف قسم (Soft Delete): ${current.name}`,
+        id
+      );
+    });
+
+    if (!res.ok) setCategories(prevCategories);
+    return res;
+  };
+
   // 1. المنتجات
   const addProduct = async (
     data: Omit<Product, 'id' | 'createdAt' | 'currentStock'>
   ): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('products.create');
     if (denied) return denied;
+
+    const cleanCategoryId = (data.categoryId || '').trim();
+    if (!cleanCategoryId) {
+      const msg = 'يجب اختيار قسم للصنف';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+
+    const matchedCategory = categories.find((c) => c.id === cleanCategoryId);
+    const resolvedCategoryName = matchedCategory?.name || data.category || 'عام';
 
     const cleanBarcode = (data.barcode || '').trim();
     if (cleanBarcode) {
@@ -2849,6 +3156,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const unitCost = Number(((data.costPrice || 0) + (data.extraCost || 0)).toFixed(2));
     const newProduct: Product = {
       ...data,
+      categoryId: cleanCategoryId,
+      category: resolvedCategoryName,
       barcode: cleanBarcode,
       id: prodId,
       openingStock: openingQty,
@@ -2882,10 +3191,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
     const res = await runSupabaseWrite('إضافة منتج', async (sb) => {
       assertSupabaseOk(
-        await sb.rpc('create_product_with_opening_stock', {
+        await sb.rpc('create_product_with_opening_stock_v2', {
           p_name: newProduct.name,
           p_barcode: cleanBarcode || null,
-          p_category_name: newProduct.category || 'عام',
+          p_category_id: cleanCategoryId,
           p_cost_price: newProduct.costPrice,
           p_extra_cost: newProduct.extraCost,
           p_sale_price: newProduct.salePrice,
@@ -3010,7 +3319,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       }
     }
     // منع تمرير currentStock عند تعديل بيانات/سعر الصنف حتى لا يمسح خصومات البيع أو الأونلاين بالخطأ
-    const { currentStock: _omitCurrentStock, ...safeUpdates } = updates;
+    const { currentStock: _omitCurrentStock, ...rawUpdates } = updates;
+    const safeUpdates: Partial<Product> = { ...rawUpdates };
+    if (safeUpdates.categoryId) {
+      const cat = categories.find((c) => c.id === safeUpdates.categoryId);
+      if (cat && safeUpdates.category === undefined) {
+        safeUpdates.category = cat.name;
+      }
+    }
     if (!supabase) {
       setProducts((prev) => prev.map((p) => (p.id === id ? { ...p, ...safeUpdates } : p)));
       pushLocalAudit('UPDATE', 'products', `تعديل بيانات المنتج معرف: ${id}`);
@@ -3025,7 +3341,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       const dbUpdates: Record<string, any> = { updated_at: new Date().toISOString() };
       if (safeUpdates.name !== undefined) dbUpdates.name = safeUpdates.name;
       if (safeUpdates.barcode !== undefined) dbUpdates.barcode = safeUpdates.barcode;
-      if (safeUpdates.category !== undefined) dbUpdates.category_name = safeUpdates.category;
+      if (safeUpdates.categoryId) {
+        dbUpdates.category_id = safeUpdates.categoryId;
+      } else if (safeUpdates.category !== undefined) {
+        dbUpdates.category_name = safeUpdates.category;
+      }
       if (safeUpdates.costPrice !== undefined) dbUpdates.cost_price = safeUpdates.costPrice;
       if (safeUpdates.extraCost !== undefined) dbUpdates.extra_cost = safeUpdates.extraCost;
       if (safeUpdates.salePrice !== undefined) dbUpdates.sale_price = safeUpdates.salePrice;
@@ -4164,6 +4484,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           id: newProdId,
           name: prodName,
           barcode,
+          categoryId: null,
           category: 'عام',
           costPrice: item.unitCost,
           extraCost: 0,
@@ -6228,6 +6549,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             id: generateUuid(),
             name: item.name,
             barcode: item.barcode || '',
+            categoryId: null,
             category: 'عام',
             costPrice: item.costPrice || 0,
             extraCost: 0,
@@ -7737,6 +8059,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       shopTimezone,
       ownerName,
       products: sanitizeExportDataByPermission(products, canSeeCostProfit),
+      categories,
       customers,
       suppliers,
       supplierPayments,
@@ -7769,6 +8092,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     try {
       const parsed = JSON.parse(json);
       if (parsed.products) setProducts(parsed.products);
+      if (parsed.categories) setCategories(parsed.categories);
       if (parsed.customers) setCustomers(parsed.customers);
       if (parsed.suppliers) setSuppliers(parsed.suppliers);
       if (parsed.supplierPayments) setSupplierPayments(parsed.supplierPayments);
@@ -7796,6 +8120,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const resetToSampleData = () => {
     if (supabase) return;
     setProducts(defaultProducts);
+    setCategories(defaultCategories);
     setCustomers(defaultCustomers);
     setSuppliers(defaultSuppliers);
     setSupplierPayments(defaultSupplierPayments);
@@ -7848,6 +8173,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         refreshFromCloud,
         signOut,
         products: products.filter((p) => !p.deletedAt),
+        categories,
         customers: customers.filter((c) => !c.deletedAt),
         customerPayments,
         suppliers: suppliers.filter((s) => !s.deletedAt),
@@ -7878,6 +8204,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         closingAdjustments,
         updateOnlineOrderStatus,
         updateOnlineOrderShippingCompany,
+        addCategory,
+        updateCategory,
+        deleteCategory,
+        getCategoryPath,
+        getCategorySubtreeIds,
         addProduct,
         updateProduct,
         adjustProductStock,

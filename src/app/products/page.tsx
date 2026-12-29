@@ -229,18 +229,19 @@ function ProductsContent() {
     try {
       const res = editingProduct
         ? await updateProduct(editingProduct.id, {
-            name: formData.name.trim(),
-            barcode: trimmedBarcode,
-            category: formData.category.trim() || 'عام',
-            costPrice: costCheck.value,
-            extraCost: extraCheck.value,
-            salePrice: saleCheck.value,
-            minStockAlert: alertCheck.value,
-            unit: formData.unit.trim() || 'قطعة',
-          })
+          name: formData.name.trim(),
+          barcode: trimmedBarcode,
+          category: formData.category.trim() || 'عام',
+          costPrice: costCheck.value,
+          extraCost: extraCheck.value,
+          salePrice: saleCheck.value,
+          minStockAlert: alertCheck.value,
+          unit: formData.unit.trim() || 'قطعة',
+        })
         : await addProduct({
             name: formData.name.trim(),
             barcode: trimmedBarcode,
+            categoryId: null,
             category: formData.category.trim() || 'عام',
             costPrice: costCheck.value,
             extraCost: extraCheck.value,
@@ -571,11 +572,10 @@ function ProductsContent() {
       {productActionMsg && (
         <div
           role={productActionMsg.ok ? 'status' : 'alert'}
-          className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
-            productActionMsg.ok
-              ? 'bg-success-bg border-success-border text-success'
-              : 'bg-danger-bg border-danger-border text-danger-text'
-          }`}
+          className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${productActionMsg.ok
+            ? 'bg-success-bg border-success-border text-success'
+            : 'bg-danger-bg border-danger-border text-danger-text'
+            }`}
         >
           <span>{productActionMsg.text}</span>
           <button

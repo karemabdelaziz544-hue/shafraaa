@@ -21,6 +21,8 @@ export type PermissionKey =
   | 'products.create'
   | 'products.edit'
   | 'products.delete'
+  | 'categories.view'
+  | 'categories.manage'
   | 'customers.view'
   | 'customers.create'
   | 'customers.edit'
@@ -85,6 +87,8 @@ export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
   { key: 'products.create', label: 'إضافة منتج جديد', group: 'المنتجات والباركود', description: 'إنشاء أصناف جديدة وتوليد باركود' },
   { key: 'products.edit', label: 'تعديل المنتجات والأسعار', group: 'المنتجات والباركود', description: 'تعديل بيانات أو أسعار المنتجات وطباعة الملصقات' },
   { key: 'products.delete', label: 'حذف المنتجات', group: 'المنتجات والباركود', description: 'حذف أصناف من الكتالوج' },
+  { key: 'categories.view', label: 'عرض الأقسام والأصناف', group: 'المنتجات والباركود', description: 'الدخول لشجرة الأقسام واستعراض الأصناف المرتبطة بكل قسم' },
+  { key: 'categories.manage', label: 'إدارة شجرة الأقسام', group: 'المنتجات والباركود', description: 'إضافة وتعديل ونقل وترتيب وحذف الأقسام الرئيسية والفرعية' },
 
   // العملاء
   { key: 'customers.view', label: 'عرض العملاء وكشف الحساب', group: 'العملاء والديون', description: 'عرض قائمة العملاء وأرصدتهم وفواتيرهم' },
@@ -226,6 +230,7 @@ export const ROUTE_PERMISSION_MAP: Array<{ prefix: string; exact?: boolean; perm
   { prefix: '/pos', exact: true, permission: 'pos.view' },
   { prefix: '/sales', exact: true, permission: 'sales.view' },
   { prefix: '/products', permission: 'products.view' },
+  { prefix: '/categories', permission: 'categories.view' },
   { prefix: '/customers', permission: 'customers.view' },
   { prefix: '/suppliers', permission: 'suppliers.view' },
   { prefix: '/inventory/damaged', permission: 'inventory.view' },

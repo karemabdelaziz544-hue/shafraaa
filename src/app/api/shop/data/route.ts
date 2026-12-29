@@ -38,8 +38,8 @@ export async function GET(request: Request) {
 
   if (scope === 'products') {
     const cols = canSeeCostProfit
-      ? 'id, name, barcode, category_name, cost_price, extra_cost, sale_price, opening_stock, current_stock, min_stock_alert, unit, created_at'
-      : 'id, name, barcode, category_name, sale_price, current_stock, min_stock_alert, unit, created_at';
+      ? 'id, name, barcode, category_id, category_name, cost_price, extra_cost, sale_price, opening_stock, current_stock, min_stock_alert, unit, created_at'
+      : 'id, name, barcode, category_id, category_name, sale_price, current_stock, min_stock_alert, unit, created_at';
 
     const { data, error } = await supabase
       .from('products')

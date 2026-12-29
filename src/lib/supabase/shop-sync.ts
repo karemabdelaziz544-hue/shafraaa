@@ -18,6 +18,7 @@ import type {
 import { normalizeMovementType, type StockMovement } from '@/lib/stock-ledger';
 import type { Employee, EmployeeTransaction } from '@/lib/payroll';
 import type { ShopOwner } from '@/lib/owners';
+import type { Category } from '@/lib/categories-tree';
 import {
   DEFAULT_EXPENSE_CATEGORIES,
   type ExpenseCategory,
@@ -103,6 +104,7 @@ export interface LoadedShopPayload {
   permissions: Record<PermissionKey, boolean>;
   sessionTimeoutMinutes: number;
   products: Product[];
+  categories: Category[];
   customers: Customer[];
   customerPayments?: Array<{
     id: string;
@@ -317,9 +319,13 @@ export async function loadShopDataFromSupabase(
     Boolean(permissions['drawer.view']) ||
     Boolean(permissions['expenses.view']);
 
+  const canReadCategories = Boolean(
+    permissions['products.view'] || permissions['categories.view']
+  );
+
   const productSelectCols = canSeeCostProfit
     ? '*'
-    : 'id, shop_id, name, barcode, category_name, sale_price, opening_stock, current_stock, min_stock_alert, unit, created_at, deleted_at';
+    : 'id, shop_id, name, barcode, category_id, category_name, sale_price, opening_stock, current_stock, min_stock_alert, unit, created_at, deleted_at';
 
   const salesSelectCols = canSeeCostProfit
     ? '*, sales_invoice_items(*)'
@@ -354,6 +360,7 @@ export async function loadShopDataFromSupabase(
     salaryRunsRes,
     shopOwnersRes,
     customerPaymentsRes,
+    categoriesRes,
   ] = await Promise.all([
     canReadProducts
       ? supabase
@@ -568,6 +575,35 @@ export async function loadShopDataFromSupabase(
         .order('created_at', { ascending: false })
         .limit(1000)
       : Promise.resolve(okEmpty),
+    canReadCategories
+      ? (async () => {
+        const primary = await supabase
+          .from('categories')
+          .select('id, name, parent_id, sort_order')
+          .eq('shop_id', shopId)
+          .is('deleted_at', null)
+          .order('sort_order', { ascending: true })
+          .order('name', { ascending: true });
+        if (primary.error && primary.error.code === '42703') {
+          const fallback = await supabase
+            .from('categories')
+            .select('id, name')
+            .eq('shop_id', shopId)
+            .is('deleted_at', null)
+            .order('name', { ascending: true });
+          return {
+            data: (fallback.data || []).map((c: any) => ({
+              id: c.id,
+              name: c.name,
+              parent_id: null,
+              sort_order: 100,
+            })),
+            error: fallback.error,
+          };
+        }
+        return primary;
+      })()
+      : Promise.resolve(okEmpty),
   ]);
 
   const isMissingTableErr = (err: any) =>
@@ -588,6 +624,7 @@ export async function loadShopDataFromSupabase(
 
   const tableErrors = [
     { name: 'products', err: productsRes.error },
+    { name: 'categories', err: categoriesRes.error },
     { name: 'customers', err: customersRes.error },
     { name: 'suppliers', err: suppliersRes.error },
     { name: 'supplier_payments', err: supPayRes.error },
@@ -642,6 +679,7 @@ export async function loadShopDataFromSupabase(
         id: p.id,
         name: p.name,
         barcode: p.barcode || '',
+        categoryId: p.category_id ?? null,
         category: p.category_name || 'عام',
         costPrice: canSeeCostProfit ? Number(p.cost_price || 0) : 0,
         extraCost: canSeeCostProfit ? Number(p.extra_cost || 0) : 0,
@@ -1161,6 +1199,13 @@ export async function loadShopDataFromSupabase(
     createdAt: a.created_at,
   }));
 
+  const categories: Category[] = (categoriesRes.data || []).map((c: any) => ({
+    id: c.id,
+    name: c.name,
+    parentId: c.parent_id ?? null,
+    sortOrder: Number.isFinite(Number(c.sort_order)) ? Number(c.sort_order) : 100,
+  }));
+
   return {
     payload: {
       shopId,
@@ -1174,6 +1219,7 @@ export async function loadShopDataFromSupabase(
       permissions,
       sessionTimeoutMinutes,
       products,
+      categories,
       customers,
       customerPayments: (customerPaymentsRes.data || []).map((cp: any) => ({
         id: cp.id,
