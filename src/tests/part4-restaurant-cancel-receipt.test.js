@@ -391,6 +391,74 @@ test('3) قالب الإيصال يحذف المسؤول وسياسة 14 يوم 
   assert.strictEqual(headerParagraphs.length, 2, 'الترويسة تحتوي التاريخ ورقم الفاتورة فقط عند خلو العنوان');
 });
 
+test('3b) الإيصال يعرض بيانات التوصيل عند وجود طلب دليفري دون ملاحظة المطبخ أو وقت التسليم', () => {
+  const sampleInvoice = {
+    id: 'inv-del-print-1',
+    invoiceNumber: 'INV-2026-00099',
+    createdAt: '2026-12-29T12:00:00Z',
+    customerName: 'محمود',
+    paymentMethod: 'pending',
+    subtotal: 200,
+    discount: 0,
+    totalAmount: 200,
+    paidAmount: 0,
+    remainingAmount: 200,
+    items: [
+      {
+        id: 'i1',
+        productName: 'سمك بوري',
+        preparationName: 'مشوي',
+        preparationPrice: 0,
+        quantity: 1,
+        unitPrice: 200,
+        lineTotal: 200,
+      },
+    ],
+  };
+
+  const hWith = createReactHarness();
+  const mWith = loadTsModule(
+    'components/invoice-print-view.tsx',
+    createCommonMocks(hWith.ReactMock, {
+      shopName: 'السطوحي',
+      shopAddress: 'دمياط الجديدة',
+      deliveryOrders: [
+        {
+          invoiceId: sampleInvoice.id,
+          customerName: 'محمود',
+          customerPhone: '01099998888',
+          customerAddress: 'دمياط الجديدة، شارع 12',
+          notes: 'رن الجرس مرتين',
+          kitchenNote: 'بدون بصل',
+          promisedTime: '19:30',
+        },
+      ],
+    })
+  );
+  const tWith = getText(hWith.render(mWith.InvoicePrintView, { invoice: sampleInvoice, onClose: () => {} }));
+  assert.ok(tWith.includes('بيانات التوصيل'));
+  assert.ok(tWith.includes('محمود'));
+  assert.ok(tWith.includes('01099998888'));
+  assert.ok(tWith.includes('دمياط الجديدة، شارع 12'));
+  assert.ok(tWith.includes('رن الجرس مرتين'));
+  assert.ok(!tWith.includes('بدون بصل'), 'لا يجب طباعة ملاحظة المطبخ على إيصال العميل');
+  assert.ok(!tWith.includes('7:30 م'), 'لا يجب طباعة وقت التسليم الموعود على إيصال العميل');
+
+  const hWithout = createReactHarness();
+  const mWithout = loadTsModule(
+    'components/invoice-print-view.tsx',
+    createCommonMocks(hWithout.ReactMock, {
+      shopName: 'السطوحي',
+      shopAddress: 'دمياط الجديدة',
+      deliveryOrders: [],
+    })
+  );
+  const tWithout = getText(
+    hWithout.render(mWithout.InvoicePrintView, { invoice: sampleInvoice, onClose: () => {} })
+  );
+  assert.ok(!tWithout.includes('بيانات التوصيل'));
+});
+
 test('4) نقطة البيع تفتح نافذة تأكيد قبل حفظ الفاتورة والرجوع يبقي السلة سليمة', async () => {
   const createdPayloads = [];
   const harness = createReactHarness();

@@ -48,6 +48,7 @@ import {
 import {
   validateDeliveryOrderInput,
   validateDeliveryTransition,
+  validateDeliveryTime,
   validateKitchenNote,
   type DeliveryOrder,
   type DeliveryOrderEvent,
@@ -662,6 +663,7 @@ interface ShopContextType {
     address: string;
     notes?: string;
     kitchenNote?: string;
+    promisedTime?: string;
     paymentMode: DeliveryPaymentMode;
     driverName?: string;
   }) => Promise<ActionResult & { deliveryId?: string }>;
@@ -5662,6 +5664,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     address: string;
     notes?: string;
     kitchenNote?: string;
+    promisedTime?: string;
     paymentMode: DeliveryPaymentMode;
     driverName?: string;
   }): Promise<ActionResult & { deliveryId?: string }> => {
@@ -5684,6 +5687,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const kitchen = validateKitchenNote(input.kitchenNote);
     if (!kitchen.ok) {
       return { ok: false, error: kitchen.error || 'ملاحظة المطبخ يجب ألا تتجاوز 300 حرف.' };
+    }
+
+    const promised = validateDeliveryTime(input.promisedTime);
+    if (!promised.ok) {
+      return { ok: false, error: promised.error || 'يرجى إدخال وقت تسليم صحيح بصيغة الساعة:الدقيقة.' };
     }
 
     // فحص مسبق اختياري للتكرار فقط إذا كان الطلب موجوداً في الذاكرة المحلية (لا يحجب عند غياب السجل)
@@ -5715,6 +5723,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         customerAddress: norm.address,
         notes,
         kitchenNote: kitchen.value,
+        promisedTime: promised.value,
         driverName,
         paymentMode: norm.paymentMode,
         status: 'received',
@@ -5759,6 +5768,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           p_payment_mode: norm.paymentMode,
           p_driver_name: driverName || null,
           p_kitchen_note: kitchen.value || null,
+          p_promised_time: promised.value || null,
         });
         if (rpcRes.error) {
           const code = rpcRes.error.code || '';
@@ -5769,7 +5779,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             /create_delivery_order|could not find the function/i.test(rawMsg)
           ) {
             throw new Error(
-              'تعذر إنشاء طلب الدليفري لأن تحديث قاعدة البيانات (Migrations 0028/0031) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+              'تعذر إنشاء طلب الدليفري لأن تحديث قاعدة البيانات (Migrations 0028/0031/0032) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
             );
           }
         }

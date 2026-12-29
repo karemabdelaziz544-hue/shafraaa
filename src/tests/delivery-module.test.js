@@ -1037,7 +1037,7 @@ test('Kitchen Note (G3/G4/G5): التحقق من validateKitchenNote وتخزي�
   assert.ok(cdoBody.includes('kitchenNote: kitchen.value'));
   assert.ok(cdoBody.includes('p_kitchen_note: kitchen.value || null'));
   assert.ok(cdoBody.includes('note: notes || null'), 'يجب إبقاء note الخاص بـ delivery_order_events على notes فقط');
-  assert.ok(cdoBody.includes('Migrations 0028/0031'));
+  assert.ok(cdoBody.includes('Migrations 0028/0031/0032'));
 
   // فحص shop-sync.ts
   const syncSrc = readRepo('src/lib/supabase/shop-sync.ts');
@@ -1113,4 +1113,203 @@ test('Kitchen Note (G3/G4/G5): التحقق من validateKitchenNote وتخزي�
   await findAll(posTree, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0].props.onClick();
   assert.strictEqual(createdDeliveries.length, 1);
   assert.strictEqual(createdDeliveries[0].kitchenNote, 'سنجاري بدون بصل');
+});
+
+test('Promised Time (I1/I2/I3/I4): Migration 0032، validateDeliveryTime، formatDeliveryTime12h، المتجر، الكارد، والكاشير', async () => {
+  const mig32 = readRepo('supabase/migrations/20261229_000032_delivery_promised_time.sql');
+  const codeOnly = mig32
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('--'))
+    .join('\n');
+
+  assert.ok(mig32.includes('Run 0031 first, then 0032'));
+  assert.ok(mig32.includes('ADD COLUMN IF NOT EXISTS promised_time TIME;'));
+  assert.ok(
+    mig32.includes(
+      'DROP FUNCTION IF EXISTS public.create_delivery_order(UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT);'
+    )
+  );
+  assert.ok(mig32.includes('p_promised_time TIME DEFAULT NULL'));
+  assert.ok(
+    mig32.includes(
+      'REVOKE ALL ON FUNCTION public.create_delivery_order(UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIME) FROM PUBLIC, anon;'
+    )
+  );
+  assert.ok(
+    mig32.includes(
+      'GRANT EXECUTE ON FUNCTION public.create_delivery_order(UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TIME) TO authenticated, service_role;'
+    )
+  );
+  assert.ok(!/ALTER\s+TABLE\s+public\.sales_invoices/i.test(codeOnly));
+  assert.ok(!/\bpaid_amount\b/i.test(codeOnly));
+  assert.ok(!/\bseed_shop_rbac\b/i.test(codeOnly));
+  assert.ok(!/\bdelivery_invoice_view\b/i.test(codeOnly));
+
+  // 0031 يحتفظ بتوقيع 9 معاملات ولا يحتوي promised_time؛ و0028-0030 لا يحتويان أياً من العمودين
+  const mig31 = readRepo('supabase/migrations/20261229_000031_delivery_kitchen_note.sql');
+  assert.ok(
+    mig31.includes(
+      'GRANT EXECUTE ON FUNCTION public.create_delivery_order(UUID, UUID, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT, TEXT) TO authenticated, service_role;'
+    )
+  );
+  assert.ok(!mig31.includes('promised_time'));
+  for (const prev of [
+    'supabase/migrations/20261229_000028_delivery_module.sql',
+    'supabase/migrations/20261229_000029_pending_payment_method.sql',
+    'supabase/migrations/20261229_000030_invoice_payments.sql',
+  ]) {
+    const src = readRepo(prev);
+    assert.ok(!src.includes('kitchen_note'), `${prev} لا يجب أن يحتوي kitchen_note`);
+    assert.ok(!src.includes('promised_time'), `${prev} لا يجب أن يحتوي promised_time`);
+  }
+
+  // validateDeliveryTime و formatDeliveryTime12h
+  const delivery = loadTsModule('lib/delivery.ts');
+  assert.deepStrictEqual(delivery.validateDeliveryTime('19:30'), { ok: true, value: '19:30' });
+  assert.deepStrictEqual(delivery.validateDeliveryTime(''), { ok: true, value: '' });
+  assert.deepStrictEqual(delivery.validateDeliveryTime(null), { ok: true, value: '' });
+  for (const bad of ['7:30', '24:00', '19:60']) {
+    const r = delivery.validateDeliveryTime(bad);
+    assert.strictEqual(r.ok, false, `يجب رفض ${bad}`);
+    assert.strictEqual(r.error, 'يرجى إدخال وقت تسليم صحيح بصيغة الساعة:الدقيقة.');
+  }
+  assert.strictEqual(delivery.formatDeliveryTime12h('19:30'), '7:30 م');
+  assert.strictEqual(delivery.formatDeliveryTime12h('00:05'), '12:05 ص');
+  assert.strictEqual(delivery.formatDeliveryTime12h('12:00'), '12:00 م');
+  assert.strictEqual(delivery.formatDeliveryTime12h('13:05'), '1:05 م');
+  assert.strictEqual(delivery.formatDeliveryTime12h(''), '');
+  assert.strictEqual(delivery.formatDeliveryTime12h('invalid'), '');
+
+  // المتجر و shop-sync.ts
+  const storeSrc = readRepo('src/lib/store/shop-store.tsx');
+  const cdoStart = storeSrc.indexOf('const createDeliveryOrder = async (');
+  const cdoEnd = storeSrc.indexOf('const updateDeliveryStatus = async (', cdoStart);
+  const cdoBody = storeSrc.slice(cdoStart, cdoEnd);
+  const vtIdx = cdoBody.indexOf('validateDeliveryTime(input.promisedTime)');
+  const rpcIdx = cdoBody.indexOf("sb.rpc('create_delivery_order'");
+  assert.ok(vtIdx > -1 && rpcIdx > vtIdx, 'يجب التحقق من وقت التسليم قبل استدعاء RPC');
+  assert.ok(cdoBody.includes('promisedTime: promised.value'));
+  assert.ok(cdoBody.includes('p_promised_time: promised.value || null'));
+  assert.ok(
+    readRepo('src/lib/supabase/shop-sync.ts').includes(
+      "promisedTime: typeof d.promised_time === 'string' ? d.promised_time.slice(0, 5) : '',"
+    )
+  );
+
+  // بطاقة الدليفري: وقت فقط / الاثنان معاً / بدون أي منهما
+  const renderCard = (overrides) => {
+    const h = createReactHarness();
+    const m = loadTsModule(
+      'app/delivery/page.tsx',
+      createCommonMocks(h.ReactMock, {
+        deliveryOrders: [
+          {
+            id: 'del-t1',
+            invoiceId: 'inv-t1',
+            customerId: 'cust-1',
+            customerName: 'محمود',
+            customerPhone: '01099998888',
+            customerAddress: 'شارع النيل 5',
+            notes: '',
+            kitchenNote: '',
+            promisedTime: '',
+            driverName: '',
+            paymentMode: 'on_delivery',
+            status: 'received',
+            receivedAt: new Date().toISOString(),
+            createdAt: new Date().toISOString(),
+            ...overrides,
+          },
+        ],
+        salesInvoices: [{ id: 'inv-t1', invoiceNumber: 'INV-T1', totalAmount: 100, remainingAmount: 100, status: 'completed', items: [] }],
+        features: { preparations: true, returns: false, delivery: true },
+        updateDeliveryStatus: async () => ({ ok: true }),
+        collectInvoicePayment: async () => ({ ok: true }),
+        can: (k) => k === 'delivery.view',
+        isInitialLoading: false,
+      })
+    );
+    return h.render(m.default);
+  };
+
+  const timeOnlyTree = renderCard({ promisedTime: '19:30' });
+  const timeOnlyText = getText(timeOnlyTree);
+  assert.ok(timeOnlyText.includes('التسليم الساعة 7:30 م'));
+  assert.ok(!timeOnlyText.includes('ملاحظة للمطبخ'), 'لا يجب ظهور عنوان ملاحظة للمطبخ بدون ملاحظة');
+
+  const bothText = getText(renderCard({ kitchenNote: 'بدون بصل', promisedTime: '19:30' }));
+  assert.ok(bothText.includes('ملاحظة للمطبخ'));
+  assert.ok(bothText.includes('بدون بصل'));
+  assert.ok(bothText.includes('التسليم الساعة 7:30 م'));
+
+  const noneTree = renderCard({});
+  assert.strictEqual(findAll(noneTree, (el) => el.props && el.props.role === 'note').length, 0);
+
+  // الكاشير يحتوي input[type=time] ويمرر promisedTime
+  const created = [];
+  const hPos = createReactHarness();
+  const posMod = loadTsModule(
+    'app/sales/new/page.tsx',
+    createCommonMocks(hPos.ReactMock, {
+      products: [
+        {
+          id: 'p1',
+          name: 'سمك بلطي',
+          barcode: '123',
+          categoryId: null,
+          category: 'أسماك',
+          preparationIds: [],
+          costPrice: 50,
+          extraCost: 0,
+          salePrice: 100,
+          openingStock: 10,
+          currentStock: 10,
+          minStockAlert: 1,
+          unit: 'كيلو',
+          createdAt: '',
+        },
+      ],
+      categories: [],
+      features: { preparations: true, returns: false, delivery: true },
+      getProductPreparations: () => [],
+      customers: [{ id: 'cust-1', name: 'محمود', phone: '01099998888', currentBalance: 0 }],
+      shopName: 'السطوحي',
+      shopTimezone: 'Africa/Cairo',
+      isDateLocked: () => ({ locked: false }),
+      createSaleInvoice: async () => ({
+        ok: true,
+        invoice: { id: 'inv-pt-1', invoiceNumber: 'INV-PT-1', items: [] },
+      }),
+      createDeliveryOrder: async (d) => {
+        created.push(d);
+        return { ok: true, deliveryId: 'del-pt-1' };
+      },
+      activeDrawer: { id: 'd1', status: 'open', openedAt: '2026-12-29T08:00:00Z' },
+      drawerSessions: [],
+      reopenDrawerSession: async () => ({ ok: true }),
+      addCustomer: async () => ({ ok: false }),
+      can: () => true,
+      isInitialLoading: false,
+    })
+  );
+  let posTree = hPos.render(posMod.default);
+  findAll(posTree, (el) => el.type === 'button' && getText(el).trim() === 'دليفري')[0].props.onClick();
+  posTree = hPos.rerender();
+  const timeInput = findAll(
+    posTree,
+    (el) => el.type === 'input' && el.props.id === 'pos-delivery-promised-time'
+  )[0];
+  assert.ok(timeInput);
+  assert.strictEqual(timeInput.props.type, 'time');
+  timeInput.props.onChange({ target: { value: '19:30' } });
+  findAll(posTree, (el) => el.type === 'button' && getText(el).includes('سمك بلطي'))[0].props.onClick();
+  findAll(posTree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-name')[0].props.onChange({ target: { value: 'محمود' } });
+  findAll(posTree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-phone')[0].props.onChange({ target: { value: '01099998888' } });
+  findAll(posTree, (el) => el.type === 'input' && el.props.id === 'pos-delivery-address')[0].props.onChange({ target: { value: 'دمياط الجديدة، شارع 100' } });
+  posTree = hPos.rerender();
+  findAll(posTree, (el) => el.type === 'button' && getText(el).includes('إتمام وحفظ الفاتورة'))[0].props.onClick();
+  posTree = hPos.rerender();
+  await findAll(posTree, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0].props.onClick();
+  assert.strictEqual(created.length, 1);
+  assert.strictEqual(created[0].promisedTime, '19:30');
 });

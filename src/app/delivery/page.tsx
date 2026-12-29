@@ -22,6 +22,7 @@ import {
   DELIVERY_PAYMENT_METHOD_LABELS,
   getElapsedMinutes,
   formatElapsedMinutesArabic,
+  formatDeliveryTime12h,
   isDeliveryOverdue,
   type DeliveryOrder,
   type DeliveryStatus,
@@ -354,19 +355,29 @@ export default function DeliveryPage() {
                     </div>
                   </div>
 
-                  {/* ملاحظة للمطبخ — تظهر دائماً عند وجودها دون شرط حالة أو صلاحية */}
-                  {order.kitchenNote && (
+                  {/* ملاحظة للمطبخ ووقت التسليم — يظهران دائماً عند وجودهما دون شرط حالة أو صلاحية */}
+                  {(order.kitchenNote || order.promisedTime) && (
                     <div
                       role="note"
-                      className="bg-warning-bg border-2 border-warning-border rounded-lg p-2.5 space-y-1"
+                      className="bg-warning-bg border-2 border-warning-border rounded-lg p-2.5 space-y-1.5"
                     >
-                      <div className="flex items-center gap-1.5 text-[11px] font-black text-warning">
-                        <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
-                        <span>ملاحظة للمطبخ</span>
-                      </div>
-                      <p className="text-sm font-bold text-ink-strong leading-relaxed whitespace-pre-wrap">
-                        {order.kitchenNote}
-                      </p>
+                      {order.kitchenNote && (
+                        <>
+                          <div className="flex items-center gap-1.5 text-[11px] font-black text-warning">
+                            <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
+                            <span>ملاحظة للمطبخ</span>
+                          </div>
+                          <p className="text-sm font-bold text-ink-strong leading-relaxed whitespace-pre-wrap">
+                            {order.kitchenNote}
+                          </p>
+                        </>
+                      )}
+                      {order.promisedTime && (
+                        <div className="flex items-center gap-1.5 text-sm font-black text-ink-strong">
+                          <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 text-warning" />
+                          <span>التسليم الساعة {formatDeliveryTime12h(order.promisedTime)}</span>
+                        </div>
+                      )}
                     </div>
                   )}
 

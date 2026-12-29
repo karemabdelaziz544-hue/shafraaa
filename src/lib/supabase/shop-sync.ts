@@ -1401,6 +1401,7 @@ export async function loadShopDataFromSupabase(
         customerAddress: d.customer_address || '',
         notes: d.notes || '',
         kitchenNote: d.kitchen_note || '',
+        promisedTime: typeof d.promised_time === 'string' ? d.promised_time.slice(0, 5) : '',
         driverName: d.driver_name || '',
         paymentMode: (d.payment_mode === 'now' ? 'now' : 'on_delivery') as DeliveryPaymentMode,
         status: (d.status || 'received') as DeliveryStatus,

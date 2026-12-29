@@ -13,6 +13,7 @@ import {
   Lock,
   RotateCcw,
   Info,
+  Clock,
 } from 'lucide-react';
 import { useShop, Product, type Preparation } from '@/lib/store/shop-store';
 import {
@@ -106,6 +107,7 @@ export default function NewSalePage() {
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [deliveryNotes, setDeliveryNotes] = useState('');
   const [deliveryKitchenNote, setDeliveryKitchenNote] = useState('');
+  const [deliveryPromisedTime, setDeliveryPromisedTime] = useState('');
   const [deliveryPaymentMode, setDeliveryPaymentMode] = useState<DeliveryPaymentMode>('on_delivery');
   const [deliveryDriverName, setDeliveryDriverName] = useState('');
   const [custSaveState, setCustSaveState] = useState<SaveButtonState>('idle');
@@ -549,6 +551,7 @@ export default function NewSalePage() {
         address: normalizedDelivery.address,
         notes: deliveryNotes,
         kitchenNote: deliveryKitchenNote,
+        promisedTime: deliveryPromisedTime,
         paymentMode: normalizedDelivery.paymentMode,
         driverName: deliveryDriverName,
       });
@@ -586,6 +589,7 @@ export default function NewSalePage() {
       setDeliveryAddress('');
       setDeliveryNotes('');
       setDeliveryKitchenNote('');
+      setDeliveryPromisedTime('');
       setDeliveryPaymentMode('on_delivery');
       setDeliveryDriverName('');
     }
@@ -900,6 +904,22 @@ export default function NewSalePage() {
                           onChange={(e) => setDeliveryKitchenNote(e.target.value)}
                           placeholder="مثال: بدون بصل، سنجاري، متقطع"
                           className="w-full p-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame resize-none"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor="pos-delivery-promised-time"
+                          className="text-[11px] font-bold text-ink flex items-center gap-1 mb-1"
+                        >
+                          <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-ink-muted" />
+                          <span>التسليم الساعة (اختياري)</span>
+                        </label>
+                        <input
+                          id="pos-delivery-promised-time"
+                          type="time"
+                          value={deliveryPromisedTime}
+                          onChange={(e) => setDeliveryPromisedTime(e.target.value)}
+                          className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame font-mono"
                         />
                       </div>
                     </div>

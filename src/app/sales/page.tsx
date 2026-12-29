@@ -17,6 +17,7 @@ import {
   Trash2,
   Bike,
   Banknote,
+  Clock,
 } from 'lucide-react';
 import { useShop, SaleInvoice, SaleInvoiceItem } from '@/lib/store/shop-store';
 import {
@@ -139,6 +140,7 @@ export default function SalesHistoryPage() {
   const [delAddress, setDelAddress] = useState('');
   const [delNotes, setDelNotes] = useState('');
   const [delKitchenNote, setDelKitchenNote] = useState('');
+  const [delPromisedTime, setDelPromisedTime] = useState('');
   const [delPaymentMode, setDelPaymentMode] = useState<DeliveryPaymentMode>('on_delivery');
   const [delDriver, setDelDriver] = useState('');
   const [delError, setDelError] = useState<string | null>(null);
@@ -195,6 +197,7 @@ export default function SalesHistoryPage() {
     setDelAddress('');
     setDelNotes('');
     setDelKitchenNote('');
+    setDelPromisedTime('');
     setDelPaymentMode(inv.remainingAmount > 0 ? 'on_delivery' : 'now');
     setDelDriver('');
     setDelError(null);
@@ -247,6 +250,7 @@ export default function SalesHistoryPage() {
       address: check.normalized.address,
       notes: delNotes,
       kitchenNote: delKitchenNote,
+      promisedTime: delPromisedTime,
       paymentMode: check.normalized.paymentMode,
       driverName: delDriver,
     });
@@ -1416,6 +1420,22 @@ export default function SalesHistoryPage() {
                 onChange={(e) => setDelKitchenNote(e.target.value)}
                 placeholder="مثال: بدون بصل، سنجاري، متقطع"
                 className="w-full p-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame resize-none"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="sales-delivery-promised-time"
+                className="text-[11px] font-bold text-ink flex items-center gap-1 mb-1"
+              >
+                <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-ink-muted" />
+                <span>التسليم الساعة (اختياري)</span>
+              </label>
+              <input
+                id="sales-delivery-promised-time"
+                type="time"
+                value={delPromisedTime}
+                onChange={(e) => setDelPromisedTime(e.target.value)}
+                className="w-full h-9 px-2.5 border border-line bg-surface text-ink-strong rounded-lg focus:outline-none focus:border-flame font-mono"
               />
             </div>
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-divider">

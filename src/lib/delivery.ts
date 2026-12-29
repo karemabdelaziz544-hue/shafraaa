@@ -36,6 +36,7 @@ export interface DeliveryOrder {
   customerAddress: string;
   notes: string;
   kitchenNote: string;
+  promisedTime: string;
   driverName: string;
   paymentMode: DeliveryPaymentMode;
   status: DeliveryStatus;
@@ -154,6 +155,35 @@ export function validateKitchenNote(
     };
   }
   return { ok: true, value };
+}
+
+export const DELIVERY_TIME_RE = /^([01][0-9]|2[0-3]):[0-5][0-9]$/;
+
+export function validateDeliveryTime(
+  raw: string | null | undefined
+): { ok: boolean; value: string; error?: string } {
+  const value = String(raw || '').trim();
+  if (!value) {
+    return { ok: true, value: '' };
+  }
+  if (!DELIVERY_TIME_RE.test(value)) {
+    return {
+      ok: false,
+      value,
+      error: 'يرجى إدخال وقت تسليم صحيح بصيغة الساعة:الدقيقة.',
+    };
+  }
+  return { ok: true, value };
+}
+
+export function formatDeliveryTime12h(value: string | null | undefined): string {
+  const trimmed = String(value || '').trim();
+  if (!DELIVERY_TIME_RE.test(trimmed)) return '';
+  const [hStr, mStr] = trimmed.split(':');
+  const hh = Number(hStr);
+  const period = hh < 12 ? 'ص' : 'م';
+  const hour12 = hh % 12 === 0 ? 12 : hh % 12;
+  return `${hour12}:${mStr} ${period}`;
 }
 
 export function validateDeliveryOrderInput(input: {
