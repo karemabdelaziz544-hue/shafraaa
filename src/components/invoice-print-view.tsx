@@ -14,23 +14,31 @@ interface InvoicePrintViewProps {
 }
 
 export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }: InvoicePrintViewProps) {
-  const { shopName, shopAddress = '', customerPayments = [] } = useShop();
+  const { shopName, shopAddress = '', customerPayments = [], invoicePayments = [] } = useShop();
   const trimmedAddress = shopAddress.trim();
   const isPending = invoice.paymentMethod === 'pending';
   const displayPaidAmount = isPending
     ? Number(Math.max(0, invoice.totalAmount - invoice.remainingAmount).toFixed(2))
     : invoice.paidAmount;
-  const collectedPayment =
+  const collectedInvoicePayment =
     isPending && invoice.remainingAmount <= 0
+      ? invoicePayments.find((ip) => ip.invoiceId === invoice.id)
+      : undefined;
+  const collectedPayment =
+    isPending && invoice.remainingAmount <= 0 && !collectedInvoicePayment
       ? customerPayments.find((cp) => cp.referenceId === invoice.id)
       : undefined;
+  const resolvedCollectMethod =
+    collectedInvoicePayment?.method ?? collectedPayment?.paymentMethod;
   const collectedMethodLabel =
-    collectedPayment?.paymentMethod === 'cash'
+    resolvedCollectMethod === 'cash'
       ? 'كاش'
-      : collectedPayment?.paymentMethod === 'wallet'
+      : resolvedCollectMethod === 'wallet'
       ? 'محفظة'
-      : collectedPayment?.paymentMethod === 'instapay'
+      : resolvedCollectMethod === 'instapay'
       ? 'إنستاباي'
+      : resolvedCollectMethod === 'card'
+      ? 'فيزا'
       : 'محصّلة';
   const paymentLabel = isPending
     ? invoice.remainingAmount > 0

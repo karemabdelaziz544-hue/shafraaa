@@ -596,8 +596,8 @@ export default function DeliveryPage() {
             )}
             <div>
               <span className="text-xs font-bold text-ink block mb-1.5">طريقة التحصيل</span>
-              <div className="grid grid-cols-3 gap-2">
-                {(['cash', 'instapay', 'wallet'] as DeliveryCollectMethod[]).map((m) => (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {(['cash', 'wallet', 'instapay', 'card'] as DeliveryCollectMethod[]).map((m) => (
                   <button
                     key={m}
                     type="button"

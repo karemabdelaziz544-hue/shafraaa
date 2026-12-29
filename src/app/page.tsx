@@ -52,6 +52,7 @@ export default function HomePage() {
     employeeTransactions,
     ownerWithdrawals,
     closingAdjustments,
+    invoicePayments = [],
     drawerSessions,
     activeDrawer,
     currentUserName,
@@ -112,6 +113,7 @@ export default function HomePage() {
         supplierPayments,
         employeeTransactions,
         closingAdjustments,
+        invoicePayments,
       })
       : null;
   const currentDrawerCash = unifiedDrawerCash ? unifiedDrawerCash.expectedCash : 0;

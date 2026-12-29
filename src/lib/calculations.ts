@@ -9,6 +9,8 @@
  * 5. صيغة المخزون = رصيد أول + مشتريات - مبيعات + مرتجع سليم - توالف + تسويات معتمدة
  */
 
+import { DEFAULT_SHOP_TIMEZONE, toShopDateKey } from '@/lib/timezone';
+
 export interface ProductItem {
   id: string;
   name: string;
@@ -887,6 +889,10 @@ export interface DrawerSessionMovementTotals {
   cashExpenses: number;
   cashWithdrawals: number;
   cashEmployeePayments: number;
+  pendingCollectionsCash: number;
+  pendingCollectionsWallet: number;
+  pendingCollectionsInstapay: number;
+  cardTotal: number;
   totalCashIn: number;
   totalCashOut: number;
   expectedCash: number;
@@ -955,8 +961,19 @@ export function computeDrawerSessionTotals(params: {
     type: string;
     amount: number;
   }>;
+  invoicePayments?: Array<{
+    drawerSessionId?: string | null;
+    businessDate: string;
+    method: string;
+    amount: number;
+  }>;
+  timeZone?: string;
 }): DrawerSessionMovementTotals {
   const { session } = params;
+  const sessionDateKey = toShopDateKey(
+    session.openedAt,
+    params.timeZone || DEFAULT_SHOP_TIMEZONE
+  );
   const openMs = new Date(session.openedAt).getTime();
   const closeMs = session.closedAt
     ? new Date(session.closedAt).getTime()
@@ -992,6 +1009,29 @@ export function computeDrawerSessionTotals(params: {
     if (inv.paymentMethod === 'cash') cashSales += paid;
     else if (inv.paymentMethod === 'wallet') walletTotal += paid;
     else if (inv.paymentMethod === 'instapay') instapayTotal += paid;
+  }
+
+  let pendingCollectionsCash = 0;
+  let pendingCollectionsWallet = 0;
+  let pendingCollectionsInstapay = 0;
+  let cardTotal = 0;
+  for (const ip of params.invoicePayments || []) {
+    const belongs =
+      ip.drawerSessionId === session.id ||
+      (!ip.drawerSessionId && ip.businessDate === sessionDateKey);
+    if (!belongs) continue;
+    const amt = Number(ip.amount || 0);
+    if (ip.method === 'cash') {
+      pendingCollectionsCash += amt;
+    } else if (ip.method === 'wallet') {
+      pendingCollectionsWallet += amt;
+      walletTotal += amt;
+    } else if (ip.method === 'instapay') {
+      pendingCollectionsInstapay += amt;
+      instapayTotal += amt;
+    } else if (ip.method === 'card') {
+      cardTotal += amt;
+    }
   }
 
   let cashReturns = 0;
@@ -1072,8 +1112,12 @@ export function computeDrawerSessionTotals(params: {
   const rCashExp = roundMoney2(cashExpenses);
   const rCashWth = roundMoney2(cashWithdrawals);
   const rCashEmp = roundMoney2(cashEmployeePayments);
+  const rPendingCash = roundMoney2(pendingCollectionsCash);
+  const rPendingWallet = roundMoney2(pendingCollectionsWallet);
+  const rPendingInstapay = roundMoney2(pendingCollectionsInstapay);
+  const rCardTotal = roundMoney2(cardTotal);
 
-  const totalCashIn = roundMoney2(rCashSales + rCashDebt);
+  const totalCashIn = roundMoney2(rCashSales + rCashDebt + rPendingCash);
   const totalCashOut = roundMoney2(
     rCashReturns + rCashSup + rCashExp + rCashWth + rCashEmp
   );
@@ -1094,6 +1138,10 @@ export function computeDrawerSessionTotals(params: {
     cashExpenses: rCashExp,
     cashWithdrawals: rCashWth,
     cashEmployeePayments: rCashEmp,
+    pendingCollectionsCash: rPendingCash,
+    pendingCollectionsWallet: rPendingWallet,
+    pendingCollectionsInstapay: rPendingInstapay,
+    cardTotal: rCardTotal,
     totalCashIn,
     totalCashOut,
     expectedCash,

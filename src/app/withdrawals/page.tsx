@@ -32,6 +32,7 @@ export default function WithdrawalsPage() {
     supplierPayments,
     employeeTransactions,
     closingAdjustments,
+    invoicePayments = [],
     addOwnerWithdrawal,
     updateOwnerWithdrawal,
     deleteOwnerWithdrawal,
@@ -100,6 +101,7 @@ export default function WithdrawalsPage() {
       supplierPayments,
       employeeTransactions,
       closingAdjustments,
+      invoicePayments,
     });
     return Math.max(0, preview.expectedCash);
   }, [
@@ -116,6 +118,7 @@ export default function WithdrawalsPage() {
     supplierPayments,
     employeeTransactions,
     closingAdjustments,
+    invoicePayments,
   ]);
 
   const openAddModal = () => {

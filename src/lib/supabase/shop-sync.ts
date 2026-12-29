@@ -21,10 +21,12 @@ import type { Employee, EmployeeTransaction } from '@/lib/payroll';
 import type { ShopOwner } from '@/lib/owners';
 import type { Category } from '@/lib/categories-tree';
 import type {
+  DeliveryCollectMethod,
   DeliveryOrder,
   DeliveryOrderEvent,
   DeliveryPaymentMode,
   DeliveryStatus,
+  InvoicePayment,
 } from '@/lib/delivery';
 import {
   DEFAULT_EXPENSE_CATEGORIES,
@@ -144,6 +146,7 @@ export interface LoadedShopPayload {
   onlineOrders: OnlineOrder[];
   deliveryOrders: DeliveryOrder[];
   deliveryOrderEvents: DeliveryOrderEvent[];
+  invoicePayments: InvoicePayment[];
   stockMovements: StockMovement[];
   employees: Employee[];
   employeeTransactions: EmployeeTransaction[];
@@ -407,6 +410,7 @@ export async function loadShopDataFromSupabase(
     productPreparationsRes,
     deliveryOrdersRes,
     deliveryOrderEventsRes,
+    invoicePaymentsRes,
   ] = await Promise.all([
     canReadProducts
       ? supabase
@@ -694,6 +698,17 @@ export async function loadShopDataFromSupabase(
         .order('created_at', { ascending: true })
         .limit(1000)
       : Promise.resolve(okEmpty),
+    permissions['sales.view'] ||
+    permissions['pos.view'] ||
+    permissions['customers.collect_payment'] ||
+    permissions['dashboard.view']
+      ? supabase
+        .from('invoice_payments')
+        .select('id, invoice_id, customer_id, amount, method, business_date, drawer_session_id, notes, created_by, created_at')
+        .eq('shop_id', shopId)
+        .order('created_at', { ascending: false })
+        .limit(1000)
+      : Promise.resolve(okEmpty),
   ]);
 
   const isMissingTableErr = (err: any) =>
@@ -705,6 +720,7 @@ export async function loadShopDataFromSupabase(
   const ignoreMissingProductPreps = isMissingPrepErr(productPreparationsRes.error);
   const ignoreMissingDeliveryOrders = isMissingPrepErr(deliveryOrdersRes.error);
   const ignoreMissingDeliveryEvents = isMissingPrepErr(deliveryOrderEventsRes.error);
+  const ignoreMissingInvoicePayments = isMissingPrepErr(invoicePaymentsRes.error);
 
   const ignoreMissingOnlineTable = isMissingTableErr(onlineOrdersRes.error);
   const ignoreMissingStockMovements = isMissingTableErr(stockMovementsRes.error);
@@ -1254,6 +1270,10 @@ export async function loadShopDataFromSupabase(
     expectedCash: Number(d.expected_cash || 0),
     countedCash: Number(d.counted_cash || 0),
     cashDifference: Number(d.cash_difference || 0),
+    pendingCollectionsCash: Number(d.pending_collections_cash ?? d.snapshot_json?.pendingCollectionsCash ?? 0),
+    pendingCollectionsWallet: Number(d.pending_collections_wallet ?? d.snapshot_json?.pendingCollectionsWallet ?? 0),
+    pendingCollectionsInstapay: Number(d.pending_collections_instapay ?? d.snapshot_json?.pendingCollectionsInstapay ?? 0),
+    pendingCollectionsCard: Number(d.pending_collections_card ?? d.snapshot_json?.pendingCollectionsCard ?? 0),
     note: d.note || '',
     closedAt: d.closed_at,
     closedBy: d.closed_by || null,
@@ -1406,6 +1426,23 @@ export async function loadShopDataFromSupabase(
         createdAt: ev.created_at,
       }));
 
+  const invoicePayments: InvoicePayment[] = ignoreMissingInvoicePayments
+    ? []
+    : (invoicePaymentsRes.data || []).map((ip: any) => ({
+        id: ip.id,
+        invoiceId: ip.invoice_id,
+        customerId: ip.customer_id || null,
+        amount: Number(ip.amount || 0),
+        method: (ip.method === 'wallet' || ip.method === 'instapay' || ip.method === 'card'
+          ? ip.method
+          : 'cash') as DeliveryCollectMethod,
+        businessDate: String(ip.business_date || '').slice(0, 10),
+        drawerSessionId: ip.drawer_session_id || null,
+        notes: ip.notes || '',
+        createdBy: ip.created_by || null,
+        createdAt: ip.created_at,
+      }));
+
   return {
     payload: {
       shopId,
@@ -1449,6 +1486,7 @@ export async function loadShopDataFromSupabase(
       onlineOrders,
       deliveryOrders,
       deliveryOrderEvents,
+      invoicePayments,
       stockMovements,
       employees,
       employeeTransactions,

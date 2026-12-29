@@ -749,7 +749,8 @@ test('Follow-up 7 (F2): createSaleInvoice لا يحرك رصيد العميل ل
   const colEnd = storeSrc.indexOf("sb.rpc('collect_invoice_payment'", colStart);
   const colLocal = storeSrc.slice(colStart, colEnd);
   assert.ok(colLocal.includes("if (invoice.paymentMethod !== 'pending')"));
-  assert.ok(colLocal.includes('referenceId: invoice.id'));
+  assert.ok(colLocal.includes('invoiceId: invoice.id'));
+  assert.ok(colLocal.includes('setInvoicePayments'));
 
   // حسابات الدرج والإقفال اليومي تعطي pending صفراً
   const calc = loadTsModule('lib/calculations.ts');

@@ -50,6 +50,7 @@ export default function DailyClosePage() {
     monthlyCloses,
     closingAdjustments,
     closingVarianceThreshold,
+    invoicePayments = [],
     addShippingSettlement,
     closeDay,
     reopenClosedDay,
@@ -145,6 +146,7 @@ export default function DailyClosePage() {
         supplierPayments,
         employeeTransactions,
         closingAdjustments,
+        invoicePayments,
       }),
     [
       selectedDate,
@@ -159,6 +161,7 @@ export default function DailyClosePage() {
       supplierPayments,
       employeeTransactions,
       closingAdjustments,
+      invoicePayments,
     ]
   );
 
@@ -193,6 +196,10 @@ export default function DailyClosePage() {
         supplierPaymentsCash: existingClose.supplierPaymentsCash,
         employeeAdvances: existingClose.employeeAdvances,
         cashReturns: existingClose.cashReturns,
+        pendingCollectionsCash: Number(existingClose.pendingCollectionsCash ?? existingClose.snapshotJson?.pendingCollectionsCash ?? 0),
+        pendingCollectionsWallet: Number(existingClose.pendingCollectionsWallet ?? existingClose.snapshotJson?.pendingCollectionsWallet ?? 0),
+        pendingCollectionsInstapay: Number(existingClose.pendingCollectionsInstapay ?? existingClose.snapshotJson?.pendingCollectionsInstapay ?? 0),
+        pendingCollectionsCard: Number(existingClose.pendingCollectionsCard ?? existingClose.snapshotJson?.pendingCollectionsCard ?? 0),
         expectedCash: existingClose.expectedCash,
       }
     : livePreview;
@@ -579,6 +586,35 @@ export default function DailyClosePage() {
                     {formatCurrency(display.transfersTotal)}
                   </span>
                 </div>
+                <div className="p-2.5 rounded-control bg-surface border border-line space-y-1.5 text-xs">
+                  <p className="font-bold text-ink-strong border-b border-divider pb-1">
+                    تحصيلات الفواتير المعلقة ({selectedDate})
+                  </p>
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">كاش (يدخل الصندوق):</span>
+                    <span className="font-mono font-bold text-success">
+                      +{formatCurrency(display.pendingCollectionsCash)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">محفظة (خارج الصندوق):</span>
+                    <span className="font-mono font-bold text-info">
+                      {formatCurrency(display.pendingCollectionsWallet)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">إنستاباي (خارج الصندوق):</span>
+                    <span className="font-mono font-bold text-info">
+                      {formatCurrency(display.pendingCollectionsInstapay)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-ink-muted">فيزا (خارج الصندوق):</span>
+                    <span className="font-mono font-bold text-ink-strong">
+                      {formatCurrency(display.pendingCollectionsCard)}
+                    </span>
+                  </div>
+                </div>
                 <div className="flex justify-between">
                   <span className="text-ink-muted">نقدية محصّلة طرف شركات الشحن:</span>
                   <span className="font-mono font-bold text-warning">
@@ -900,6 +936,7 @@ export default function DailyClosePage() {
                   <th className="p-3">التاريخ</th>
                   <th className="p-3 text-center">الطلبات</th>
                   <th className="p-3 text-center">إجمالي المبيعات</th>
+                  <th className="p-3 text-center">تحصيلات معلقة</th>
                   <th className="p-3 text-center">نقدية الشحن</th>
                   <th className="p-3 text-center">المتوقع</th>
                   <th className="p-3 text-center">المعدود</th>
@@ -938,6 +975,26 @@ export default function DailyClosePage() {
                       <td className="p-3 text-center font-mono">{dc.orderCount}</td>
                       <td className="p-3 text-center font-mono font-bold text-ink-strong whitespace-nowrap">
                         {formatCurrency(dc.grossSales)}
+                      </td>
+                      <td className="p-3 text-center text-[11px] whitespace-nowrap">
+                        {(() => {
+                          const pCash = Number(dc.pendingCollectionsCash ?? dc.snapshotJson?.pendingCollectionsCash ?? 0);
+                          const pWallet = Number(dc.pendingCollectionsWallet ?? dc.snapshotJson?.pendingCollectionsWallet ?? 0);
+                          const pInsta = Number(dc.pendingCollectionsInstapay ?? dc.snapshotJson?.pendingCollectionsInstapay ?? 0);
+                          const pCard = Number(dc.pendingCollectionsCard ?? dc.snapshotJson?.pendingCollectionsCard ?? 0);
+                          const pTotal = pCash + pWallet + pInsta + pCard;
+                          if (pTotal <= 0) {
+                            return <span className="text-ink-muted font-mono">0.00</span>;
+                          }
+                          return (
+                            <div className="space-y-0.5 text-center font-mono">
+                              <div className="font-bold text-ink-strong">{formatCurrency(pTotal)}</div>
+                              <div className="text-[10px] text-ink-muted">
+                                ك:{pCash} م:{pWallet} إ:{pInsta} ف:{pCard}
+                              </div>
+                            </div>
+                          );
+                        })()}
                       </td>
                       <td className="p-3 text-center font-mono text-warning whitespace-nowrap">
                         {formatCurrency(dc.shippingCashCollected)}

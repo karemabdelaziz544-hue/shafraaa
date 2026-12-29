@@ -53,6 +53,7 @@ import {
   type DeliveryStatus,
   type DeliveryPaymentMode,
   type DeliveryCollectMethod,
+  type InvoicePayment,
 } from '@/lib/delivery';
 export type {
   DeliveryOrder,
@@ -60,6 +61,7 @@ export type {
   DeliveryStatus,
   DeliveryPaymentMode,
   DeliveryCollectMethod,
+  InvoicePayment,
 };
 import {
   DEFAULT_SHOP_TIMEZONE,
@@ -525,6 +527,7 @@ interface ShopContextType {
   newOnlineOrdersCount: number;
   deliveryOrders: DeliveryOrder[];
   deliveryOrderEvents: DeliveryOrderEvent[];
+  invoicePayments: InvoicePayment[];
   stockMovements: StockMovement[];
   employees: Employee[];
   employeeTransactions: EmployeeTransaction[];
@@ -672,7 +675,7 @@ interface ShopContextType {
     amount: number;
     method: DeliveryCollectMethod;
     notes?: string;
-  }) => Promise<ActionResult>;
+  }) => Promise<ActionResult & { businessDate?: string; drawerSessionId?: string | null }>;
 
   createPurchaseInvoice: (data: {
     supplierId?: string | null;
@@ -1638,6 +1641,10 @@ const defaultDailyCloses: DailyCloseRecord[] = [
     expectedCash: 1585,
     countedCash: 1585,
     cashDifference: 0,
+    pendingCollectionsCash: 0,
+    pendingCollectionsWallet: 0,
+    pendingCollectionsInstapay: 0,
+    pendingCollectionsCard: 0,
     note: 'إقفال يوم متطابق بالكامل',
     closedAt: `${_yesterdayKey}T22:15:00.000Z`,
     closedByName: 'كريم',
@@ -1664,6 +1671,10 @@ const defaultDailyCloses: DailyCloseRecord[] = [
     expectedCash: 1860,
     countedCash: 1820,
     cashDifference: -40,
+    pendingCollectionsCash: 0,
+    pendingCollectionsWallet: 0,
+    pendingCollectionsInstapay: 0,
+    pendingCollectionsCard: 0,
     note: 'عجز طفيف 40 ج.م في الفكة',
     closedAt: `${_twoDaysAgoKey}T22:30:00.000Z`,
     closedByName: 'كريم',
@@ -1745,6 +1756,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [onlineOrders, setOnlineOrders] = useState<OnlineOrder[]>([]);
   const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrder[]>([]);
   const [deliveryOrderEvents, setDeliveryOrderEvents] = useState<DeliveryOrderEvent[]>([]);
+  const [invoicePayments, setInvoicePayments] = useState<InvoicePayment[]>([]);
   const [stockMovements, setStockMovements] = useState<StockMovement[]>([]);
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeTransactions, setEmployeeTransactions] = useState<EmployeeTransaction[]>([]);
@@ -1878,6 +1890,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setOnlineOrders(p.onlineOrders || []);
       setDeliveryOrders(p.deliveryOrders || []);
       setDeliveryOrderEvents(p.deliveryOrderEvents || []);
+      setInvoicePayments(p.invoicePayments || []);
       setStockMovements(p.stockMovements || []);
       setEmployees(p.employees || []);
       setEmployeeTransactions(p.employeeTransactions || []);
@@ -2659,9 +2672,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     if (!activeDrawer) return 0;
     const totals = computeDrawerSessionTotals({
       session: activeDrawer,
+      timeZone: shopTimezone,
       salesInvoices: salesInvoices.filter((s) => !s.deletedAt),
       salesReturns,
       customerPayments,
+      invoicePayments,
       supplierPayments,
       expenses: expenses.filter((e) => !e.deletedAt),
       ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
@@ -2670,9 +2685,11 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     return totals.expectedCash;
   }, [
     activeDrawer,
+    shopTimezone,
     salesInvoices,
     salesReturns,
     customerPayments,
+    invoicePayments,
     supplierPayments,
     expenses,
     ownerWithdrawals,
@@ -2881,6 +2898,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
                 supplierPayments,
                 employeeTransactions,
                 closingAdjustments,
+                invoicePayments,
               });
               return {
                 ...d,
@@ -2909,6 +2927,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
               supplierPayments,
               employeeTransactions,
               closingAdjustments,
+              invoicePayments,
             });
             await supabase
               .from('drawer_sessions')
@@ -5846,7 +5865,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     amount: number;
     method: DeliveryCollectMethod;
     notes?: string;
-  }): Promise<ActionResult> => {
+  }): Promise<ActionResult & { businessDate?: string; drawerSessionId?: string | null }> => {
     const denied = denyIfUnauthorized('customers.collect_payment');
     if (denied) return denied;
 
@@ -5867,14 +5886,20 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         error: `مبلغ التحصيل يجب أن يكون أكبر من صفر وألا يتجاوز المتبقي على الفاتورة (${invoice.remainingAmount.toFixed(2)} ج.م).`,
       };
     }
-    if (input.method !== 'cash' && input.method !== 'instapay' && input.method !== 'wallet') {
-      return { ok: false, error: 'طريقة الدفع غير مدعومة. المسموح: كاش، إنستاباي، محفظة فقط.' };
+    if (
+      input.method !== 'cash' &&
+      input.method !== 'wallet' &&
+      input.method !== 'instapay' &&
+      input.method !== 'card'
+    ) {
+      return { ok: false, error: 'طريقة الدفع غير مدعومة. المسموح: كاش، محفظة، إنستاباي، فيزا فقط.' };
     }
 
-    const activeDrawerId = activeDrawer?.id || null;
+    const activeDrawerId = activeDrawer && activeDrawer.status === 'open' ? activeDrawer.id : null;
     const trimmedNotes = (input.notes || '').trim();
 
     if (!supabase) {
+      const businessDate = getTodayDateKey(shopTimezone);
       const nextRemaining = Number(Math.max(0, invoice.remainingAmount - amt).toFixed(2));
       setSalesInvoices((prev) =>
         prev.map((inv) =>
@@ -5890,27 +5915,31 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           )
         );
       }
-      setCustomerPayments((prev) => [
-        {
-          id: generateUuid(),
-          customerId: invoice.customerId,
-          amount: amt,
-          paymentMethod: input.method,
-          referenceId: invoice.id,
-          createdAt: new Date().toISOString(),
-        },
-        ...prev,
-      ]);
+      const newPayment: InvoicePayment = {
+        id: generateUuid(),
+        invoiceId: invoice.id,
+        customerId: invoice.customerId,
+        amount: amt,
+        method: input.method,
+        businessDate,
+        drawerSessionId: activeDrawerId,
+        notes: trimmedNotes,
+        createdBy: userId || null,
+        createdAt: new Date().toISOString(),
+      };
+      setInvoicePayments((prev) => [newPayment, ...prev]);
       pushLocalAudit(
         'COLLECT',
         'sales_invoices',
-        `تحصيل ${amt} ج.م (${input.method}) على فاتورة #${invoice.invoiceNumber} — المتبقي: ${nextRemaining} ج.م`
+        `تحصيل ${amt} ج.م (${input.method}) على فاتورة #${invoice.invoiceNumber} بتاريخ ${businessDate} — المتبقي: ${nextRemaining} ج.م`
       );
       successToast(`تم تحصيل ${amt.toFixed(2)} ج.م بنجاح`);
-      return { ok: true };
+      return { ok: true, businessDate, drawerSessionId: activeDrawerId };
     }
 
-    return runSupabaseWrite(
+    let resolvedBusinessDate: string | undefined;
+    let resolvedDrawerSessionId: string | null = activeDrawerId;
+    const res = await runSupabaseWrite(
       'تحصيل فاتورة دليفري',
       async (sb) => {
         const rpcRes = await sb.rpc('collect_invoice_payment', {
@@ -5929,14 +5958,27 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             /collect_invoice_payment|could not find the function/i.test(rawMsg)
           ) {
             throw new Error(
-              'تعذر تسجيل التحصيل لأن تحديث قاعدة البيانات (Migration 0028) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
+              'تعذر تسجيل التحصيل لأن تحديث قاعدة البيانات (Migration 0030) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
             );
           }
         }
         assertSupabaseOk(rpcRes, 'تحصيل فاتورة دليفري');
+        const payload = rpcRes.data as {
+          business_date?: string;
+          drawer_session_id?: string | null;
+        } | null;
+        if (payload?.business_date) {
+          resolvedBusinessDate = String(payload.business_date).slice(0, 10);
+        }
+        resolvedDrawerSessionId = payload?.drawer_session_id ?? null;
       },
       `تم تحصيل ${amt.toFixed(2)} ج.م من الفاتورة ${invoice.invoiceNumber} بنجاح`
     );
+    return {
+      ...res,
+      businessDate: resolvedBusinessDate,
+      drawerSessionId: resolvedDrawerSessionId,
+    };
   };
 
   // 6. فاتورة مشتريات وتوريد بضاعة
@@ -6568,6 +6610,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       supplierPayments,
       employeeTransactions,
       closingAdjustments,
+      invoicePayments,
     });
     return round2(Math.max(0, preview.expectedCash));
   };
@@ -8972,6 +9015,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       supplierPayments,
       employeeTransactions,
       closingAdjustments,
+      invoicePayments,
     });
 
     const countedCash = round2(data.countedCash);
@@ -9016,6 +9060,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       expectedCash: preview.expectedCash,
       countedCash,
       cashDifference,
+      pendingCollectionsCash: preview.pendingCollectionsCash,
+      pendingCollectionsWallet: preview.pendingCollectionsWallet,
+      pendingCollectionsInstapay: preview.pendingCollectionsInstapay,
+      pendingCollectionsCard: preview.pendingCollectionsCard,
       note: trimmedNote,
       closedAt,
       closedBy: userId || null,
@@ -9030,6 +9078,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       varianceConfirmedAt: isVarianceConfirmed ? closedAt : null,
       snapshotJson: {
         byShippingCompany: preview.byShippingCompany,
+        pendingCollectionsCash: preview.pendingCollectionsCash,
+        pendingCollectionsWallet: preview.pendingCollectionsWallet,
+        pendingCollectionsInstapay: preview.pendingCollectionsInstapay,
+        pendingCollectionsCard: preview.pendingCollectionsCard,
         varianceReason: trimmedVarianceReason,
         varianceConfirmed: isVarianceConfirmed,
         varianceThresholdUsed: varianceGate.threshold,
@@ -9082,6 +9134,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           expected_cash: record.expectedCash,
           counted_cash: record.countedCash,
           cash_difference: record.cashDifference,
+          pending_collections_cash: record.pendingCollectionsCash ?? 0,
+          pending_collections_wallet: record.pendingCollectionsWallet ?? 0,
+          pending_collections_instapay: record.pendingCollectionsInstapay ?? 0,
+          pending_collections_card: record.pendingCollectionsCard ?? 0,
           note: record.note || null,
           variance_reason: record.varianceReason || null,
           variance_confirmed: Boolean(record.varianceConfirmed),
@@ -9093,17 +9149,22 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           closed_by_name: currentUserName,
           updated_at: closedAt,
         };
-        if (existing) {
-          assertSupabaseOk(
-            await sb.from('daily_closes').update(dbPayload).eq('id', existing.id).eq('shop_id', sId),
-            'تحديث إقفال اليوم'
-          );
-        } else {
-          assertSupabaseOk(
-            await sb.from('daily_closes').insert({ id: recordId, ...dbPayload }),
-            'حفظ إقفال اليوم'
-          );
+        const writeCloseRow = async (payload: Record<string, any>) =>
+          existing
+            ? sb.from('daily_closes').update(payload).eq('id', existing.id).eq('shop_id', sId)
+            : sb.from('daily_closes').insert({ id: recordId, ...payload });
+        let closeWriteRes = await writeCloseRow(dbPayload);
+        if (closeWriteRes.error && closeWriteRes.error.code === '42703') {
+          const {
+            pending_collections_cash: _c,
+            pending_collections_wallet: _w,
+            pending_collections_instapay: _i,
+            pending_collections_card: _card,
+            ...basePayload
+          } = dbPayload;
+          closeWriteRes = await writeCloseRow(basePayload);
         }
+        assertSupabaseOk(closeWriteRes, existing ? 'تحديث إقفال اليوم' : 'حفظ إقفال اليوم');
         assertSupabaseOk(
           await sb.from('audit_logs').insert({
             shop_id: sId,
@@ -9715,6 +9776,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         newOnlineOrdersCount,
         deliveryOrders,
         deliveryOrderEvents,
+        invoicePayments,
         stockMovements,
         employees: employees.filter((e) => !e.deletedAt),
         employeeTransactions,

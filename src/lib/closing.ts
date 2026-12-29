@@ -71,6 +71,10 @@ export interface DailyCloseRecord {
   expectedCash: number;
   countedCash: number;
   cashDifference: number; // > 0 زيادة, < 0 عجز
+  pendingCollectionsCash?: number;
+  pendingCollectionsWallet?: number;
+  pendingCollectionsInstapay?: number;
+  pendingCollectionsCard?: number;
   note: string;
   closedAt: string;
   closedBy?: string | null;
@@ -547,6 +551,10 @@ export interface DailyClosePreview {
   supplierPaymentsCash: number;
   employeeAdvances: number;
   cashReturns: number;
+  pendingCollectionsCash: number;
+  pendingCollectionsWallet: number;
+  pendingCollectionsInstapay: number;
+  pendingCollectionsCard: number;
   adjustmentsCashDelta: number;
   totalCashIn: number;
   totalCashOut: number;
@@ -605,6 +613,11 @@ export function computeDailyClosePreview(params: {
   }>;
   employeeTransactions: EmployeeTransaction[];
   closingAdjustments: ClosingAdjustment[];
+  invoicePayments?: Array<{
+    businessDate: string;
+    amount: number;
+    method: 'cash' | 'wallet' | 'instapay' | 'card';
+  }>;
   timeZone?: string;
 }): DailyClosePreview {
   const tz = params.timeZone || DEFAULT_SHOP_TIMEZONE;
@@ -786,7 +799,33 @@ export function computeDailyClosePreview(params: {
       .reduce((s, a) => s + Number(a.amountDelta || 0), 0)
   );
 
-  const totalCashIn = round2(directCashCollected + cashDebtPayments + shippingSettlementsCash);
+  const dayInvoicePayments = (params.invoicePayments || []).filter(
+    (p) => p.businessDate === day
+  );
+  const pendingCollectionsCash = round2(
+    dayInvoicePayments
+      .filter((p) => p.method === 'cash')
+      .reduce((s, p) => s + Number(p.amount || 0), 0)
+  );
+  const pendingCollectionsWallet = round2(
+    dayInvoicePayments
+      .filter((p) => p.method === 'wallet')
+      .reduce((s, p) => s + Number(p.amount || 0), 0)
+  );
+  const pendingCollectionsInstapay = round2(
+    dayInvoicePayments
+      .filter((p) => p.method === 'instapay')
+      .reduce((s, p) => s + Number(p.amount || 0), 0)
+  );
+  const pendingCollectionsCard = round2(
+    dayInvoicePayments
+      .filter((p) => p.method === 'card')
+      .reduce((s, p) => s + Number(p.amount || 0), 0)
+  );
+
+  const totalCashIn = round2(
+    directCashCollected + cashDebtPayments + shippingSettlementsCash + pendingCollectionsCash
+  );
   const totalCashOut = round2(
     cashReturns + expensesPaidCash + supplierPaymentsCash + employeeAdvances + cashWithdrawals
   );
@@ -800,6 +839,10 @@ export function computeDailyClosePreview(params: {
     cashWithdrawals,
     walletTotal,
     instapayTotal,
+    pendingCollectionsCash,
+    pendingCollectionsWallet,
+    pendingCollectionsInstapay,
+    pendingCollectionsCard,
     orderCount,
     posOrderCount,
     onlineOrderCount,

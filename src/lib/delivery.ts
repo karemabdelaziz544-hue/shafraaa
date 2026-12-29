@@ -12,7 +12,20 @@ export type DeliveryStatus =
 
 export type DeliveryPaymentMode = 'now' | 'on_delivery';
 
-export type DeliveryCollectMethod = 'cash' | 'instapay' | 'wallet';
+export type DeliveryCollectMethod = 'cash' | 'wallet' | 'instapay' | 'card';
+
+export interface InvoicePayment {
+  id: string;
+  invoiceId: string;
+  customerId?: string | null;
+  amount: number;
+  method: DeliveryCollectMethod;
+  businessDate: string; // YYYY-MM-DD in shop timezone
+  drawerSessionId?: string | null;
+  notes?: string;
+  createdBy?: string | null;
+  createdAt: string;
+}
 
 export interface DeliveryOrder {
   id: string;
@@ -72,8 +85,9 @@ export const ALLOWED_DELIVERY_TRANSITIONS: Record<DeliveryStatus, DeliveryStatus
 
 export const DELIVERY_PAYMENT_METHOD_LABELS: Record<DeliveryCollectMethod, string> = {
   cash: 'كاش',
-  instapay: 'إنستاباي',
   wallet: 'محفظة',
+  instapay: 'إنستاباي',
+  card: 'فيزا',
 };
 
 export const EGYPT_MOBILE_RE = /^01[0125][0-9]{8}$/;

@@ -23,12 +23,14 @@ import { ICON_TOKENS } from '@/lib/design-tokens';
 export default function DrawerPage() {
   const {
     currentUserName,
+    shopTimezone,
     closingVarianceThreshold = DEFAULT_CLOSING_VARIANCE_THRESHOLD,
     activeDrawer,
     drawerSessions,
     salesInvoices,
     salesReturns,
     customerPayments = [],
+    invoicePayments = [],
     expenses,
     supplierPayments,
     employeeTransactions,
@@ -56,9 +58,11 @@ export default function DrawerPage() {
     if (!activeDrawer) return null;
     return computeDrawerSessionTotals({
       session: activeDrawer,
+      timeZone: shopTimezone,
       salesInvoices,
       salesReturns,
       customerPayments,
+      invoicePayments,
       supplierPayments,
       expenses,
       ownerWithdrawals,
@@ -66,9 +70,11 @@ export default function DrawerPage() {
     });
   }, [
     activeDrawer,
+    shopTimezone,
     salesInvoices,
     salesReturns,
     customerPayments,
+    invoicePayments,
     supplierPayments,
     expenses,
     ownerWithdrawals,
