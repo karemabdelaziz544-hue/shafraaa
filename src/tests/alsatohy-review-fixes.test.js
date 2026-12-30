@@ -246,6 +246,7 @@ function createCommonMocks(ReactMock, shopState, toastSpy) {
       formatNumber: (n) => String(n ?? 0),
       formatArabicDate: (d) => String(d),
       formatArabicDateTime: (d) => String(d),
+      formatArabicDateParts: (d) => ({ date: String(d || ''), time: '' }),
       formatUserGreeting: (name) => (name ? `أهلًا يا ${name}` : 'أهلًا بك'),
     },
     '@/lib/timezone': {
@@ -253,6 +254,11 @@ function createCommonMocks(ReactMock, shopState, toastSpy) {
       getShopTodayDateKey: () => '2026-12-30',
       getShopCurrentMonthKey: () => '2026-12',
       toShopDateKey: (v) => String(v || '').slice(0, 10),
+      shiftShopDateKey: (key, delta) => {
+        const dt = new Date(`${key}T12:00:00Z`);
+        dt.setUTCDate(dt.getUTCDate() + delta);
+        return dt.toISOString().slice(0, 10);
+      },
     },
     '@/lib/export-feedback': {
       triggerPrintDialog: () => ({ ok: true, message: 'ok' }),

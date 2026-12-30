@@ -118,6 +118,22 @@ test('حساب ملخص حركات الصنف وروابط المستندات ا
 
   const purLink = stockLedger.getStockReferenceLink('purchase_invoice', 'pur-12345678');
   assert.strictEqual(purLink.href, '/suppliers?tab=invoices&invoiceId=pur-12345678');
+  assert.strictEqual(purLink.label, 'فاتورة توريد #pur-1234');
+
+  const purResolved = stockLedger.getStockReferenceLink('purchase_invoice', 'pur-12345678', {
+    purchaseInvoice: (id) =>
+      id === 'pur-12345678'
+        ? { invoiceNumber: 'PUR-2026-00012', supplierName: 'شركة النور', createdAt: '2026-12-15T10:00:00Z' }
+        : null,
+  });
+  assert.strictEqual(purResolved.href, '/suppliers?tab=invoices&invoiceId=pur-12345678');
+  assert.strictEqual(purResolved.label, 'فاتورة توريد PUR-2026-00012 · شركة النور');
+
+  const purUnresolved = stockLedger.getStockReferenceLink('purchase_invoice', 'pur-missing-99', {
+    purchaseInvoice: () => null,
+  });
+  assert.strictEqual(purUnresolved.href, '/suppliers?tab=invoices&invoiceId=pur-missing-99');
+  assert.strictEqual(purUnresolved.label, 'فاتورة توريد #pur-miss');
 
   const saleLink = stockLedger.getStockReferenceLink('sales_invoice', 'inv-12345678');
   assert.strictEqual(saleLink.href, '/sales?invoiceId=inv-12345678');

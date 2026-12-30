@@ -97,20 +97,37 @@ export function normalizeMovementType(raw: string | null | undefined): StockMove
   return 'adjustment';
 }
 
+export interface StockReferenceResolver {
+  purchaseInvoice?: (
+    id: string
+  ) => { invoiceNumber: string; supplierName: string; createdAt: string } | null | undefined;
+}
+
 export function getStockReferenceLink(
   referenceType: StockReferenceType | null | undefined,
-  referenceId: string | null | undefined
+  referenceId: string | null | undefined,
+  resolver?: StockReferenceResolver
 ): { href: string | null; label: string } {
   if (!referenceType) {
     return { href: null, label: 'تعديل مباشر' };
   }
   const shortId = referenceId ? referenceId.slice(0, 8) : '';
   switch (referenceType) {
-    case 'purchase_invoice':
+    case 'purchase_invoice': {
+      const href = referenceId
+        ? `/suppliers?tab=invoices&invoiceId=${encodeURIComponent(referenceId)}`
+        : '/suppliers?tab=invoices';
+      const resolved =
+        referenceId && resolver?.purchaseInvoice ? resolver.purchaseInvoice(referenceId) : null;
       return {
-        href: referenceId ? `/suppliers?tab=invoices&invoiceId=${encodeURIComponent(referenceId)}` : '/suppliers?tab=invoices',
-        label: shortId ? `فاتورة توريد #${shortId}` : 'فاتورة توريد',
+        href,
+        label: resolved
+          ? `فاتورة توريد ${resolved.invoiceNumber} · ${resolved.supplierName}`
+          : shortId
+            ? `فاتورة توريد #${shortId}`
+            : 'فاتورة توريد',
       };
+    }
     case 'sales_invoice':
       return {
         href: referenceId ? `/sales?invoiceId=${encodeURIComponent(referenceId)}` : '/sales',

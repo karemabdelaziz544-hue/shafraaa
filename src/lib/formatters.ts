@@ -95,6 +95,36 @@ export function formatArabicDateTime(
   }).format(date);
 }
 
+export function formatArabicDateParts(
+  dateStr: string | Date | null | undefined,
+  timeZone: string = DEFAULT_SHOP_TIMEZONE
+): { date: string; time: string } {
+  if (!dateStr) return { date: '', time: '' };
+  const trimmed = typeof dateStr === 'string' ? dateStr.trim() : '';
+  const isDateOnly = typeof dateStr === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(trimmed);
+  const dateObj = isDateOnly ? new Date(`${trimmed}T12:00:00Z`) : new Date(dateStr);
+  if (isNaN(dateObj.getTime())) return { date: '', time: '' };
+  const date = stripDirectionalMarks(
+    new Intl.DateTimeFormat('ar-EG', {
+      timeZone,
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    }).format(dateObj)
+  );
+  if (isDateOnly) {
+    return { date, time: '' };
+  }
+  const time = stripDirectionalMarks(
+    new Intl.DateTimeFormat('ar-EG', {
+      timeZone,
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(dateObj)
+  );
+  return { date, time };
+}
+
 /**
  * ترحيب بالمستخدم المسجل حالياً دون استخدام اسم صاحب المحل أبداً.
  * عند عدم تحميل الملف الشخصي يُرجع ترحيباً محايداً.

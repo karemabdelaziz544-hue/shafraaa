@@ -26,11 +26,16 @@ import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { LIST_ITEM_TRANSITION } from '@/lib/motion';
-import { formatCurrency, formatArabicDateTime, formatUserGreeting } from '@/lib/formatters';
+import {
+  formatCurrency,
+  formatArabicDateParts,
+  formatNumber,
+  formatUserGreeting,
+} from '@/lib/formatters';
 import { buildSupplierStatement, checkNegativeExpectedCashImpact } from '@/lib/calculations';
 import { findDuplicatePhone, validatePhone } from '@/lib/validation';
 import { ICON_TOKENS } from '@/lib/design-tokens';
-import { getShopTodayDateKey, toShopDateKey } from '@/lib/timezone';
+import { getShopTodayDateKey, shiftShopDateKey, toShopDateKey } from '@/lib/timezone';
 import { useToast } from '@/components/motion/toast-provider';
 
 interface PurchaseLineFormItem {
@@ -65,6 +70,7 @@ export default function SuppliersPage() {
 
   const [activeTab, setActiveTab] = useState<'suppliers' | 'invoices'>('suppliers');
   const [searchQuery, setSearchQuery] = useState('');
+  const [invoiceDayFilter, setInvoiceDayFilter] = useState<{ from: string; to: string } | null>(null);
   const [isAddSupplierOpen, setIsAddSupplierOpen] = useState(false);
   const [isPurchaseModalOpen, setIsPurchaseModalOpen] = useState(false);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
@@ -183,7 +189,37 @@ export default function SuppliersPage() {
     return s.name.toLowerCase().includes(q) || (s.phone && s.phone.includes(q));
   });
 
+  const todayDateKey = getShopTodayDateKey(shopTimezone);
+  const yesterdayDateKey = shiftShopDateKey(todayDateKey, -1);
+  const last7FromDateKey = shiftShopDateKey(todayDateKey, -6);
+  const monthStartDateKey = `${todayDateKey.slice(0, 7)}-01`;
+  const invoiceQuickFilters: Array<{
+    key: string;
+    label: string;
+    range: { from: string; to: string } | null;
+  }> = [
+    { key: 'today', label: 'اليوم', range: { from: todayDateKey, to: todayDateKey } },
+    { key: 'yesterday', label: 'أمس', range: { from: yesterdayDateKey, to: yesterdayDateKey } },
+    { key: 'last7', label: 'آخر ٧ أيام', range: { from: last7FromDateKey, to: todayDateKey } },
+    { key: 'thisMonth', label: 'هذا الشهر', range: { from: monthStartDateKey, to: todayDateKey } },
+    { key: 'all', label: 'الكل', range: null },
+  ];
+
+  const isQuickFilterActive = (range: { from: string; to: string } | null) => {
+    if (range === null) return invoiceDayFilter === null;
+    return (
+      invoiceDayFilter !== null &&
+      invoiceDayFilter.from === range.from &&
+      invoiceDayFilter.to === range.to
+    );
+  };
+
   const filteredInvoices = purchaseInvoices.filter((inv) => {
+    if (invoiceDayFilter) {
+      const invDay = toShopDateKey(inv.createdAt, shopTimezone);
+      if (invoiceDayFilter.from && invDay < invoiceDayFilter.from) return false;
+      if (invoiceDayFilter.to && invDay > invoiceDayFilter.to) return false;
+    }
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return (
@@ -599,94 +635,285 @@ export default function SuppliersPage() {
 
       {/* التبويب 2 */}
       {activeTab === 'invoices' && (
-        <Card>
-          <CardHeader className="py-3 bg-surface-alt border-b border-line">
-            <CardTitle className="text-sm font-bold flex items-center justify-between">
-              <span>جميع فواتير الشراء والتوريد المسجلة ({filteredInvoices.length})</span>
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="p-0 overflow-x-auto">
-            {isInitialLoading && purchaseInvoices.length === 0 ? (
-              <div className="p-4">
-                <TableSkeletonRows columns={7} rows={3} />
+        <div className="space-y-3">
+          {/* شريط فلتر التاريخ لفواتير الموردين */}
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {invoiceQuickFilters.map((preset) => {
+                  const active = isQuickFilterActive(preset.range);
+                  return (
+                    <button
+                      key={preset.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setInvoiceDayFilter(preset.range)}
+                      className={`px-3 py-1.5 rounded-pill text-xs font-bold border transition-colors ${
+                        active
+                          ? 'bg-primary-tint border-primary text-primary'
+                          : 'bg-surface border-line text-ink-muted hover:bg-surface-alt'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
               </div>
-            ) : filteredInvoices.length === 0 ? (
-              <div className="p-12 text-center text-ink-muted text-sm">
-                لا توجد فواتير شراء وتوريد مسجلة حتى الآن.
+
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <label className="inline-flex items-center gap-1.5 font-bold text-ink-muted">
+                  <span>من</span>
+                  <input
+                    type="date"
+                    aria-label="من تاريخ"
+                    value={invoiceDayFilter?.from || ''}
+                    onChange={(e) => {
+                      const nextFrom = e.target.value;
+                      const currentTo = invoiceDayFilter?.to || '';
+                      setInvoiceDayFilter(
+                        nextFrom || currentTo ? { from: nextFrom, to: currentTo } : null
+                      );
+                    }}
+                    className="h-9 rounded-xl border border-line bg-surface text-ink-strong text-xs px-2"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1.5 font-bold text-ink-muted">
+                  <span>إلى</span>
+                  <input
+                    type="date"
+                    aria-label="إلى تاريخ"
+                    value={invoiceDayFilter?.to || ''}
+                    onChange={(e) => {
+                      const currentFrom = invoiceDayFilter?.from || '';
+                      const nextTo = e.target.value;
+                      setInvoiceDayFilter(
+                        currentFrom || nextTo ? { from: currentFrom, to: nextTo } : null
+                      );
+                    }}
+                    className="h-9 rounded-xl border border-line bg-surface text-ink-strong text-xs px-2"
+                  />
+                </label>
               </div>
-            ) : (
-              <table className="w-full text-right text-xs sm:text-sm">
-                <thead className="bg-surface-alt text-ink font-bold border-b border-line">
-                  <tr>
-                    <th className="p-3 sm:p-4">رقم الفاتورة</th>
-                    <th className="p-3 sm:p-4">المورد</th>
-                    <th className="p-3 sm:p-4">التاريخ</th>
-                    <th className="p-3 sm:p-4">إجمالي الفاتورة</th>
-                    <th className="p-3 sm:p-4">المدفوع</th>
-                    <th className="p-3 sm:p-4">المتبقي دين</th>
-                    <th className="p-3 sm:p-4 text-center">صورة الفاتورة</th>
-                    <th className="p-3 sm:p-4 text-center">التفاصيل</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-divider">
-                  {filteredInvoices.map((inv) => (
-                    <tr key={inv.id} className="hover:bg-surface-alt/60 transition-colors">
-                      <td className="p-3 sm:p-4 font-mono font-bold text-ink-strong">
-                        {inv.invoiceNumber}
-                      </td>
-                      <td className="p-3 sm:p-4 font-bold text-ink">
-                        {inv.supplierName}
-                      </td>
-                      <td className="p-3 sm:p-4 text-ink-muted text-[11px]">
-                        {formatArabicDateTime(inv.createdAt)}
-                      </td>
-                      <td className="p-3 sm:p-4 font-mono font-black text-ink-strong">
-                        {formatCurrency(inv.totalAmount)}
-                      </td>
-                      <td className="p-3 sm:p-4 font-mono text-success font-bold">
-                        {formatCurrency(inv.paidAmount)}
-                      </td>
-                      <td className="p-3 sm:p-4 font-mono font-bold">
-                        {inv.remainingAmount > 0 ? (
-                          <span className="text-danger-text font-bold">
-                            {formatCurrency(inv.remainingAmount)}
-                          </span>
-                        ) : (
-                          <span className="text-success">مسدد بالكامل</span>
-                        )}
-                      </td>
-                      <td className="p-3 sm:p-4 text-center">
-                        {inv.invoicePhotoUrl ? (
-                          <button
-                            type="button"
-                            onClick={() => setEnlargedPhoto(inv.invoicePhotoUrl || null)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-info-bg border border-info-border text-ink-strong hover:border-flame text-xs font-bold transition-colors"
-                          >
-                            <ImageIcon strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                            <span>مرفقة</span>
-                          </button>
-                        ) : (
-                          <span className="text-[11px] text-ink-muted">بدون صورة</span>
-                        )}
-                      </td>
-                      <td className="p-3 sm:p-4 text-center">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => setViewingInvoice(inv)}
-                          className="text-xs gap-1"
-                        >
-                          <Eye strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                          <span>عرض الفاتورة</span>
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            </div>
+
+            {invoiceDayFilter !== null && (
+              <div className="flex items-center gap-3 text-xs">
+                <span className="font-bold text-ink-strong">
+                  {filteredInvoices.length} فاتورة في الفترة المحددة
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setInvoiceDayFilter(null)}
+                  className="font-bold text-primary hover:underline"
+                >
+                  مسح الفلتر
+                </button>
+              </div>
             )}
-          </CardContent>
-        </Card>
+          </div>
+
+          <Card>
+            <CardHeader className="py-3 bg-surface-alt border-b border-line">
+              <CardTitle className="text-sm font-bold flex items-center justify-between">
+                <span>جميع فواتير الشراء والتوريد المسجلة ({filteredInvoices.length})</span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="p-0">
+              {isInitialLoading && purchaseInvoices.length === 0 ? (
+                <div className="p-4">
+                  <TableSkeletonRows columns={7} rows={3} />
+                </div>
+              ) : filteredInvoices.length === 0 ? (
+                <div className="p-12 text-center text-ink-muted text-sm">
+                  {invoiceDayFilter !== null
+                    ? 'لا توجد فواتير في هذه الفترة'
+                    : 'لا توجد فواتير شراء وتوريد مسجلة حتى الآن.'}
+                </div>
+              ) : (
+                <>
+                  {/* بطاقات الموبايل */}
+                  <div
+                    className="md:hidden divide-y divide-divider"
+                    data-invoices-mobile-list="true"
+                  >
+                    {filteredInvoices.map((inv) => {
+                      const { date, time } = formatArabicDateParts(inv.createdAt, shopTimezone);
+                      return (
+                        <div key={inv.id} className="p-4 space-y-3">
+                          <div className="flex items-start justify-between gap-2">
+                            <p className="text-sm font-black text-ink-strong truncate">
+                              {inv.supplierName}
+                            </p>
+                            {inv.remainingAmount > 0 ? (
+                              <Badge variant="danger" className="font-mono shrink-0">
+                                {formatCurrency(inv.remainingAmount)}
+                              </Badge>
+                            ) : (
+                              <Badge variant="success" className="shrink-0">
+                                مسدد بالكامل
+                              </Badge>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] font-mono font-bold text-ink-muted">
+                              {inv.invoiceNumber}
+                            </span>
+                            <span className="inline-flex items-center gap-1.5">
+                              <span className="text-xs font-bold text-ink-strong">{date}</span>
+                              {time && (
+                                <span className="text-[10px] text-ink-muted font-mono">{time}</span>
+                              )}
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface-alt border border-line p-2.5 text-center">
+                            <div>
+                              <span className="block text-[10px] text-ink-muted">الإجمالي</span>
+                              <span className="font-mono font-bold text-xs text-ink-strong">
+                                {formatCurrency(inv.totalAmount)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] text-ink-muted">المدفوع</span>
+                              <span className="font-mono font-bold text-xs text-success">
+                                {formatCurrency(inv.paidAmount)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="block text-[10px] text-ink-muted">المتبقي</span>
+                              <span
+                                className={`font-mono font-bold text-xs ${
+                                  inv.remainingAmount > 0 ? 'text-danger-text' : 'text-success'
+                                }`}
+                              >
+                                {formatCurrency(inv.remainingAmount)}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() => setViewingInvoice(inv)}
+                              className="flex-1 text-xs gap-1 font-bold"
+                            >
+                              <Eye strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                              <span>عرض الفاتورة</span>
+                            </Button>
+                            {inv.invoicePhotoUrl && (
+                              <button
+                                type="button"
+                                onClick={() => setEnlargedPhoto(inv.invoicePhotoUrl || null)}
+                                className="inline-flex items-center gap-1 px-2.5 h-9 rounded-control bg-info-bg border border-info-border text-ink-strong hover:border-flame text-xs font-bold transition-colors shrink-0"
+                              >
+                                <ImageIcon
+                                  strokeWidth={ICON_TOKENS.strokeWidth}
+                                  className="w-3.5 h-3.5"
+                                />
+                                <span>مرفقة</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* جدول سطح المكتب */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-right text-xs sm:text-sm">
+                      <thead className="bg-surface-alt text-ink font-bold border-b border-line">
+                        <tr>
+                          <th className="p-3 sm:p-4">رقم الفاتورة</th>
+                          <th className="p-3 sm:p-4">المورد</th>
+                          <th className="p-3 sm:p-4">التاريخ</th>
+                          <th className="p-3 sm:p-4">إجمالي الفاتورة</th>
+                          <th className="p-3 sm:p-4">المدفوع</th>
+                          <th className="p-3 sm:p-4">المتبقي دين</th>
+                          <th className="p-3 sm:p-4 text-center">صورة الفاتورة</th>
+                          <th className="p-3 sm:p-4 text-center">التفاصيل</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-divider">
+                        {filteredInvoices.map((inv) => {
+                          const { date, time } = formatArabicDateParts(inv.createdAt, shopTimezone);
+                          return (
+                            <tr key={inv.id} className="hover:bg-surface-alt/60 transition-colors">
+                              <td className="p-3 sm:p-4 font-mono font-bold text-ink-strong">
+                                {inv.invoiceNumber}
+                              </td>
+                              <td className="p-3 sm:p-4 font-bold text-ink">
+                                {inv.supplierName}
+                              </td>
+                              <td className="p-3 sm:p-4 whitespace-nowrap text-right">
+                                <span className="block text-xs font-bold text-ink-strong">
+                                  {date}
+                                </span>
+                                {time && (
+                                  <span className="block text-[10px] text-ink-muted font-mono">
+                                    {time}
+                                  </span>
+                                )}
+                              </td>
+                              <td className="p-3 sm:p-4 font-mono font-black text-ink-strong">
+                                {formatCurrency(inv.totalAmount)}
+                              </td>
+                              <td className="p-3 sm:p-4 font-mono text-success font-bold">
+                                {formatCurrency(inv.paidAmount)}
+                              </td>
+                              <td className="p-3 sm:p-4 font-mono font-bold">
+                                {inv.remainingAmount > 0 ? (
+                                  <span className="text-danger-text font-bold">
+                                    {formatCurrency(inv.remainingAmount)}
+                                  </span>
+                                ) : (
+                                  <span className="text-success">مسدد بالكامل</span>
+                                )}
+                              </td>
+                              <td className="p-3 sm:p-4 text-center">
+                                {inv.invoicePhotoUrl ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setEnlargedPhoto(inv.invoicePhotoUrl || null)}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-info-bg border border-info-border text-ink-strong hover:border-flame text-xs font-bold transition-colors"
+                                  >
+                                    <ImageIcon
+                                      strokeWidth={ICON_TOKENS.strokeWidth}
+                                      className="w-3.5 h-3.5"
+                                    />
+                                    <span>مرفقة</span>
+                                  </button>
+                                ) : (
+                                  <span className="text-[11px] text-ink-muted">بدون صورة</span>
+                                )}
+                              </td>
+                              <td className="p-3 sm:p-4 text-center">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setViewingInvoice(inv)}
+                                  className="text-xs gap-1"
+                                >
+                                  <Eye
+                                    strokeWidth={ICON_TOKENS.strokeWidth}
+                                    className="w-3.5 h-3.5"
+                                  />
+                                  <span>عرض الفاتورة</span>
+                                </Button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </CardContent>
+          </Card>
+        </div>
       )}
 
       {/* نافذة كشف حساب المورد التفصيلي */}
@@ -759,8 +986,8 @@ export default function SuppliersPage() {
                               : 'hover:bg-surface-alt/60'
                           }
                         >
-                          <td className="p-2.5 font-mono text-ink-muted text-[11px]">
-                            {row.dayKey || row.date.split('T')[0]}
+                          <td className="p-2.5 whitespace-nowrap text-xs font-bold text-ink-strong">
+                            {formatArabicDateParts(row.dayKey || row.date, shopTimezone).date}
                           </td>
                           <td className="p-2.5 font-bold">
                             {row.type === 'OPENING' ? (
@@ -1291,7 +1518,17 @@ export default function SuppliersPage() {
       )}
 
       {/* نافذة تفاصيل فاتورة الشراء */}
-      {viewingInvoice && (
+      {viewingInvoice && (() => {
+        const viewingDateParts = formatArabicDateParts(viewingInvoice.createdAt, shopTimezone);
+        const viewingTotalQty = Number(
+          viewingInvoice.items
+            .reduce((sum, item) => sum + Number(item.quantity || 0), 0)
+            .toFixed(3)
+        );
+        const viewingSupplier = viewingInvoice.supplierId
+          ? suppliers.find((s) => s.id === viewingInvoice.supplierId) || null
+          : null;
+        return (
         <Dialog
           isOpen={true}
           onClose={() => setViewingInvoice(null)}
@@ -1314,9 +1551,14 @@ export default function SuppliersPage() {
               </div>
               <div>
                 <span className="text-ink-muted block mb-0.5">تاريخ التوريد:</span>
-                <span className="font-bold text-ink">
-                  {formatArabicDateTime(viewingInvoice.createdAt)}
+                <span className="block text-xs font-bold text-ink-strong">
+                  {viewingDateParts.date}
                 </span>
+                {viewingDateParts.time && (
+                  <span className="block text-[10px] text-ink-muted font-mono">
+                    {viewingDateParts.time}
+                  </span>
+                )}
               </div>
               <div>
                 <span className="text-ink-muted block mb-0.5">طريقة السداد:</span>
@@ -1331,6 +1573,24 @@ export default function SuppliersPage() {
                           ? 'آجل بالكامل'
                           : 'تحويل بنكي'}
                 </Badge>
+              </div>
+              <div>
+                <span className="text-ink-muted block mb-0.5">سجّلها:</span>
+                <span className="font-bold text-ink-strong">
+                  {viewingInvoice.createdByName || 'غير مسجل'}
+                </span>
+              </div>
+              <div>
+                <span className="text-ink-muted block mb-0.5">عدد الأصناف:</span>
+                <span className="font-mono font-bold text-ink-strong">
+                  {formatNumber(viewingInvoice.items.length)}
+                </span>
+              </div>
+              <div>
+                <span className="text-ink-muted block mb-0.5">إجمالي الكمية:</span>
+                <span className="font-mono font-bold text-ink-strong">
+                  {formatNumber(viewingTotalQty)}
+                </span>
               </div>
             </div>
 
@@ -1417,14 +1677,29 @@ export default function SuppliersPage() {
               )}
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-divider">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-divider">
+              {viewingSupplier && (
+                <Button
+                  variant="outline"
+                  size="md"
+                  onClick={() => {
+                    setViewingInvoice(null);
+                    setLedgerSupplier(viewingSupplier);
+                  }}
+                  className="gap-1.5 font-bold"
+                >
+                  <BookOpen strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                  <span>كشف حساب المورد</span>
+                </Button>
+              )}
               <Button variant="outline" size="md" onClick={() => setViewingInvoice(null)}>
                 إغلاق النافذة
               </Button>
             </div>
           </div>
         </Dialog>
-      )}
+        );
+      })()}
 
       {/* نافذة تكبير الصورة */}
       {enlargedPhoto && (

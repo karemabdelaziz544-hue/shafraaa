@@ -38,7 +38,18 @@ type RangeFilter = '14d' | '30d' | '90d' | 'all';
 export default function ProductReportPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
-  const { products, stockMovements, can, isInitialLoading } = useShop();
+  const { products, stockMovements, purchaseInvoices = [], can, isInitialLoading } = useShop();
+
+  const purchaseInvoiceById = useMemo(
+    () => new Map(purchaseInvoices.map((inv) => [inv.id, inv])),
+    [purchaseInvoices]
+  );
+  const stockRefResolver = useMemo(
+    () => ({
+      purchaseInvoice: (id: string) => purchaseInvoiceById.get(id) || null,
+    }),
+    [purchaseInvoiceById]
+  );
 
   const canViewCost = can('finance.view_cost_profit');
   const canExport = can('export.data');
@@ -150,7 +161,7 @@ export default function ProductReportPage() {
       صادر: m.quantityDelta < 0 ? Math.abs(m.quantityDelta) : 0,
       'الرصيد بعد الحركة': m.balanceAfter,
       ...(canViewCost ? { 'تكلفة الوحدة': m.unitCost ?? '' } : {}),
-      المرجع: getStockReferenceLink(m.referenceType, m.referenceId).label,
+      المرجع: getStockReferenceLink(m.referenceType, m.referenceId, stockRefResolver).label,
       ملاحظات: m.note || '',
     }));
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ledgerRows), 'سجل الحركات');
@@ -387,7 +398,11 @@ export default function ProductReportPage() {
                 {rangeMovements.map((mv) => {
                   const meta = MOVEMENT_TYPE_META[mv.movementType];
                   const isInbound = mv.quantityDelta > 0;
-                  const refLink = getStockReferenceLink(mv.referenceType, mv.referenceId);
+                  const refLink = getStockReferenceLink(
+                    mv.referenceType,
+                    mv.referenceId,
+                    stockRefResolver
+                  );
                   return (
                     <tr key={mv.id} className="hover:bg-surface-alt/60 transition-colors">
                       <td className="p-3 sm:p-4 whitespace-nowrap font-mono text-xs text-ink-muted">

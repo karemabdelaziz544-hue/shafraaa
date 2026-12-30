@@ -49,11 +49,23 @@ export default function ProductDetailPage() {
   const {
     products,
     stockMovements,
+    purchaseInvoices = [],
     adjustProductStock,
     getCategoryPath,
     can,
     isInitialLoading,
   } = useShop();
+
+  const purchaseInvoiceById = useMemo(
+    () => new Map(purchaseInvoices.map((inv) => [inv.id, inv])),
+    [purchaseInvoices]
+  );
+  const stockRefResolver = useMemo(
+    () => ({
+      purchaseInvoice: (id: string) => purchaseInvoiceById.get(id) || null,
+    }),
+    [purchaseInvoiceById]
+  );
 
   const canViewCost = can('finance.view_cost_profit');
   const canAdjustStock = can('inventory.manage') || can('products.edit');
@@ -395,7 +407,11 @@ export default function ProductDetailPage() {
                   {filteredMovements.map((mv) => {
                     const meta = MOVEMENT_TYPE_META[mv.movementType];
                     const isInbound = mv.quantityDelta > 0;
-                    const refLink = getStockReferenceLink(mv.referenceType, mv.referenceId);
+                    const refLink = getStockReferenceLink(
+                      mv.referenceType,
+                      mv.referenceId,
+                      stockRefResolver
+                    );
 
                     return (
                       <tr key={mv.id} className="hover:bg-surface-alt/60 transition-colors">
