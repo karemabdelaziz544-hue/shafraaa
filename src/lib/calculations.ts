@@ -10,6 +10,11 @@
  */
 
 import { DEFAULT_SHOP_TIMEZONE, toShopDateKey } from '@/lib/timezone';
+import {
+  buildWalletBreakdown,
+  type ShopWallet,
+  type WalletBreakdownRow,
+} from '@/lib/wallets';
 
 export interface ProductItem {
   id: string;
@@ -488,6 +493,7 @@ export interface SupplierStatementEntry {
   title: string;
   reference: string;
   method?: string;
+  walletId?: string | null;
   debitOwed: number;
   creditPaid: number;
   runningBalance: number;
@@ -515,6 +521,7 @@ export function buildSupplierStatement(params: {
     supplierId: string;
     amount: number;
     paymentMethod: string;
+    walletId?: string | null;
     paymentDate?: string;
     notes?: string;
     createdAt: string;
@@ -581,6 +588,7 @@ export function buildSupplierStatement(params: {
       title: 'سداد دفعة للمورد',
       reference: pay.notes || 'سداد نقدي/إلكتروني',
       method: pay.paymentMethod,
+      walletId: pay.walletId || null,
       debitOwed: 0,
       creditPaid: Number(Number(pay.amount || 0).toFixed(2)),
       notes: pay.notes,
@@ -624,6 +632,7 @@ export function buildSupplierStatement(params: {
       title: row.title,
       reference: row.reference,
       method: row.method,
+      walletId: row.walletId ?? null,
       debitOwed: row.debitOwed,
       creditPaid: row.creditPaid,
       runningBalance: running,
@@ -882,6 +891,7 @@ export interface DrawerSessionMovementTotals {
   openingCash: number;
   cashSales: number;
   walletTotal: number;
+  walletBreakdown: WalletBreakdownRow[];
   instapayTotal: number;
   cashReturns: number;
   cashDebtPayments: number;
@@ -919,6 +929,7 @@ export function computeDrawerSessionTotals(params: {
     deletedAt?: string | null;
     paymentMethod: string;
     paidAmount: number;
+    walletId?: string | null;
   }>;
   salesReturns?: Array<{
     drawerSessionId?: string | null;
@@ -966,7 +977,9 @@ export function computeDrawerSessionTotals(params: {
     businessDate: string;
     method: string;
     amount: number;
+    walletId?: string | null;
   }>;
+  shopWallets?: ShopWallet[];
   timeZone?: string;
 }): DrawerSessionMovementTotals {
   const { session } = params;
@@ -1002,13 +1015,16 @@ export function computeDrawerSessionTotals(params: {
   let cashSales = 0;
   let walletTotal = 0;
   let instapayTotal = 0;
+  const walletBreakdownRows: Array<{ walletId?: string | null; amount: number }> = [];
   for (const inv of params.salesInvoices || []) {
     if (inv.deletedAt || inv.status === 'cancelled') continue;
     if (!belongsToSession({ drawerSessionId: inv.drawerSessionId, createdAt: inv.createdAt })) continue;
     const paid = Number(inv.paidAmount || 0);
     if (inv.paymentMethod === 'cash') cashSales += paid;
-    else if (inv.paymentMethod === 'wallet') walletTotal += paid;
-    else if (inv.paymentMethod === 'instapay') instapayTotal += paid;
+    else if (inv.paymentMethod === 'wallet') {
+      walletTotal += paid;
+      walletBreakdownRows.push({ walletId: inv.walletId ?? null, amount: paid });
+    } else if (inv.paymentMethod === 'instapay') instapayTotal += paid;
   }
 
   let pendingCollectionsCash = 0;
@@ -1026,6 +1042,7 @@ export function computeDrawerSessionTotals(params: {
     } else if (ip.method === 'wallet') {
       pendingCollectionsWallet += amt;
       walletTotal += amt;
+      walletBreakdownRows.push({ walletId: ip.walletId ?? null, amount: amt });
     } else if (ip.method === 'instapay') {
       pendingCollectionsInstapay += amt;
       instapayTotal += amt;
@@ -1105,6 +1122,7 @@ export function computeDrawerSessionTotals(params: {
   const openingCash = roundMoney2(Number(session.openingCash || 0));
   const rCashSales = roundMoney2(cashSales);
   const rWalletTotal = roundMoney2(walletTotal);
+  const walletBreakdown = buildWalletBreakdown(walletBreakdownRows, params.shopWallets || []);
   const rInstapayTotal = roundMoney2(instapayTotal);
   const rCashReturns = roundMoney2(cashReturns);
   const rCashDebt = roundMoney2(cashDebtPayments);
@@ -1131,6 +1149,7 @@ export function computeDrawerSessionTotals(params: {
     openingCash,
     cashSales: rCashSales,
     walletTotal: rWalletTotal,
+    walletBreakdown,
     instapayTotal: rInstapayTotal,
     cashReturns: rCashReturns,
     cashDebtPayments: rCashDebt,

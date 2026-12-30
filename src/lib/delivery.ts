@@ -28,6 +28,7 @@ export interface InvoicePayment {
   method: DeliveryCollectMethod;
   businessDate: string; // YYYY-MM-DD in shop timezone
   drawerSessionId?: string | null;
+  walletId?: string | null;
   notes?: string;
   createdBy?: string | null;
   createdAt: string;

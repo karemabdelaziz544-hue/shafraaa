@@ -36,6 +36,7 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Dialog } from '@/components/ui/dialog';
 import { formatCurrency } from '@/lib/formatters';
 import { DEFAULT_SHOP_TIMEZONE, toShopDateKey } from '@/lib/timezone';
+import { getActiveWallets, resolveWalletName } from '@/lib/wallets';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 const TIMELINE_STEPS: Array<{
@@ -72,6 +73,8 @@ export default function DeliveryPage() {
     deliveryOrders = [],
     deliveryOrderEvents = [],
     salesInvoices = [],
+    invoicePayments = [],
+    shopWallets = [],
     features = { preparations: false, returns: true, delivery: false },
     shopTimezone = DEFAULT_SHOP_TIMEZONE,
     updateDeliveryStatus,
@@ -100,11 +103,14 @@ export default function DeliveryPage() {
     remainingAmount: number;
   } | null>(null);
   const [collectMethod, setCollectMethod] = useState<DeliveryCollectMethod>('cash');
+  const [collectWalletId, setCollectWalletId] = useState<string | null>(null);
   const [collectAmountInput, setCollectAmountInput] = useState('');
   const [collectNotes, setCollectNotes] = useState('');
   const [collectError, setCollectError] = useState<string | null>(null);
   const [collectSaveState, setCollectSaveState] = useState<SaveButtonState>('idle');
   const collectLockRef = useRef(false);
+
+  const activeWallets = useMemo(() => getActiveWallets(shopWallets), [shopWallets]);
 
   const invoiceById = useMemo(() => {
     const map = new Map<string, (typeof salesInvoices)[number]>();
@@ -306,6 +312,7 @@ export default function DeliveryPage() {
   ) => {
     setCollectOrder({ delivery: order, invoiceNumber, remainingAmount });
     setCollectMethod('cash');
+    setCollectWalletId(null);
     setCollectAmountInput(String(remainingAmount));
     setCollectNotes('');
     setCollectError(null);
@@ -321,6 +328,10 @@ export default function DeliveryPage() {
       );
       return;
     }
+    if (collectMethod === 'wallet' && activeWallets.length > 0 && !collectWalletId) {
+      setCollectError('اختار المحفظة اللي استلمت المبلغ.');
+      return;
+    }
     collectLockRef.current = true;
     setCollectSaveState('saving');
     setCollectError(null);
@@ -328,6 +339,7 @@ export default function DeliveryPage() {
       invoiceId: collectOrder.delivery.invoiceId,
       amount: parsed,
       method: collectMethod,
+      walletId: collectMethod === 'wallet' ? collectWalletId : null,
       notes: collectNotes.trim() || undefined,
     });
     if (!res.ok) {
@@ -821,38 +833,51 @@ export default function DeliveryPage() {
                       {formatCurrency(selectedInvoice.totalAmount)}
                     </span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    {isPaid ? (
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-success">
-                        <span className="w-2 h-2 rounded-full bg-success" />
-                        <span>مدفوع</span>
-                      </span>
-                    ) : (
-                      <>
-                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-warning">
-                          <span className="w-2 h-2 rounded-full bg-warning" />
-                          <span>معلقة</span>
+                  <div className="flex flex-col items-end gap-1">
+                    <div className="flex items-center gap-2">
+                      {isPaid ? (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-success">
+                          <span className="w-2 h-2 rounded-full bg-success" />
+                          <span>مدفوع</span>
                         </span>
-                        {canCollect && selectedInvoice.status !== 'cancelled' && (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            onClick={() =>
-                              handleOpenCollect(
-                                selectedOrder,
-                                selectedInvoice.invoiceNumber,
-                                remainingAmount
-                              )
-                            }
-                            className="text-xs gap-1"
-                          >
-                            <Banknote strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                            <span>تحصيل</span>
-                          </Button>
-                        )}
-                      </>
-                    )}
+                      ) : (
+                        <>
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-warning">
+                            <span className="w-2 h-2 rounded-full bg-warning" />
+                            <span>معلقة</span>
+                          </span>
+                          {canCollect && selectedInvoice.status !== 'cancelled' && (
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              onClick={() =>
+                                handleOpenCollect(
+                                  selectedOrder,
+                                  selectedInvoice.invoiceNumber,
+                                  remainingAmount
+                                )
+                              }
+                              className="text-xs gap-1"
+                            >
+                              <Banknote strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                              <span>تحصيل</span>
+                            </Button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    {invoicePayments
+                      .filter((ip) => ip.invoiceId === selectedInvoice.id)
+                      .map((ip) => (
+                        <span key={ip.id} className="text-[11px] font-semibold text-ink-muted">
+                          {ip.method === 'wallet'
+                            ? `محفظة · ${resolveWalletName(shopWallets, ip.walletId)}`
+                            : DELIVERY_PAYMENT_METHOD_LABELS[ip.method]}
+                          {' · '}
+                          <span className="font-mono">{formatCurrency(ip.amount)}</span>
+                        </span>
+                      ))}
                   </div>
                 </div>
               );
@@ -1015,7 +1040,11 @@ export default function DeliveryPage() {
                   <button
                     key={m}
                     type="button"
-                    onClick={() => setCollectMethod(m)}
+                    onClick={() => {
+                      setCollectMethod(m);
+                      if (m !== 'wallet') setCollectWalletId(null);
+                      setCollectError(null);
+                    }}
                     className={`h-9 rounded-xl text-xs font-bold border transition-colors ${
                       collectMethod === m
                         ? 'bg-primary border-primary text-primary-fg'
@@ -1026,6 +1055,36 @@ export default function DeliveryPage() {
                   </button>
                 ))}
               </div>
+              {collectMethod === 'wallet' && activeWallets.length > 0 && (
+                <div className="space-y-1.5 pt-2" data-delivery-collect-wallet-picker="true">
+                  <span className="text-xs font-bold text-ink block">المحفظة المستلمة</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeWallets.map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        aria-pressed={collectWalletId === w.id}
+                        onClick={() => {
+                          setCollectWalletId(w.id);
+                          setCollectError(null);
+                        }}
+                        className={`py-2 px-3 rounded-xl font-bold border text-xs transition-colors ${
+                          collectWalletId === w.id
+                            ? 'bg-primary text-primary-fg border-flame'
+                            : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                        }`}
+                      >
+                        {w.name}
+                      </button>
+                    ))}
+                  </div>
+                  {!collectWalletId && (
+                    <p className="text-[11px] text-danger-text font-bold">
+                      اختار المحفظة اللي استلمت المبلغ.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
             <div>
               <label htmlFor="delivery-collect-amount" className="text-xs font-bold text-ink block mb-1">
@@ -1072,7 +1131,10 @@ export default function DeliveryPage() {
                 variant="primary"
                 size="sm"
                 saveState={collectSaveState}
-                disabled={collectSaveState === 'saving'}
+                disabled={
+                  collectSaveState === 'saving' ||
+                  (collectMethod === 'wallet' && activeWallets.length > 0 && !collectWalletId)
+                }
                 onClick={handleConfirmCollect}
               >
                 تأكيد التحصيل

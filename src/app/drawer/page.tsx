@@ -12,6 +12,7 @@ import {
 import { useShop } from '@/lib/store/shop-store';
 import { computeDrawerSessionTotals } from '@/lib/calculations';
 import { evaluateClosingVarianceGate, DEFAULT_CLOSING_VARIANCE_THRESHOLD } from '@/lib/closing';
+import { buildWalletBreakdown } from '@/lib/wallets';
 import { Button, SaveButtonState } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -31,6 +32,7 @@ export default function DrawerPage() {
     salesReturns,
     customerPayments = [],
     invoicePayments = [],
+    shopWallets = [],
     expenses,
     supplierPayments,
     employeeTransactions,
@@ -67,6 +69,7 @@ export default function DrawerPage() {
       expenses,
       ownerWithdrawals,
       employeeTransactions,
+      shopWallets,
     });
   }, [
     activeDrawer,
@@ -79,7 +82,23 @@ export default function DrawerPage() {
     expenses,
     ownerWithdrawals,
     employeeTransactions,
+    shopWallets,
   ]);
+
+  const walletBreakdown = useMemo(() => {
+    if (!activeDrawer) return [];
+    const totalWallet = sessionTotals ? sessionTotals.walletTotal : activeDrawer.walletTotal;
+    const base =
+      activeDrawer.walletBreakdown && activeDrawer.walletBreakdown.length > 0
+        ? activeDrawer.walletBreakdown
+        : sessionTotals
+        ? sessionTotals.walletBreakdown
+        : buildWalletBreakdown([{ walletId: null, amount: totalWallet }], shopWallets);
+    if (base.length === 0 && totalWallet > 0) {
+      return [{ walletId: null, name: 'غير محدد', total: totalWallet }];
+    }
+    return base;
+  }, [activeDrawer, sessionTotals, shopWallets]);
 
   if (isInitialLoading) {
     return <FormReportSkeleton />;
@@ -443,12 +462,27 @@ export default function DrawerPage() {
                   </span>
                 </div>
                 <div className="pt-2 border-t border-oatmeal/15 space-y-1 text-[11px] text-oatmeal">
-                  <div className="flex items-center justify-between gap-2">
-                    <span>المحافظ الإلكترونية:</span>
-                    <span className="font-mono font-bold text-palladian">
-                      {formatCurrency(sessionTotals ? sessionTotals.walletTotal : activeDrawer.walletTotal)}
-                    </span>
-                  </div>
+                  {walletBreakdown.length > 0 ? (
+                    walletBreakdown.map((wb) => (
+                      <div
+                        key={wb.walletId ?? 'unassigned'}
+                        data-drawer-wallet-row="true"
+                        className="flex items-center justify-between gap-2"
+                      >
+                        <span>{wb.name}:</span>
+                        <span className="font-mono font-bold text-palladian">
+                          {formatCurrency(wb.total)}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <span>المحافظ الإلكترونية:</span>
+                      <span className="font-mono font-bold text-palladian">
+                        {formatCurrency(0)}
+                      </span>
+                    </div>
+                  )}
                   <div className="flex items-center justify-between gap-2">
                     <span>إنستاباي:</span>
                     <span className="font-mono font-bold text-palladian">
@@ -612,10 +646,22 @@ export default function DrawerPage() {
                   {formatCurrency(liveExpectedCash)}
                 </span>
               </div>
-              <div className="flex justify-between text-ink-muted">
-                <span>المحافظ الإلكترونية (منفصلة):</span>
-                <span>{formatCurrency(sessionTotals ? sessionTotals.walletTotal : activeDrawer.walletTotal)}</span>
-              </div>
+              {walletBreakdown.length > 0 ? (
+                walletBreakdown.map((wb) => (
+                  <div
+                    key={wb.walletId ?? 'unassigned'}
+                    className="flex justify-between text-ink-muted"
+                  >
+                    <span>{wb.name} (منفصلة):</span>
+                    <span>{formatCurrency(wb.total)}</span>
+                  </div>
+                ))
+              ) : (
+                <div className="flex justify-between text-ink-muted">
+                  <span>المحافظ الإلكترونية (منفصلة):</span>
+                  <span>{formatCurrency(0)}</span>
+                </div>
+              )}
               <div className="flex justify-between text-ink-muted">
                 <span>إنستاباي (منفصل):</span>
                 <span>{formatCurrency(sessionTotals ? sessionTotals.instapayTotal : activeDrawer.instapayTotal)}</span>

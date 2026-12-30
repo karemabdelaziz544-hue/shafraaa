@@ -6,6 +6,11 @@ import {
   toShopDateKey,
   toShopMonthKey,
 } from '@/lib/timezone';
+import {
+  buildWalletBreakdown,
+  type ShopWallet,
+  type WalletBreakdownRow,
+} from '@/lib/wallets';
 
 export type ExpenseCostType = 'fixed' | 'variable';
 
@@ -533,6 +538,7 @@ export interface DailyClosePreview {
   cashDebtPayments: number;
   cashWithdrawals: number;
   walletTotal: number;
+  walletBreakdown: WalletBreakdownRow[];
   instapayTotal: number;
   orderCount: number;
   posOrderCount: number;
@@ -553,6 +559,7 @@ export interface DailyClosePreview {
   cashReturns: number;
   pendingCollectionsCash: number;
   pendingCollectionsWallet: number;
+  pendingCollectionsWalletBreakdown: WalletBreakdownRow[];
   pendingCollectionsInstapay: number;
   pendingCollectionsCard: number;
   adjustmentsCashDelta: number;
@@ -582,6 +589,7 @@ export function computeDailyClosePreview(params: {
     totalAmount: number;
     paidAmount: number;
     paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split' | 'pending';
+    walletId?: string | null;
     status: string;
   }>;
   salesReturns: Array<{
@@ -617,7 +625,9 @@ export function computeDailyClosePreview(params: {
     businessDate: string;
     amount: number;
     method: 'cash' | 'wallet' | 'instapay' | 'card';
+    walletId?: string | null;
   }>;
+  shopWallets?: ShopWallet[];
   timeZone?: string;
 }): DailyClosePreview {
   const tz = params.timeZone || DEFAULT_SHOP_TIMEZONE;
@@ -739,22 +749,30 @@ export function computeDailyClosePreview(params: {
   let posTransfers = 0;
   let walletTotal = 0;
   let instapayTotal = 0;
+  const walletBreakdownRows: Array<{ walletId?: string | null; amount: number }> = [];
   for (const inv of dayPosInvoices) {
     if (inv.paymentMethod === 'cash' || inv.paymentMethod === 'split') {
       posCashCollected += Number(inv.paidAmount || 0);
     } else if (inv.paymentMethod === 'wallet') {
-      posTransfers += Number(inv.paidAmount || 0);
-      walletTotal += Number(inv.paidAmount || 0);
+      const paidAmt = Number(inv.paidAmount || 0);
+      posTransfers += paidAmt;
+      walletTotal += paidAmt;
+      walletBreakdownRows.push({ walletId: inv.walletId ?? null, amount: paidAmt });
     } else if (inv.paymentMethod === 'instapay') {
       posTransfers += Number(inv.paidAmount || 0);
       instapayTotal += Number(inv.paidAmount || 0);
     }
   }
   for (const st of daySettlements) {
-    if (st.paymentMethod === 'wallet') walletTotal += Number(st.amount || 0);
+    if (st.paymentMethod === 'wallet') {
+      const stAmt = Number(st.amount || 0);
+      walletTotal += stAmt;
+      walletBreakdownRows.push({ walletId: null, amount: stAmt });
+    }
     if (st.paymentMethod === 'instapay') instapayTotal += Number(st.amount || 0);
   }
   walletTotal = round2(walletTotal);
+  const walletBreakdown = buildWalletBreakdown(walletBreakdownRows, params.shopWallets || []);
   instapayTotal = round2(instapayTotal);
 
   const directCashCollected = round2(posCashCollected + directOnlineCash);
@@ -807,10 +825,13 @@ export function computeDailyClosePreview(params: {
       .filter((p) => p.method === 'cash')
       .reduce((s, p) => s + Number(p.amount || 0), 0)
   );
+  const pendingWalletPayments = dayInvoicePayments.filter((p) => p.method === 'wallet');
   const pendingCollectionsWallet = round2(
-    dayInvoicePayments
-      .filter((p) => p.method === 'wallet')
-      .reduce((s, p) => s + Number(p.amount || 0), 0)
+    pendingWalletPayments.reduce((s, p) => s + Number(p.amount || 0), 0)
+  );
+  const pendingCollectionsWalletBreakdown = buildWalletBreakdown(
+    pendingWalletPayments.map((p) => ({ walletId: p.walletId ?? null, amount: Number(p.amount || 0) })),
+    params.shopWallets || []
   );
   const pendingCollectionsInstapay = round2(
     dayInvoicePayments
@@ -838,9 +859,11 @@ export function computeDailyClosePreview(params: {
     cashDebtPayments,
     cashWithdrawals,
     walletTotal,
+    walletBreakdown,
     instapayTotal,
     pendingCollectionsCash,
     pendingCollectionsWallet,
+    pendingCollectionsWalletBreakdown,
     pendingCollectionsInstapay,
     pendingCollectionsCard,
     orderCount,

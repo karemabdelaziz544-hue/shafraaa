@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, m } from 'framer-motion';
 import {
   Truck,
@@ -36,6 +36,7 @@ import { buildSupplierStatement, checkNegativeExpectedCashImpact } from '@/lib/c
 import { findDuplicatePhone, validatePhone } from '@/lib/validation';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { getShopTodayDateKey, shiftShopDateKey, toShopDateKey } from '@/lib/timezone';
+import { getActiveWallets, resolveWalletName } from '@/lib/wallets';
 import { useToast } from '@/components/motion/toast-provider';
 
 interface PurchaseLineFormItem {
@@ -55,6 +56,7 @@ export default function SuppliersPage() {
     products,
     purchaseInvoices,
     supplierPayments,
+    shopWallets = [],
     liveExpectedCash,
     currentUserName,
     addSupplier,
@@ -98,7 +100,9 @@ export default function SuppliersPage() {
 
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wallet' | 'instapay' | 'bank'>('cash');
+  const [paymentWalletId, setPaymentWalletId] = useState<string | null>(null);
   const [paymentDate, setPaymentDate] = useState(() => getShopTodayDateKey());
+  const activeWallets = useMemo(() => getActiveWallets(shopWallets), [shopWallets]);
   const [paymentNotes, setPaymentNotes] = useState('');
   const [paymentError, setPaymentError] = useState<string | null>(null);
   const [purchaseError, setPurchaseError] = useState<string | null>(null);
@@ -282,10 +286,16 @@ export default function SuppliersPage() {
       }
     }
 
+    if (paymentMethod === 'wallet' && activeWallets.length > 0 && !paymentWalletId) {
+      setPaymentError('اختار المحفظة اللي استلمت المبلغ.');
+      return;
+    }
+
     const res = await addSupplierPayment({
       supplierId: selectedSupplier.id,
       amount: amt,
       method: paymentMethod,
+      walletId: paymentMethod === 'wallet' ? paymentWalletId : null,
       date: paymentDate,
       notes: paymentNotes,
     });
@@ -297,6 +307,7 @@ export default function SuppliersPage() {
 
     setIsPaymentModalOpen(false);
     setPaymentAmount('');
+    setPaymentWalletId(null);
     setPaymentNotes('');
     setPaymentError(null);
     setPaymentDate(getShopTodayDateKey());
@@ -399,6 +410,7 @@ export default function SuppliersPage() {
     setSelectedSupplier(s);
     setPaymentError(null);
     setPaymentAmount(s.owedBalance > 0 ? String(s.owedBalance) : '');
+    setPaymentWalletId(null);
     setPaymentDate(getShopTodayDateKey());
     setPaymentNotes('');
     setIsPaymentModalOpen(true);
@@ -1008,7 +1020,16 @@ export default function SuppliersPage() {
                             <span className="font-semibold block">{row.title}</span>
                             {row.method && (
                               <span className="text-[10px] text-ink-muted">
-                                طريقة: {row.method === 'cash' ? 'كاش' : row.method === 'wallet' ? 'محفظة' : row.method === 'instapay' ? 'إنستاباي' : 'آجل/تحويل'}
+                                طريقة:{' '}
+                                {row.method === 'cash'
+                                  ? 'كاش'
+                                  : row.method === 'wallet'
+                                  ? row.walletId
+                                    ? `محفظة · ${resolveWalletName(shopWallets, row.walletId)}`
+                                    : 'محفظة'
+                                  : row.method === 'instapay'
+                                  ? 'إنستاباي'
+                                  : 'آجل/تحويل'}
                               </span>
                             )}
                           </td>
@@ -1470,7 +1491,12 @@ export default function SuppliersPage() {
               <label className="text-xs font-bold text-ink block mb-1">طريقة الصرف والسداد</label>
               <select
                 value={paymentMethod}
-                onChange={(e: any) => setPaymentMethod(e.target.value)}
+                onChange={(e: any) => {
+                  const next = e.target.value;
+                  setPaymentMethod(next);
+                  if (next !== 'wallet') setPaymentWalletId(null);
+                  setPaymentError(null);
+                }}
                 className="w-full h-10 px-3 text-xs border border-line rounded-xl bg-surface text-ink-strong font-bold focus:outline-none focus:border-flame"
               >
                 <option value="cash">نقدًا من الدرج (يخصم من كاش الوردية الحالية)</option>
@@ -1479,6 +1505,37 @@ export default function SuppliersPage() {
                 <option value="bank">تحويل بنكي</option>
               </select>
             </div>
+
+            {paymentMethod === 'wallet' && activeWallets.length > 0 && (
+              <div className="space-y-1.5" data-supplier-wallet-picker="true">
+                <span className="text-xs font-bold text-ink block">المحفظة</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {activeWallets.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      aria-pressed={paymentWalletId === w.id}
+                      onClick={() => {
+                        setPaymentWalletId(w.id);
+                        setPaymentError(null);
+                      }}
+                      className={`py-2 px-3 rounded-xl font-bold border text-xs transition-colors ${
+                        paymentWalletId === w.id
+                          ? 'bg-primary text-primary-fg border-flame'
+                          : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                      }`}
+                    >
+                      {w.name}
+                    </button>
+                  ))}
+                </div>
+                {!paymentWalletId && (
+                  <p className="text-[11px] text-danger-text font-bold">
+                    اختار المحفظة اللي استلمت المبلغ.
+                  </p>
+                )}
+              </div>
+            )}
 
             <div>
               <label className="text-xs font-bold text-ink block mb-1">ملاحظات / رقم الإيصال</label>
@@ -1510,7 +1567,15 @@ export default function SuppliersPage() {
               </div>
             )}
 
-            <Button type="submit" size="lg" variant="danger" className="w-full font-bold">
+            <Button
+              type="submit"
+              size="lg"
+              variant="danger"
+              disabled={
+                paymentMethod === 'wallet' && activeWallets.length > 0 && !paymentWalletId
+              }
+              className="w-full font-bold"
+            >
               تأكيد صرف وحفظ السداد في كشف الحساب
             </Button>
           </form>

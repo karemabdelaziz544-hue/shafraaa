@@ -21,6 +21,7 @@ function loadTsModule(relPath, mocks = {}) {
     if (mocks[req]) return mocks[req];
     if (req === '@/lib/timezone' || req === './timezone') return loadTsModule('lib/timezone.ts');
     if (req === '@/lib/validation' || req === './validation') return loadTsModule('lib/validation.ts');
+    if (req === '@/lib/wallets' || req === './wallets') return loadTsModule('lib/wallets.ts');
     return require(req);
   };
 

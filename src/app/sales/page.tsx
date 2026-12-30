@@ -26,6 +26,7 @@ import {
   type DeliveryCollectMethod,
   type DeliveryPaymentMode,
 } from '@/lib/delivery';
+import { getActiveWallets, resolveWalletName, type ShopWallet } from '@/lib/wallets';
 import { findDuplicatePhone } from '@/lib/validation';
 import {
   validateSaleReturnRequest,
@@ -67,7 +68,7 @@ function getInvoicePaidDisplayAmount(inv: SaleInvoice): number {
   return inv.paidAmount;
 }
 
-function getPaymentMethodBadge(inv: SaleInvoice) {
+function getPaymentMethodBadge(inv: SaleInvoice, shopWallets: ShopWallet[] = []) {
   if (inv.paymentMethod === 'pending') {
     return inv.remainingAmount > 0 ? (
       <Badge variant="warning">معلقة</Badge>
@@ -87,7 +88,9 @@ function getPaymentMethodBadge(inv: SaleInvoice) {
     inv.paymentMethod === 'cash'
       ? 'كاش'
       : inv.paymentMethod === 'wallet'
-      ? 'محفظة'
+      ? inv.walletId
+        ? `محفظة · ${resolveWalletName(shopWallets, inv.walletId)}`
+        : 'محفظة'
       : inv.paymentMethod === 'instapay'
       ? 'إنستاباي'
       : 'آجل';
@@ -105,6 +108,8 @@ export default function SalesHistoryPage() {
     features = { preparations: false, returns: true, delivery: false },
     getProductPreparations,
     deliveryOrders = [],
+    invoicePayments = [],
+    shopWallets = [],
     customers = [],
     addCustomer,
     createSaleReturn,
@@ -126,8 +131,11 @@ export default function SalesHistoryPage() {
     return map;
   }, [deliveryOrders]);
 
+  const activeWallets = React.useMemo(() => getActiveWallets(shopWallets), [shopWallets]);
+
   const [collectTarget, setCollectTarget] = useState<SaleInvoice | null>(null);
   const [collectMethod, setCollectMethod] = useState<DeliveryCollectMethod>('cash');
+  const [collectWalletId, setCollectWalletId] = useState<string | null>(null);
   const [collectAmountInput, setCollectAmountInput] = useState('');
   const [collectNotes, setCollectNotes] = useState('');
   const [collectError, setCollectError] = useState<string | null>(null);
@@ -150,6 +158,7 @@ export default function SalesHistoryPage() {
   const handleOpenCollect = (inv: SaleInvoice) => {
     setCollectTarget(inv);
     setCollectMethod('cash');
+    setCollectWalletId(null);
     setCollectAmountInput(String(inv.remainingAmount));
     setCollectNotes('');
     setCollectError(null);
@@ -165,6 +174,10 @@ export default function SalesHistoryPage() {
       );
       return;
     }
+    if (collectMethod === 'wallet' && activeWallets.length > 0 && !collectWalletId) {
+      setCollectError('اختار المحفظة اللي استلمت المبلغ.');
+      return;
+    }
     collectLockRef.current = true;
     setCollectSaveState('saving');
     setCollectError(null);
@@ -172,6 +185,7 @@ export default function SalesHistoryPage() {
       invoiceId: collectTarget.id,
       amount: parsed,
       method: collectMethod,
+      walletId: collectMethod === 'wallet' ? collectWalletId : null,
       notes: collectNotes.trim() || undefined,
     });
     if (!res.ok) {
@@ -743,7 +757,7 @@ export default function SalesHistoryPage() {
                               )}
                           </>
                         )}
-                        {getPaymentMethodBadge(inv)}
+                        {getPaymentMethodBadge(inv, shopWallets)}
                       </div>
                     </div>
 
@@ -875,7 +889,7 @@ export default function SalesHistoryPage() {
                             )}
                           </div>
                         </td>
-                        <td className="p-3 sm:p-4">{getPaymentMethodBadge(inv)}</td>
+                        <td className="p-3 sm:p-4">{getPaymentMethodBadge(inv, shopWallets)}</td>
                         <td className="p-3 sm:p-4 font-black text-ink-kpi">
                           {formatCurrency(inv.totalAmount)}
                         </td>
@@ -1015,7 +1029,48 @@ export default function SalesHistoryPage() {
                 <span className="text-ink-muted block">التاريخ:</span>
                 <p className="font-medium text-ink mt-0.5">{formatArabicDateTime(selectedInvoice.createdAt)}</p>
               </div>
+              <div>
+                <span className="text-ink-muted block">طريقة الدفع:</span>
+                <p className="font-bold text-ink-strong mt-0.5">
+                  {selectedInvoice.paymentMethod === 'pending'
+                    ? selectedInvoice.remainingAmount > 0
+                      ? 'معلقة'
+                      : 'محصّلة'
+                    : selectedInvoice.paymentMethod === 'cash'
+                    ? 'كاش'
+                    : selectedInvoice.paymentMethod === 'wallet'
+                    ? selectedInvoice.walletId
+                      ? `محفظة · ${resolveWalletName(shopWallets, selectedInvoice.walletId)}`
+                      : 'محفظة'
+                    : selectedInvoice.paymentMethod === 'instapay'
+                    ? 'إنستاباي'
+                    : 'آجل'}
+                </p>
+              </div>
             </div>
+            {(() => {
+              const relatedCollections = invoicePayments.filter(
+                (ip) => ip.invoiceId === selectedInvoice.id
+              );
+              if (relatedCollections.length === 0) return null;
+              return (
+                <div className="p-3 rounded-xl bg-surface-alt border border-line text-xs space-y-1.5">
+                  <p className="font-bold text-ink-strong">تحصيلات مسجّلة على الفاتورة:</p>
+                  {relatedCollections.map((ip) => (
+                    <div key={ip.id} className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-ink">
+                        {ip.method === 'wallet'
+                          ? `محفظة · ${resolveWalletName(shopWallets, ip.walletId)}`
+                          : DELIVERY_PAYMENT_METHOD_LABELS[ip.method]}
+                      </span>
+                      <span className="font-mono font-bold text-success">
+                        {formatCurrency(ip.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
 
             <div>
               <h4 className="text-xs font-bold text-ink mb-2">
@@ -1238,7 +1293,11 @@ export default function SalesHistoryPage() {
                   <button
                     key={m}
                     type="button"
-                    onClick={() => setCollectMethod(m)}
+                    onClick={() => {
+                      setCollectMethod(m);
+                      if (m !== 'wallet') setCollectWalletId(null);
+                      setCollectError(null);
+                    }}
                     className={`h-9 rounded-xl text-xs font-bold border transition-colors ${
                       collectMethod === m
                         ? 'bg-primary border-primary text-primary-fg'
@@ -1249,6 +1308,36 @@ export default function SalesHistoryPage() {
                   </button>
                 ))}
               </div>
+              {collectMethod === 'wallet' && activeWallets.length > 0 && (
+                <div className="space-y-1.5 pt-2" data-sales-collect-wallet-picker="true">
+                  <span className="text-xs font-bold text-ink block">المحفظة المستلمة</span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {activeWallets.map((w) => (
+                      <button
+                        key={w.id}
+                        type="button"
+                        aria-pressed={collectWalletId === w.id}
+                        onClick={() => {
+                          setCollectWalletId(w.id);
+                          setCollectError(null);
+                        }}
+                        className={`py-2 px-3 rounded-xl font-bold border text-xs transition-colors ${
+                          collectWalletId === w.id
+                            ? 'bg-primary text-primary-fg border-flame'
+                            : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                        }`}
+                      >
+                        {w.name}
+                      </button>
+                    ))}
+                  </div>
+                  {!collectWalletId && (
+                    <p className="text-[11px] text-danger-text font-bold">
+                      اختار المحفظة اللي استلمت المبلغ.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
             <div>
               <label htmlFor="sales-collect-amount" className="text-xs font-bold text-ink block mb-1">
@@ -1295,7 +1384,10 @@ export default function SalesHistoryPage() {
                 variant="primary"
                 size="sm"
                 saveState={collectSaveState}
-                disabled={collectSaveState === 'saving'}
+                disabled={
+                  collectSaveState === 'saving' ||
+                  (collectMethod === 'wallet' && activeWallets.length > 0 && !collectWalletId)
+                }
                 onClick={handleConfirmCollect}
               >
                 تأكيد التحصيل
@@ -1490,7 +1582,9 @@ export default function SalesHistoryPage() {
                     : selectedInvoice.paymentMethod === 'cash'
                     ? 'كاش'
                     : selectedInvoice.paymentMethod === 'wallet'
-                    ? 'محفظة'
+                    ? selectedInvoice.walletId
+                      ? `محفظة · ${resolveWalletName(shopWallets, selectedInvoice.walletId)}`
+                      : 'محفظة'
                     : selectedInvoice.paymentMethod === 'instapay'
                     ? 'إنستاباي'
                     : 'آجل'}

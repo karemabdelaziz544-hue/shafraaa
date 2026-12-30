@@ -51,6 +51,7 @@ export default function DailyClosePage() {
     closingAdjustments,
     closingVarianceThreshold,
     invoicePayments = [],
+    shopWallets = [],
     addShippingSettlement,
     closeDay,
     reopenClosedDay,
@@ -147,6 +148,7 @@ export default function DailyClosePage() {
         employeeTransactions,
         closingAdjustments,
         invoicePayments,
+        shopWallets,
       }),
     [
       selectedDate,
@@ -162,6 +164,7 @@ export default function DailyClosePage() {
       employeeTransactions,
       closingAdjustments,
       invoicePayments,
+      shopWallets,
     ]
   );
 
@@ -586,6 +589,16 @@ export default function DailyClosePage() {
                     {formatCurrency(display.transfersTotal)}
                   </span>
                 </div>
+                {livePreview.walletBreakdown.length > 0 && (
+                  <div className="pr-3 space-y-1 text-[11px] text-ink-muted" data-daily-close-wallet-breakdown="true">
+                    {livePreview.walletBreakdown.map((wb) => (
+                      <div key={wb.walletId ?? 'unassigned'} className="flex justify-between gap-2">
+                        <span>{wb.name}:</span>
+                        <span className="font-mono font-bold text-ink">{formatCurrency(wb.total)}</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="p-2.5 rounded-control bg-surface border border-line space-y-1.5 text-xs">
                   <p className="font-bold text-ink-strong border-b border-divider pb-1">
                     تحصيلات الفواتير المعلقة ({selectedDate})
@@ -602,6 +615,16 @@ export default function DailyClosePage() {
                       {formatCurrency(display.pendingCollectionsWallet)}
                     </span>
                   </div>
+                  {livePreview.pendingCollectionsWalletBreakdown.length > 0 && (
+                    <div className="pr-3 space-y-1 text-[11px] text-ink-muted" data-daily-close-pending-wallet-breakdown="true">
+                      {livePreview.pendingCollectionsWalletBreakdown.map((wb) => (
+                        <div key={wb.walletId ?? 'unassigned'} className="flex justify-between gap-2">
+                          <span>{wb.name}:</span>
+                          <span className="font-mono font-bold text-ink">{formatCurrency(wb.total)}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span className="text-ink-muted">إنستاباي (خارج الصندوق):</span>
                     <span className="font-mono font-bold text-info">

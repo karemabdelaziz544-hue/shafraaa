@@ -374,7 +374,7 @@ export async function loadShopDataFromSupabase(
 
   const salesSelectCols = canSeeCostProfit
     ? '*, sales_invoice_items(*)'
-    : 'id, shop_id, invoice_number, customer_id, customer_name, subtotal, discount, total_amount, paid_amount, remaining_amount, payment_method, status, drawer_session_id, notes, created_by, created_by_name, created_at, deleted_at, sales_invoice_items(id, shop_id, invoice_id, product_id, product_name, barcode, preparation_id, preparation_name, preparation_price, quantity, returned_quantity, unit_price, discount, line_total)';
+    : 'id, shop_id, invoice_number, customer_id, customer_name, subtotal, discount, total_amount, paid_amount, remaining_amount, payment_method, wallet_id, status, drawer_session_id, notes, created_by, created_by_name, created_at, deleted_at, sales_invoice_items(id, shop_id, invoice_id, product_id, product_name, barcode, preparation_id, preparation_name, preparation_price, quantity, returned_quantity, unit_price, discount, line_total)';
   const salesSelectColsLegacy =
     'id, shop_id, invoice_number, customer_id, customer_name, subtotal, discount, total_amount, paid_amount, remaining_amount, payment_method, status, drawer_session_id, notes, created_by, created_by_name, created_at, deleted_at, sales_invoice_items(id, shop_id, invoice_id, product_id, product_name, barcode, quantity, returned_quantity, unit_price, discount, line_total)';
 
@@ -714,7 +714,7 @@ export async function loadShopDataFromSupabase(
     permissions['dashboard.view']
       ? supabase
         .from('invoice_payments')
-        .select('id, invoice_id, customer_id, amount, method, business_date, drawer_session_id, notes, created_by, created_at')
+        .select('*')
         .eq('shop_id', shopId)
         .order('created_at', { ascending: false })
         .limit(1000)
@@ -864,6 +864,7 @@ export async function loadShopDataFromSupabase(
     supplierName: supplierMap.get(sp.supplier_id) || 'مورد',
     amount: Number(sp.amount || 0),
     paymentMethod: sp.payment_method || 'cash',
+    walletId: sp.wallet_id || null,
     paymentDate: sp.payment_date || String(sp.created_at).slice(0, 10),
     notes: sp.notes || '',
     drawerSessionId: sp.drawer_session_id,
@@ -918,6 +919,7 @@ export async function loadShopDataFromSupabase(
         paidAmount: Number(inv.paid_amount || 0),
         remainingAmount: Number(inv.remaining_amount || 0),
         paymentMethod: inv.payment_method,
+        walletId: inv.wallet_id || null,
         drawerSessionId: null,
         notes: '',
         status: inv.status || 'completed',
@@ -956,6 +958,7 @@ export async function loadShopDataFromSupabase(
         paidAmount: Number(inv.paid_amount || 0),
         remainingAmount: Number(inv.remaining_amount || 0),
         paymentMethod: inv.payment_method,
+        walletId: inv.wallet_id || null,
         drawerSessionId: inv.drawer_session_id,
         notes: inv.notes || '',
         status: inv.status || 'completed',
@@ -1465,6 +1468,7 @@ export async function loadShopDataFromSupabase(
           : 'cash') as DeliveryCollectMethod,
         businessDate: String(ip.business_date || '').slice(0, 10),
         drawerSessionId: ip.drawer_session_id || null,
+        walletId: ip.wallet_id || null,
         notes: ip.notes || '',
         createdBy: ip.created_by || null,
         createdAt: ip.created_at,

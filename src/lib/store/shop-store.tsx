@@ -45,9 +45,14 @@ import {
   getDefaultActiveOwner,
   type ShopOwner,
 } from '@/lib/owners';
-import type { ShopWallet } from '@/lib/wallets';
+import {
+  buildWalletBreakdown,
+  getActiveWallets,
+  type ShopWallet,
+  type WalletBreakdownRow,
+} from '@/lib/wallets';
 import { validatePhone } from '@/lib/validation';
-export type { ShopWallet };
+export type { ShopWallet, WalletBreakdownRow };
 import {
   validateDeliveryOrderInput,
   validateDeliveryTransition,
@@ -189,6 +194,7 @@ export interface SupplierPayment {
   supplierName: string;
   amount: number;
   paymentMethod: 'cash' | 'wallet' | 'instapay' | 'bank' | 'credit';
+  walletId?: string | null;
   paymentDate: string; // YYYY-MM-DD
   notes?: string;
   drawerSessionId?: string | null;
@@ -270,6 +276,7 @@ export interface SaleInvoice {
   paidAmount: number;
   remainingAmount: number;
   paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split' | 'pending';
+  walletId?: string | null;
   drawerSessionId?: string | null;
   notes?: string;
   status: 'completed' | 'returned_partial' | 'returned_full' | 'cancelled';
@@ -381,6 +388,7 @@ export interface DrawerSession {
   actualCash?: number | null;
   difference?: number | null;
   walletTotal: number;
+  walletBreakdown?: WalletBreakdownRow[];
   instapayTotal: number;
   closingNotes?: string;
   openedByName?: string;
@@ -619,6 +627,7 @@ interface ShopContextType {
         method: 'cash' | 'wallet' | 'instapay' | 'bank';
         date?: string;
         notes?: string;
+        walletId?: string | null;
       },
     amount?: number,
     method?: 'cash' | 'wallet' | 'instapay' | 'bank',
@@ -637,6 +646,7 @@ interface ShopContextType {
     }>;
     overallDiscount?: number;
     paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split' | 'pending';
+    walletId?: string | null;
     paidAmount: number;
     notes?: string;
   }) => Promise<{ ok: boolean; invoice: SaleInvoice | null; warning?: string; error?: string }>;
@@ -682,6 +692,7 @@ interface ShopContextType {
     invoiceId: string;
     amount: number;
     method: DeliveryCollectMethod;
+    walletId?: string | null;
     notes?: string;
   }) => Promise<ActionResult & { businessDate?: string; drawerSessionId?: string | null }>;
 
@@ -2700,6 +2711,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       expenses: expenses.filter((e) => !e.deletedAt),
       ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
       employeeTransactions,
+      shopWallets,
     });
     return totals.expectedCash;
   }, [
@@ -2713,6 +2725,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     expenses,
     ownerWithdrawals,
     employeeTransactions,
+    shopWallets,
   ]);
 
   const syncDrawerSessionTotalsOnServer = useCallback(
@@ -2726,7 +2739,35 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         const rpcRes = await sb.rpc('recompute_drawer_session_totals', {
           p_session_id: sessionId,
         });
-        if (!rpcRes.error) return;
+        if (!rpcRes.error) {
+          const payload = rpcRes.data as {
+            wallet_total?: number;
+            wallet_breakdown?: Array<{ wallet_id?: string | null; name?: string; total?: number }>;
+          } | null;
+          if (payload && Array.isArray(payload.wallet_breakdown)) {
+            const mappedBreakdown: WalletBreakdownRow[] = payload.wallet_breakdown.map((row) => ({
+              walletId: row.wallet_id ?? null,
+              name: String(row.name || 'غير محدد'),
+              total: Number(row.total || 0),
+            }));
+            setDrawerSessions((prev) =>
+              prev.map((d) =>
+                d.id === sessionId ? { ...d, walletBreakdown: mappedBreakdown } : d
+              )
+            );
+          } else if (payload && payload.wallet_total !== undefined) {
+            const fallbackBreakdown = buildWalletBreakdown(
+              [{ walletId: null, amount: Number(payload.wallet_total || 0) }],
+              shopWallets
+            );
+            setDrawerSessions((prev) =>
+              prev.map((d) =>
+                d.id === sessionId ? { ...d, walletBreakdown: fallbackBreakdown } : d
+              )
+            );
+          }
+          return;
+        }
         const missingRpc =
           rpcRes.error.code === '42883' || rpcRes.error.code === 'PGRST202';
         if (!missingRpc) {
@@ -4297,6 +4338,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         method: 'cash' | 'wallet' | 'instapay' | 'bank';
         date?: string;
         notes?: string;
+        walletId?: string | null;
       },
     amountArg?: number,
     methodArg?: 'cash' | 'wallet' | 'instapay' | 'bank',
@@ -4309,6 +4351,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     let method: 'cash' | 'wallet' | 'instapay' | 'bank';
     let date: string;
     let notes: string;
+    let requestedWalletId: string | null = null;
 
     if (typeof supplierIdOrData === 'object') {
       targetSupplierId = supplierIdOrData.supplierId;
@@ -4316,6 +4359,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       method = supplierIdOrData.method || 'cash';
       date = supplierIdOrData.date || getTodayDateKey(shopTimezone);
       notes = supplierIdOrData.notes || '';
+      requestedWalletId = supplierIdOrData.walletId || null;
     } else {
       targetSupplierId = supplierIdOrData;
       amount = Number((amountArg || 0).toFixed(2));
@@ -4325,6 +4369,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (amount <= 0) return { ok: false, error: 'يجب إدخال مبلغ سداد صحيح أكبر من صفر' };
+    if (method === 'wallet' && getActiveWallets(shopWallets).length > 0 && !requestedWalletId) {
+      return { ok: false, error: 'اختار المحفظة المستلمة أولاً.' };
+    }
     const locked = denyIfDateLocked(date);
     if (locked) return locked;
 
@@ -4335,12 +4382,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       : -amount;
 
     const spayId = generateUuid();
+    const resolvedWalletId = method === 'wallet' ? requestedWalletId : null;
     const newPayment: SupplierPayment = {
       id: spayId,
       supplierId: targetSupplierId,
       supplierName,
       amount,
       paymentMethod: method,
+      walletId: resolvedWalletId,
       paymentDate: date,
       notes,
       drawerSessionId: activeDrawer?.id || null,
@@ -4395,8 +4444,21 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           .eq('shop_id', sId),
         'تحديث رصيد المورد'
       );
-      assertSupabaseOk(
-        await sb.from('supplier_payments').insert({
+      let supPayInsertRes = await sb.from('supplier_payments').insert({
+        id: spayId,
+        shop_id: sId,
+        supplier_id: targetSupplierId,
+        amount,
+        payment_method: method,
+        wallet_id: resolvedWalletId,
+        payment_date: date,
+        notes: notes || null,
+        drawer_session_id: activeDrawerId,
+        created_by: uId,
+        created_by_name: currentUserName,
+      });
+      if (supPayInsertRes.error?.code === '42703' && !resolvedWalletId) {
+        supPayInsertRes = await sb.from('supplier_payments').insert({
           id: spayId,
           shop_id: sId,
           supplier_id: targetSupplierId,
@@ -4407,9 +4469,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           drawer_session_id: activeDrawerId,
           created_by: uId,
           created_by_name: currentUserName,
-        }),
-        'تسجيل سداد المورد'
-      );
+        });
+      }
+      assertSupabaseOk(supPayInsertRes, 'تسجيل سداد المورد');
       if (activeDrawerId) {
         await syncDrawerSessionTotalsOnServer(sb, sId, activeDrawerId);
       }
@@ -4438,6 +4500,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     }>;
     overallDiscount?: number;
     paymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'split' | 'pending';
+    walletId?: string | null;
     paidAmount: number;
     notes?: string;
   }): Promise<{ ok: boolean; invoice: SaleInvoice | null; warning?: string; error?: string }> => {
@@ -4445,6 +4508,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     if (denied) return { ok: false, invoice: null, error: denied.error };
     const locked = denyIfDateLocked(getTodayDateKey(shopTimezone));
     if (locked) return { ok: false, invoice: null, error: locked.error };
+
+    if (
+      data.paymentMethod === 'wallet' &&
+      getActiveWallets(shopWallets).length > 0 &&
+      !data.walletId
+    ) {
+      return { ok: false, invoice: null, error: 'اختار المحفظة المستلمة أولاً.' };
+    }
 
     const hasAnyDiscount =
       (data.overallDiscount || 0) > 0 || data.items.some((i) => (i.discount || 0) > 0);
@@ -4679,6 +4750,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       paidAmount: totals.paidAmount,
       remainingAmount: totals.remainingDebt,
       paymentMethod: data.paymentMethod,
+      walletId: data.paymentMethod === 'wallet' ? (data.walletId || null) : null,
       drawerSessionId: activeDrawer.id,
       notes: data.notes || '',
       status: 'completed',
@@ -4859,7 +4931,29 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }
 
         // 3. إدراج رأس وبنود فاتورة البيع
-        const headerInsertRes = await sb.from('sales_invoices').insert({
+        let headerInsertRes = await sb.from('sales_invoices').insert({
+            id: invId,
+            shop_id: sId,
+            invoice_number: invoiceNumber,
+            customer_id: data.customerId || null,
+            customer_name: newInvoice.customerName,
+            subtotal: newInvoice.subtotal,
+            discount: newInvoice.discount,
+            total_amount: newInvoice.totalAmount,
+            total_cost: newInvoice.totalCost,
+            gross_profit: newInvoice.grossProfit,
+            paid_amount: newInvoice.paidAmount,
+            remaining_amount: newInvoice.remainingAmount,
+            payment_method: newInvoice.paymentMethod,
+            wallet_id: newInvoice.walletId || null,
+            status: newInvoice.status,
+            drawer_session_id: activeDrawerId,
+            notes: newInvoice.notes || null,
+            created_by: uId,
+            created_by_name: currentUserName,
+          });
+        if (headerInsertRes.error?.code === '42703' && !newInvoice.walletId) {
+          headerInsertRes = await sb.from('sales_invoices').insert({
             id: invId,
             shop_id: sId,
             invoice_number: invoiceNumber,
@@ -4879,6 +4973,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             created_by: uId,
             created_by_name: currentUserName,
           });
+        }
         if (headerInsertRes.error?.code === '23514' && data.paymentMethod === 'pending') {
           throw new Error(
             'تعذر حفظ الفاتورة بحالة «معلقة» لأن تحديث قاعدة البيانات (Migration 0029: 20261229_000029_pending_payment_method.sql) لم يُطبَّق بعد. يرجى تشغيله أولاً.'
@@ -5913,6 +6008,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     invoiceId: string;
     amount: number;
     method: DeliveryCollectMethod;
+    walletId?: string | null;
     notes?: string;
   }): Promise<ActionResult & { businessDate?: string; drawerSessionId?: string | null }> => {
     const denied = denyIfUnauthorized('customers.collect_payment');
@@ -5943,6 +6039,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     ) {
       return { ok: false, error: 'طريقة الدفع غير مدعومة. المسموح: كاش، محفظة، إنستاباي، فيزا فقط.' };
     }
+    const resolvedWalletId = input.method === 'wallet' ? (input.walletId || null) : null;
+    if (input.method === 'wallet' && getActiveWallets(shopWallets).length > 0 && !resolvedWalletId) {
+      return { ok: false, error: 'اختار المحفظة المستلمة أولاً.' };
+    }
 
     const activeDrawerId = activeDrawer && activeDrawer.status === 'open' ? activeDrawer.id : null;
     const trimmedNotes = (input.notes || '').trim();
@@ -5970,6 +6070,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         customerId: invoice.customerId,
         amount: amt,
         method: input.method,
+        walletId: resolvedWalletId,
         businessDate,
         drawerSessionId: activeDrawerId,
         notes: trimmedNotes,
@@ -5991,13 +6092,31 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     const res = await runSupabaseWrite(
       'تحصيل فاتورة دليفري',
       async (sb) => {
-        const rpcRes = await sb.rpc('collect_invoice_payment', {
+        let rpcRes = await sb.rpc('collect_invoice_payment', {
           p_invoice_id: input.invoiceId,
           p_amount: amt,
           p_method: input.method,
           p_notes: trimmedNotes || null,
           p_drawer_session_id: activeDrawerId,
+          p_wallet_id: resolvedWalletId,
         });
+        if (rpcRes.error) {
+          const code = rpcRes.error.code || '';
+          const rawMsg = rpcRes.error.message || '';
+          if (
+            code === 'PGRST202' ||
+            code === '42883' ||
+            /collect_invoice_payment|could not find the function/i.test(rawMsg)
+          ) {
+            rpcRes = await sb.rpc('collect_invoice_payment', {
+              p_invoice_id: input.invoiceId,
+              p_amount: amt,
+              p_method: input.method,
+              p_notes: trimmedNotes || null,
+              p_drawer_session_id: activeDrawerId,
+            });
+          }
+        }
         if (rpcRes.error) {
           const code = rpcRes.error.code || '';
           const rawMsg = rpcRes.error.message || '';

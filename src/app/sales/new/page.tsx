@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { AnimatePresence, m } from 'framer-motion';
 import {
@@ -33,6 +33,7 @@ import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
 import { getShopTodayDateKey } from '@/lib/timezone';
 import { findDuplicatePhone, validatePhone } from '@/lib/validation';
 import { validateDeliveryOrderInput, type DeliveryPaymentMode } from '@/lib/delivery';
+import { getActiveWallets } from '@/lib/wallets';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 const BarcodeScannerModal = dynamic(
@@ -66,6 +67,7 @@ export default function NewSalePage() {
     features,
     getProductPreparations,
     customers,
+    shopWallets = [],
     shopName,
     shopTimezone,
     isDateLocked,
@@ -89,6 +91,7 @@ export default function NewSalePage() {
   const [quantityDrafts, setQuantityDrafts] = useState<Record<string, string>>({});
   const [overallDiscount, setOverallDiscount] = useState<number>(0);
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'wallet' | 'instapay' | 'credit'>('cash');
+  const [walletId, setWalletId] = useState<string | null>(null);
   const [paidAmountInput, setPaidAmountInput] = useState<string>('');
   const [isPaidAmountManual, setIsPaidAmountManual] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
@@ -113,6 +116,8 @@ export default function NewSalePage() {
   const [custSaveState, setCustSaveState] = useState<SaveButtonState>('idle');
   const saleLockRef = useRef(false);
   const custLockRef = useRef(false);
+
+  const activeWallets = useMemo(() => getActiveWallets(shopWallets), [shopWallets]);
 
   if (isInitialLoading) {
     return <PosSkeleton />;
@@ -397,6 +402,9 @@ export default function NewSalePage() {
   const isDeliveryMode = Boolean(features?.delivery && orderMode === 'delivery');
   const isDeliveryOnDelivery = isDeliveryMode && deliveryPaymentMode === 'on_delivery';
   const isDeliveryPayNow = isDeliveryMode && deliveryPaymentMode === 'now';
+  const requiresWalletChoice =
+    !isDeliveryOnDelivery && paymentMethod === 'wallet' && activeWallets.length > 0;
+  const isWalletMissing = requiresWalletChoice && !walletId;
 
   const handleCompleteSale = () => {
     if (saleLockRef.current) return;
@@ -438,8 +446,21 @@ export default function NewSalePage() {
         errorToast(msg);
         return;
       }
+      if (deliveryPaymentMode === 'now' && isWalletMissing) {
+        const msg = 'اختار المحفظة اللي استلمت المبلغ.';
+        setInvoiceWarning(msg);
+        errorToast(msg);
+        return;
+      }
       setInvoiceWarning(null);
       setIsConfirmSaleOpen(true);
+      return;
+    }
+
+    if (isWalletMissing) {
+      const msg = 'اختار المحفظة اللي استلمت المبلغ.';
+      setInvoiceWarning(msg);
+      errorToast(msg);
       return;
     }
 
@@ -535,6 +556,7 @@ export default function NewSalePage() {
         })),
         overallDiscount: effectiveOverallDiscount,
         paymentMethod: invoicePaymentMethod,
+        walletId: invoicePaymentMethod === 'wallet' ? walletId : null,
         paidAmount: invoicePaidAmount,
       });
 
@@ -583,6 +605,7 @@ export default function NewSalePage() {
       setCart([]);
       setQuantityDrafts({});
       setOverallDiscount(0);
+      setWalletId(null);
       setIsPaidAmountManual(false);
       setPaidAmountInput('');
       setSelectedCustomerId('');
@@ -865,7 +888,10 @@ export default function NewSalePage() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => setDeliveryPaymentMode('on_delivery')}
+                              onClick={() => {
+                                setDeliveryPaymentMode('on_delivery');
+                                setWalletId(null);
+                              }}
                               className={`h-9 rounded-lg text-[11px] font-bold border transition-colors ${
                                 deliveryPaymentMode === 'on_delivery'
                                   ? 'bg-primary border-primary text-primary-fg'
@@ -1107,6 +1133,7 @@ export default function NewSalePage() {
                       type="button"
                       onClick={() => {
                         setPaymentMethod('cash');
+                        setWalletId(null);
                         setIsPaidAmountManual(false);
                       }}
                       className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'cash'
@@ -1133,6 +1160,7 @@ export default function NewSalePage() {
                       type="button"
                       onClick={() => {
                         setPaymentMethod('instapay');
+                        setWalletId(null);
                         setIsPaidAmountManual(false);
                       }}
                       className={`py-2 rounded-xl font-bold border transition-colors ${paymentMethod === 'instapay'
@@ -1147,6 +1175,7 @@ export default function NewSalePage() {
                         type="button"
                         onClick={() => {
                           setPaymentMethod('credit');
+                          setWalletId(null);
                           setIsPaidAmountManual(true);
                           setPaidAmountInput('0');
                         }}
@@ -1159,6 +1188,36 @@ export default function NewSalePage() {
                       </button>
                     )}
                   </div>
+                  {requiresWalletChoice && (
+                    <div className="space-y-1.5 pt-1" data-pos-wallet-picker="true">
+                      <span className="text-xs font-bold text-ink block">المحفظة المستلمة</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {activeWallets.map((w) => (
+                          <button
+                            key={w.id}
+                            type="button"
+                            aria-pressed={walletId === w.id}
+                            onClick={() => {
+                              setWalletId(w.id);
+                              setInvoiceWarning(null);
+                            }}
+                            className={`py-2 px-3 rounded-xl font-bold border text-xs transition-colors ${
+                              walletId === w.id
+                                ? 'bg-primary text-primary-fg border-flame'
+                                : 'bg-surface-alt text-ink border-line hover:bg-oatmeal/50'
+                            }`}
+                          >
+                            {w.name}
+                          </button>
+                        ))}
+                      </div>
+                      {!walletId && (
+                        <p className="text-[11px] text-danger-text font-bold">
+                          اختار المحفظة اللي استلمت المبلغ.
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1256,7 +1315,7 @@ export default function NewSalePage() {
               <Button
                 size="xl"
                 variant={isDrawerClosed || isPeriodLocked ? 'outline' : 'primary'}
-                disabled={cart.length === 0 || isDrawerClosed}
+                disabled={cart.length === 0 || isDrawerClosed || isWalletMissing}
                 saveState={saleSaveState}
                 savedText="تم حفظ الفاتورة"
                 onClick={handleCompleteSale}
@@ -1434,7 +1493,7 @@ export default function NewSalePage() {
               type="button"
               variant="outline"
               size="md"
-              disabled={saleSaveState === 'saving'}
+              disabled={saleSaveState === 'saving' || isWalletMissing}
               onClick={() => setIsConfirmSaleOpen(false)}
             >
               رجوع
@@ -1445,7 +1504,7 @@ export default function NewSalePage() {
               size="md"
               saveState={saleSaveState}
               savedText="تم حفظ الفاتورة"
-              disabled={saleSaveState === 'saving'}
+              disabled={saleSaveState === 'saving' || isWalletMissing}
               onClick={handleConfirmCompleteSale}
             >
               تأكيد وإتمام البيع
