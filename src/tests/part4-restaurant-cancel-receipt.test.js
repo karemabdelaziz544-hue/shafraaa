@@ -459,6 +459,39 @@ test('3b) الإيصال يعرض بيانات التوصيل عند وجود ط
   assert.ok(!tWithout.includes('بيانات التوصيل'));
 });
 
+test('3c) أنماط الطباعة تضبط أحجام الخطوط بالـ pt لكل فئات Tailwind داخل الإيصال الحراري', () => {
+  const sampleInvoice = {
+    id: 'inv-print-css-1',
+    invoiceNumber: 'INV-2026-00100',
+    createdAt: '2026-12-30T10:00:00Z',
+    customerName: 'عميل نقدي',
+    paymentMethod: 'cash',
+    subtotal: 100,
+    discount: 0,
+    totalAmount: 100,
+    paidAmount: 100,
+    remainingAmount: 0,
+    items: [],
+  };
+
+  const h = createReactHarness();
+  const mod = loadTsModule(
+    'components/invoice-print-view.tsx',
+    createCommonMocks(h.ReactMock, { shopName: 'السطوحي', shopAddress: '' })
+  );
+  const tree = h.render(mod.InvoicePrintView, { invoice: sampleInvoice, onClose: () => {} });
+  const styleEl = findAll(tree, (el) => el.type === 'style')[0];
+  assert.ok(styleEl, 'يجب وجود عنصر style لأنماط الطباعة');
+  const css = getText(styleEl);
+
+  assert.match(css, /#printable-receipt\s+\.text-\\\[10px\\\]\s*\{\s*font-size:\s*9\.5pt\s*!important;/);
+  assert.match(css, /#printable-receipt\s+\.text-\\\[11px\\\]\s*\{\s*font-size:\s*10pt\s*!important;/);
+  assert.match(css, /#printable-receipt\s+\.text-xs\s*\{\s*font-size:\s*11pt\s*!important;/);
+  assert.match(css, /#printable-receipt\s+\.text-sm\s*\{\s*font-size:\s*12pt\s*!important;/);
+  assert.match(css, /#printable-receipt\s+\.text-base\s*\{\s*font-size:\s*13\.5pt\s*!important;/);
+  assert.match(css, /#printable-receipt\s+\.text-lg\s*\{\s*font-size:\s*15pt\s*!important;/);
+});
+
 test('4) نقطة البيع تفتح نافذة تأكيد قبل حفظ الفاتورة والرجوع يبقي السلة سليمة', async () => {
   const createdPayloads = [];
   const harness = createReactHarness();

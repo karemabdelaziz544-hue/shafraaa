@@ -218,6 +218,24 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
+          #printable-receipt .text-\\[10px\\] {
+            font-size: 9.5pt !important;
+          }
+          #printable-receipt .text-\\[11px\\] {
+            font-size: 10pt !important;
+          }
+          #printable-receipt .text-xs {
+            font-size: 11pt !important;
+          }
+          #printable-receipt .text-sm {
+            font-size: 12pt !important;
+          }
+          #printable-receipt .text-base {
+            font-size: 13.5pt !important;
+          }
+          #printable-receipt .text-lg {
+            font-size: 15pt !important;
+          }
         }
       `}</style>
     </div>
