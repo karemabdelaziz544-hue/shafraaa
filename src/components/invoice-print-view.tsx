@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { Printer, X, CheckCircle2 } from 'lucide-react';
 import { SaleInvoice, useShop } from '@/lib/store/shop-store';
 import { formatCurrency, formatArabicDateTime } from '@/lib/formatters';
@@ -17,10 +17,14 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
   const {
     shopName,
     shopAddress = '',
+    shopLogoUrl = null,
     customerPayments = [],
     invoicePayments = [],
     deliveryOrders = [],
   } = useShop();
+  const [logoFailedUrl, setLogoFailedUrl] = useState<string | null>(null);
+  const trimmedLogoUrl = (shopLogoUrl || '').trim();
+  const showLogo = Boolean(trimmedLogoUrl && logoFailedUrl !== trimmedLogoUrl);
   const deliveryOrder = deliveryOrders.find((d) => d.invoiceId === invoice.id);
   const trimmedAddress = shopAddress.trim();
   const isPending = invoice.paymentMethod === 'pending';
@@ -97,6 +101,16 @@ export function InvoicePrintView({ invoice, onClose, showSuccessBanner = false }
           className="font-mono text-ink-strong text-sm space-y-2.5 p-4 border border-dashed border-line rounded-xl bg-palladian/55 dark:bg-surface-alt"
         >
           <div className="text-center space-y-1 border-b border-dashed border-line pb-2">
+            {showLogo && (
+              <div className="flex justify-center pb-1">
+                <img
+                  src={trimmedLogoUrl}
+                  alt={`لوجو ${shopName}`}
+                  onError={() => setLogoFailedUrl(trimmedLogoUrl)}
+                  className="w-10 h-10 rounded-lg object-contain"
+                />
+              </div>
+            )}
             <h2 className="text-lg font-black text-ink-strong">{shopName}</h2>
             {trimmedAddress ? (
               <p className="text-xs text-ink">{trimmedAddress}</p>

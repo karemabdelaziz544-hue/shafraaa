@@ -197,6 +197,9 @@ function setupSidebarModule(h, { pathname = '/', shopState, storage }) {
     '@/components/ui/button': {
       cn: (...args) => args.filter(Boolean).join(' '),
     },
+    '@/components/ui/shop-logo': {
+      ShopLogo: () => null,
+    },
     '@/lib/store/shop-store': {
       useShop: () => shopState,
     },

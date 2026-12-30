@@ -30,18 +30,21 @@ import {
 import { canDeactivateOwner, canDeleteOwner } from '@/lib/owners';
 import { useTheme } from '@/components/layout/theme-provider';
 import { Button } from '@/components/ui/button';
+import { ShopLogo } from '@/components/ui/shop-logo';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { formatUserGreeting } from '@/lib/formatters';
 import { triggerBlobDownload } from '@/lib/export-feedback';
 import { getShopTodayDateKey } from '@/lib/timezone';
+import { validateShopLogoFile } from '@/lib/shop-logo';
 
 export default function SettingsPage() {
   const {
     shopId,
     shopName,
     shopAddress = '',
+    shopLogoUrl = null,
     businessType = DEFAULT_BUSINESS_TYPE,
     updateBusinessType,
     shopTimezone,
@@ -62,6 +65,8 @@ export default function SettingsPage() {
     updateClosingVarianceThreshold,
     updateShopName,
     updateShopAddress,
+    uploadShopLogo,
+    removeShopLogo,
     shopOwners,
     ownerWithdrawals,
     addShopOwner,
@@ -87,6 +92,10 @@ export default function SettingsPage() {
   const [shopAddressInput, setShopAddressInput] = useState(shopAddress);
   const [isSavingShopAddress, setIsSavingShopAddress] = useState(false);
   const [shopAddressMsg, setShopAddressMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const logoInputRef = useRef<HTMLInputElement | null>(null);
+  const [isUploadingLogo, setIsUploadingLogo] = useState(false);
+  const [isRemovingLogo, setIsRemovingLogo] = useState(false);
+  const [logoMsg, setLogoMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [businessTypeInput, setBusinessTypeInput] = useState<BusinessType>(businessType);
   const [isSavingBusinessType, setIsSavingBusinessType] = useState(false);
   const [businessTypeMsg, setBusinessTypeMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -208,6 +217,40 @@ export default function SettingsPage() {
   useEffect(() => {
     setShopAddressInput(shopAddress);
   }, [shopAddress]);
+
+  const handleLogoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const validation = validateShopLogoFile(file);
+    if (!validation.ok) {
+      setLogoMsg({ ok: false, text: validation.error });
+      return;
+    }
+
+    setIsUploadingLogo(true);
+    setLogoMsg(null);
+    const res = await uploadShopLogo(file);
+    setLogoMsg({
+      ok: res.ok,
+      text: res.ok
+        ? 'تم رفع لوجو المحل وتحديثه في جميع الشاشات والإيصالات بنجاح!'
+        : res.error || 'تعذر رفع لوجو المحل.',
+    });
+    setIsUploadingLogo(false);
+  };
+
+  const handleRemoveLogo = async () => {
+    setIsRemovingLogo(true);
+    setLogoMsg(null);
+    const res = await removeShopLogo();
+    setLogoMsg({
+      ok: res.ok,
+      text: res.ok ? 'تمت إزالة لوجو المحل بنجاح.' : res.error || 'تعذر إزالة لوجو المحل.',
+    });
+    setIsRemovingLogo(false);
+  };
 
   const handleSaveShopAddress = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -480,6 +523,65 @@ export default function SettingsPage() {
           <CardTitle>بيانات المحل وهوية المالك</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="pb-4 border-b border-divider space-y-2.5">
+            <div className="flex flex-wrap items-center gap-4">
+              <ShopLogo logoUrl={shopLogoUrl} shopName={shopName} size={64} />
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-3">
+                  {can('settings.manage') && (
+                    <>
+                      <input
+                        ref={logoInputRef}
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        onChange={handleLogoFileChange}
+                        aria-label="اختيار صورة لوجو المحل"
+                        className="hidden"
+                      />
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        isLoading={isUploadingLogo}
+                        disabled={isUploadingLogo || isRemovingLogo}
+                        onClick={() => logoInputRef.current?.click()}
+                      >
+                        {isUploadingLogo ? 'جاري الرفع...' : 'ارفع لوجو المحل'}
+                      </Button>
+                      {shopLogoUrl && (
+                        <button
+                          type="button"
+                          disabled={isUploadingLogo || isRemovingLogo}
+                          onClick={handleRemoveLogo}
+                          className="text-xs font-bold text-danger-text hover:underline disabled:opacity-50"
+                        >
+                          {isRemovingLogo ? 'جاري الإزالة...' : 'شيل اللوجو'}
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+                <p className="text-[11px] text-ink-muted">صورة مربعة أفضل، وأقل من ٢ ميجا.</p>
+              </div>
+            </div>
+            {logoMsg && (
+              <div
+                role={logoMsg.ok ? 'status' : 'alert'}
+                className={`p-2.5 rounded-xl text-xs font-bold border flex items-center gap-2 ${
+                  logoMsg.ok
+                    ? 'bg-success-bg border-success-border text-success'
+                    : 'bg-danger-bg border-danger-border text-danger-text'
+                }`}
+              >
+                {logoMsg.ok ? (
+                  <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                )}
+                <span>{logoMsg.text}</span>
+              </div>
+            )}
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
             <div className="sm:col-span-2">
               <span className="text-ink-muted block mb-1.5">اسم المحل:</span>

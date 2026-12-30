@@ -7,6 +7,7 @@ import { Plus, Lock, Clock, LogOut, ShoppingBag, Search } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
 import { ROLE_LABELS } from '@/lib/rbac';
 import { Button } from '@/components/ui/button';
+import { ShopLogo } from '@/components/ui/shop-logo';
 import { ThemeToggle } from '@/components/ui/theme-toggle';
 import { NAV_ITEMS } from '@/components/layout/desktop-sidebar';
 import { formatArabicDate } from '@/lib/formatters';
@@ -21,6 +22,7 @@ export function Header() {
     activeDrawer,
     currentUserName,
     shopName,
+    shopLogoUrl = null,
     userRole,
     can,
     isAuthenticated,
@@ -57,6 +59,7 @@ export function Header() {
     <header className="sticky top-0 z-20 bg-surface/95 backdrop-blur-md border-b border-line px-4 sm:px-6 py-3 flex items-center justify-between gap-3 no-print">
       {/* Page title & date */}
       <div className="flex items-center gap-3 min-w-0">
+        <ShopLogo logoUrl={shopLogoUrl} shopName={shopName} size={28} />
         <div className="min-w-0">
           <h2 className="text-page-title font-bold text-ink-strong truncate">
             {pageTitle}

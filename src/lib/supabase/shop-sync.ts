@@ -49,6 +49,12 @@ import {
   type RoleKey,
 } from '@/lib/rbac';
 import { localizeAuthAndValidationError } from '@/lib/error-messages';
+import {
+  SHOP_LOGO_BUCKET,
+  buildShopLogoPath,
+  isMissingLogoBucketError,
+  type ShopLogoExt,
+} from '@/lib/shop-logo';
 
 export function generateUuid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -100,6 +106,53 @@ export async function uploadInvoicePhotoToStorage(
   }
 }
 
+export type UploadShopLogoResult =
+  | { ok: true; publicUrl: string; path: string }
+  | { ok: false; error: string };
+
+export async function uploadShopLogoToStorage(
+  supabase: SupabaseClient,
+  shopId: string,
+  file: Blob | File,
+  ext: ShopLogoExt,
+  contentType: string
+): Promise<UploadShopLogoResult> {
+  const path = buildShopLogoPath(shopId, ext);
+  try {
+    const { error } = await supabase.storage
+      .from(SHOP_LOGO_BUCKET)
+      .upload(path, file, { upsert: true, contentType });
+    if (error) {
+      if (isMissingLogoBucketError(error)) {
+        return {
+          ok: false,
+          error:
+            'حاوية لوجو المحل (shop-logos) غير مفعّلة بعد؛ يرجى تطبيق التحديث 0035 أولاً.',
+        };
+      }
+      return {
+        ok: false,
+        error: localizeAuthAndValidationError(error.message, 'تعذر رفع لوجو المحل.'),
+      };
+    }
+    const { data } = supabase.storage.from(SHOP_LOGO_BUCKET).getPublicUrl(path);
+    if (!data?.publicUrl) {
+      return { ok: false, error: 'تعذر الحصول على رابط اللوجو بعد الرفع.' };
+    }
+    const sep = data.publicUrl.includes('?') ? '&' : '?';
+    return {
+      ok: true,
+      publicUrl: `${data.publicUrl}${sep}v=${Date.now()}`,
+      path,
+    };
+  } catch (e: any) {
+    return {
+      ok: false,
+      error: localizeAuthAndValidationError(e?.message, 'تعذر رفع لوجو المحل.'),
+    };
+  }
+}
+
 import { DEFAULT_SHOP_TIMEZONE } from '@/lib/timezone';
 import {
   getBusinessFeatures,
@@ -111,6 +164,7 @@ export interface LoadedShopPayload {
   shopId: string;
   shopName: string;
   shopAddress: string;
+  shopLogoUrl: string | null;
   businessType: BusinessType;
   shopTimezone: string;
   closingVarianceThreshold: number;
@@ -218,6 +272,9 @@ export async function loadShopDataFromSupabase(
   const shopRow = Array.isArray(profile.shops) ? profile.shops[0] : profile.shops;
   const shopName = (shopRow as { name?: string } | null)?.name || 'محل شفرة';
   const shopAddress = ((shopRow as { address?: string | null } | null)?.address || '').trim();
+  const rawLogoUrl = (shopRow as { logo_url?: string | null } | null)?.logo_url;
+  const shopLogoUrl =
+    typeof rawLogoUrl === 'string' && rawLogoUrl.trim().length > 0 ? rawLogoUrl.trim() : null;
   const businessType = normalizeBusinessType(
     (shopRow as { business_type?: string | null } | null)?.business_type
   );
@@ -1479,6 +1536,7 @@ export async function loadShopDataFromSupabase(
       shopId,
       shopName,
       shopAddress,
+      shopLogoUrl,
       businessType,
       shopTimezone,
       closingVarianceThreshold,

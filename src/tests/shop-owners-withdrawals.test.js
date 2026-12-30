@@ -204,6 +204,9 @@ function createCommonUiMocks(ReactMock, shopState) {
       Button: ({ children, isLoading, ...rest }) =>
         ReactMock.createElement('button', { ...rest, 'data-loading': isLoading }, ...(children || [])),
     },
+    '@/components/ui/shop-logo': {
+      ShopLogo: () => null,
+    },
     '@/components/ui/card': {
       Card: passthrough('div'),
       CardHeader: passthrough('div'),

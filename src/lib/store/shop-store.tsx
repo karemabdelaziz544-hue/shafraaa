@@ -25,7 +25,9 @@ import {
   generateUuid,
   loadShopDataFromSupabase,
   uploadInvoicePhotoToStorage,
+  uploadShopLogoToStorage,
 } from '@/lib/supabase/shop-sync';
+import { SHOP_LOGO_BUCKET, validateShopLogoFile } from '@/lib/shop-logo';
 import {
   getDefaultHomeRoute,
   hasPermission,
@@ -464,6 +466,7 @@ interface ShopContextType {
   userId: string | null;
   shopName: string;
   shopAddress: string;
+  shopLogoUrl: string | null;
   businessType: BusinessType;
   features: BusinessFeatures;
   shopTimezone: string;
@@ -480,6 +483,8 @@ interface ShopContextType {
   updateSessionTimeout: (minutes: number) => Promise<ActionResult>;
   updateShopName: (newName: string) => Promise<ActionResult>;
   updateShopAddress: (newAddress: string) => Promise<ActionResult>;
+  uploadShopLogo: (file: File) => Promise<ActionResult>;
+  removeShopLogo: () => Promise<ActionResult>;
   updateBusinessType: (type: BusinessType) => Promise<ActionResult>;
   completeFastLogin: (payload: {
     user: { id: string; email?: string | null };
@@ -488,6 +493,7 @@ interface ShopContextType {
       shopId: string;
       shopName: string;
       shopAddress?: string;
+      shopLogoUrl?: string | null;
       businessType?: BusinessType;
       ownerName: string;
       fullName: string;
@@ -1729,6 +1735,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const lastActivityRef = useRef<number>(Date.now());
   const [shopName, setShopName] = useState('محل شفرة');
   const [shopAddress, setShopAddress] = useState('');
+  const [shopLogoUrl, setShopLogoUrl] = useState<string | null>(null);
   const [businessType, setBusinessType] = useState<BusinessType>(DEFAULT_BUSINESS_TYPE);
   const features = useMemo(() => getBusinessFeatures(businessType), [businessType]);
   const [shopTimezone, setShopTimezone] = useState<string>(DEFAULT_SHOP_TIMEZONE);
@@ -1881,6 +1888,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setShopId(p.shopId);
       setShopName(p.shopName);
       setShopAddress((p.shopAddress || '').trim());
+      setShopLogoUrl(p.shopLogoUrl || null);
       setBusinessType(normalizeBusinessType(p.businessType));
       setShopTimezone(p.shopTimezone || DEFAULT_SHOP_TIMEZONE);
       setClosingVarianceThreshold(
@@ -2058,6 +2066,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         shopId: string;
         shopName: string;
         shopAddress?: string;
+        shopLogoUrl?: string | null;
         businessType?: BusinessType;
         ownerName: string;
         fullName: string;
@@ -2075,6 +2084,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setShopName(bootstrap.shopName);
       if (typeof bootstrap.shopAddress === 'string') {
         setShopAddress(bootstrap.shopAddress.trim());
+      }
+      if (bootstrap.shopLogoUrl !== undefined) {
+        setShopLogoUrl(bootstrap.shopLogoUrl || null);
       }
       setBusinessType(normalizeBusinessType(bootstrap.businessType));
       setOwnerName(bootstrap.ownerName);
@@ -2199,6 +2211,156 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     },
     [supabase, userRole, userId]
   );
+
+  const uploadShopLogo = useCallback(
+    async (file: File): Promise<ActionResult> => {
+      if (!can('settings.manage')) {
+        return { ok: false, error: 'ليس لديك صلاحية تعديل إعدادات المحل.' };
+      }
+
+      const validation = validateShopLogoFile(file);
+      if (!validation.ok) {
+        return validation;
+      }
+
+      if (!supabase) {
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result || ''));
+            reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+            reader.readAsDataURL(file);
+          });
+          setShopLogoUrl(dataUrl);
+          setAuditLogs((prev) => [
+            {
+              id: generateUuid(),
+              action: 'SETTINGS_UPDATE',
+              tableName: 'shops',
+              details: 'تحديث لوجو المحل',
+              changedBy: userId || 'local-user',
+              actorName: currentUserName,
+              actorRole: userRole,
+              createdAt: new Date().toISOString(),
+            },
+            ...prev.slice(0, 299),
+          ]);
+          return { ok: true };
+        } catch (err: any) {
+          return { ok: false, error: err?.message || 'تعذر قراءة صورة اللوجو.' };
+        }
+      }
+
+      if (!shopId) {
+        return { ok: false, error: 'تعذر تحديد معرف المحل الحالي.' };
+      }
+
+      const uploadRes = await uploadShopLogoToStorage(
+        supabase,
+        shopId,
+        file,
+        validation.ext,
+        validation.contentType
+      );
+      if (!uploadRes.ok) {
+        return { ok: false, error: uploadRes.error };
+      }
+
+      try {
+        const res = await fetch('/api/settings/shop', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ logoUrl: uploadRes.publicUrl }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.ok) {
+          return { ok: false, error: data.error || 'تعذر حفظ لوجو المحل.' };
+        }
+        const savedLogoUrl =
+          typeof data.logoUrl === 'string' && data.logoUrl.trim()
+            ? data.logoUrl.trim()
+            : uploadRes.publicUrl;
+        setShopLogoUrl(savedLogoUrl);
+        if (typeof window !== 'undefined' && userId) {
+          try {
+            const raw = sessionStorage.getItem(`shafra_snapshot_${userId}`);
+            if (raw) {
+              const parsed = JSON.parse(raw);
+              parsed.shopLogoUrl = savedLogoUrl;
+              sessionStorage.setItem(`shafra_snapshot_${userId}`, JSON.stringify(parsed));
+            }
+          } catch {
+            // ignore
+          }
+        }
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'تعذر الاتصال بالخادم لحفظ لوجو المحل.' };
+      }
+    },
+    [supabase, shopId, userId, currentUserName, userRole, can]
+  );
+
+  const removeShopLogo = useCallback(async (): Promise<ActionResult> => {
+    if (!can('settings.manage')) {
+      return { ok: false, error: 'ليس لديك صلاحية تعديل إعدادات المحل.' };
+    }
+
+    if (!supabase) {
+      setShopLogoUrl(null);
+      setAuditLogs((prev) => [
+        {
+          id: generateUuid(),
+          action: 'SETTINGS_UPDATE',
+          tableName: 'shops',
+          details: 'إزالة لوجو المحل',
+          changedBy: userId || 'local-user',
+          actorName: currentUserName,
+          actorRole: userRole,
+          createdAt: new Date().toISOString(),
+        },
+        ...prev.slice(0, 299),
+      ]);
+      return { ok: true };
+    }
+
+    try {
+      const res = await fetch('/api/settings/shop', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ logoUrl: null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        return { ok: false, error: data.error || 'تعذر إزالة لوجو المحل.' };
+      }
+      if (shopId) {
+        try {
+          await supabase.storage
+            .from(SHOP_LOGO_BUCKET)
+            .remove([`${shopId}/logo.png`, `${shopId}/logo.jpg`, `${shopId}/logo.webp`]);
+        } catch {
+          // non-blocking cleanup
+        }
+      }
+      setShopLogoUrl(null);
+      if (typeof window !== 'undefined' && userId) {
+        try {
+          const raw = sessionStorage.getItem(`shafra_snapshot_${userId}`);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            parsed.shopLogoUrl = null;
+            sessionStorage.setItem(`shafra_snapshot_${userId}`, JSON.stringify(parsed));
+          }
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'تعذر الاتصال بالخادم لإزالة لوجو المحل.' };
+    }
+  }, [supabase, shopId, userId, currentUserName, userRole, can]);
 
   const updateBusinessType = useCallback(
     async (nextType: BusinessType): Promise<ActionResult> => {
@@ -10090,6 +10252,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         userId,
         shopName,
         shopAddress,
+        shopLogoUrl,
         businessType,
         features,
         shopTimezone,
@@ -10106,6 +10269,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         updateSessionTimeout,
         updateShopName,
         updateShopAddress,
+        uploadShopLogo,
+        removeShopLogo,
         updateBusinessType,
         completeFastLogin,
         isSupabaseConfigured,

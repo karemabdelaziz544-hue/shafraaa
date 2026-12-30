@@ -37,6 +37,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/components/ui/button';
+import { ShopLogo } from '@/components/ui/shop-logo';
 import { useShop } from '@/lib/store/shop-store';
 import { ROLE_LABELS, type PermissionKey } from '@/lib/rbac';
 import type { BusinessFeatures } from '@/lib/business-types';
@@ -248,6 +249,7 @@ export function DesktopSidebar() {
     userId,
     userEmail,
     shopName,
+    shopLogoUrl = null,
     currentUserName,
     userRole,
     isPlatformAdmin = false,
@@ -301,9 +303,7 @@ export function DesktopSidebar() {
         )}
       >
         <div className={cn('flex items-center gap-2.5 min-w-0', collapsed && 'justify-center')}>
-          <div className="w-10 h-10 rounded-control bg-primary text-primary-fg flex items-center justify-center font-bold text-lg shrink-0">
-            {shopName.replace(/^محل\s+/, '').trim().slice(0, 1) || 'ش'}
-          </div>
+          <ShopLogo logoUrl={shopLogoUrl} shopName={shopName} size={36} />
           {!collapsed && (
             <div className="shafra-rail-label min-w-0">
               <h1 className="font-bold text-ink-strong text-sm truncate">{shopName}</h1>
