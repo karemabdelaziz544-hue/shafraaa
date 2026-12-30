@@ -80,6 +80,12 @@ export const DEFAULT_SHOP_ROLES = [
     description: 'المصروفات والموردين والتقارير والمخزون وتاريخ الدرج',
     is_system: true,
   },
+  {
+    role_key: 'kitchen',
+    display_name: 'المطبخ',
+    description: 'متابعة طلبات الدليفري وتجهيزها فقط',
+    is_system: true,
+  },
 ] as const;
 
 export const DUPLICATE_SHOP_OWNER_EMAIL_MSG =

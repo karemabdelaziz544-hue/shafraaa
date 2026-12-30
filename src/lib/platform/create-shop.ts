@@ -381,7 +381,7 @@ export async function createShopWithOwner(
       permission_key: string;
       allowed: boolean;
     }> = [];
-    for (const roleKey of ['admin', 'cashier', 'accountant'] as RoleKey[]) {
+    for (const roleKey of ['admin', 'cashier', 'accountant', 'kitchen'] as RoleKey[]) {
       const defaults = new Set(DEFAULT_ROLE_PERMISSIONS[roleKey]);
       for (const permKey of ALL_PERMISSIONS) {
         rolePermRows.push({

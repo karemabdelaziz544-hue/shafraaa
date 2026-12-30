@@ -94,6 +94,38 @@ test('11. اختبار حظر المسارات المباشرة (URL Access Guar
   assert.strictEqual(rbac.canAccessRoute('/sales/new', accPerms), false);
   assert.strictEqual(rbac.canAccessRoute('/users', accPerms), false);
   assert.strictEqual(rbac.getDefaultHomeRoute(accPerms), '/reports');
+
+  // Kitchen افتراضياً: delivery.view و delivery.update_status فقط لا غير
+  assert.strictEqual(rbac.normalizeRoleKey('kitchen'), 'kitchen');
+  assert.strictEqual(rbac.ROLE_LABELS.kitchen, 'المطبخ');
+  assert.deepStrictEqual(rbac.DEFAULT_ROLE_PERMISSIONS.kitchen, [
+    'delivery.view',
+    'delivery.update_status',
+  ]);
+  const kitchenPerms = rbac.resolveEffectivePermissions({ role: 'kitchen' });
+  const kitchenEnabled = rbac.ALL_PERMISSIONS.filter((k) => kitchenPerms[k]);
+  assert.deepStrictEqual(kitchenEnabled, ['delivery.view', 'delivery.update_status']);
+  assert.strictEqual(rbac.canAccessRoute('/delivery', kitchenPerms), true);
+  for (const blocked of [
+    '/',
+    '/sales',
+    '/sales/new',
+    '/products',
+    '/users',
+    '/reports',
+    '/settings',
+    '/inventory',
+    '/expenses',
+    '/drawer',
+    '/closing/daily',
+  ]) {
+    assert.strictEqual(
+      rbac.canAccessRoute(blocked, kitchenPerms),
+      false,
+      `مستخدم المطبخ لا يجب أن يصل إلى ${blocked}`
+    );
+  }
+  assert.strictEqual(rbac.getDefaultHomeRoute(kitchenPerms), '/delivery');
 });
 
 test('12. اختبار منع حذف أو تعطيل أو تخفيض صلاحية آخر مدير (Last Admin Guard)', () => {

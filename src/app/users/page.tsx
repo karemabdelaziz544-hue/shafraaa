@@ -78,6 +78,9 @@ export default function UsersPermissionsPage() {
     accountant: Object.fromEntries(
       ALL_PERMISSIONS.map((p) => [p, DEFAULT_ROLE_PERMISSIONS.accountant.includes(p)])
     ) as Record<PermissionKey, boolean>,
+    kitchen: Object.fromEntries(
+      ALL_PERMISSIONS.map((p) => [p, DEFAULT_ROLE_PERMISSIONS.kitchen.includes(p)])
+    ) as Record<PermissionKey, boolean>,
   });
 
   // مودال إنشاء مستخدم
@@ -112,7 +115,7 @@ export default function UsersPermissionsPage() {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // حفظ مصفوفة الدور
-  const [selectedMatrixRole, setSelectedMatrixRole] = useState<'cashier' | 'accountant'>('cashier');
+  const [selectedMatrixRole, setSelectedMatrixRole] = useState<'cashier' | 'accountant' | 'kitchen'>('cashier');
   const [isSavingRoleMatrix, setIsSavingRoleMatrix] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -576,7 +579,7 @@ export default function UsersPermissionsPage() {
                               <p className="text-xs text-ink-muted font-mono mt-0.5">{u.email || u.id.slice(0, 8)}</p>
                             </td>
                             <td className="p-3.5">
-                              <Badge variant={u.role === 'admin' ? 'accent' : u.role === 'accountant' ? 'info' : 'default'}>
+                              <Badge variant={u.role === 'admin' ? 'accent' : u.role === 'accountant' ? 'info' : u.role === 'kitchen' ? 'warning' : 'default'}>
                                 {ROLE_LABELS[u.role]}
                               </Badge>
                             </td>
@@ -699,7 +702,7 @@ export default function UsersPermissionsPage() {
           <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-line pb-4">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-sm font-bold text-ink-strong">تعديل صلاحيات دور:</span>
-              {(['cashier', 'accountant'] as const).map((rk) => (
+              {(['cashier', 'accountant', 'kitchen'] as const).map((rk) => (
                 <button
                   key={rk}
                   type="button"
@@ -809,6 +812,7 @@ export default function UsersPermissionsPage() {
             >
               <option value="cashier">{ROLE_LABELS.cashier}</option>
               <option value="accountant">{ROLE_LABELS.accountant}</option>
+              <option value="kitchen">{ROLE_LABELS.kitchen}</option>
               <option value="admin">{ROLE_LABELS.admin}</option>
             </select>
           </div>
@@ -895,6 +899,7 @@ export default function UsersPermissionsPage() {
               >
                 <option value="cashier">{ROLE_LABELS.cashier}</option>
                 <option value="accountant">{ROLE_LABELS.accountant}</option>
+                <option value="kitchen">{ROLE_LABELS.kitchen}</option>
                 <option value="admin">{ROLE_LABELS.admin}</option>
               </select>
             </div>

@@ -65,9 +65,10 @@ export async function GET() {
     admin: {} as Record<PermissionKey, boolean>,
     cashier: {} as Record<PermissionKey, boolean>,
     accountant: {} as Record<PermissionKey, boolean>,
+    kitchen: {} as Record<PermissionKey, boolean>,
   };
 
-  for (const r of ['admin', 'cashier', 'accountant'] as RoleKey[]) {
+  for (const r of ['admin', 'cashier', 'accountant', 'kitchen'] as RoleKey[]) {
     for (const p of ALL_PERMISSIONS) {
       rolePermissions[r][p] = DEFAULT_ROLE_PERMISSIONS[r].includes(p);
     }

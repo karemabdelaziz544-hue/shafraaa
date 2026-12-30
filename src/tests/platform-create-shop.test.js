@@ -301,7 +301,12 @@ test('4) createShopWithOwner runs all 6 steps in order and seeds EGP/Cairo, is_o
   assert.strictEqual(state.lastInviteRedirect, 'https://pos.example.com/auth/callback?next=/reset-password');
   assert.strictEqual(state.profiles[0].role, 'admin');
   assert.strictEqual(state.profiles[0].is_platform_admin, false);
-  assert.strictEqual(state.roles.length, 3);
+  assert.strictEqual(state.roles.length, 4);
+  assert.ok(state.roles.some((r) => r.role_key === 'kitchen' && r.display_name === 'المطبخ'));
+  assert.strictEqual(
+    state.role_permissions.filter((rp) => rp.role_key === 'kitchen' && rp.allowed === true).length,
+    2
+  );
   assert.strictEqual(
     state.role_permissions.filter((rp) => rp.role_key === 'admin' && rp.allowed === true).length,
     49

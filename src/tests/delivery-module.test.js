@@ -367,6 +367,16 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
     'app/delivery/page.tsx',
     createCommonMocks(hKitchen.ReactMock, {
       deliveryOrders: [sampleDelivery],
+      deliveryOrderEvents: [
+        {
+          id: 'ev-1',
+          deliveryId: 'del-1',
+          fromStatus: null,
+          toStatus: 'received',
+          note: 'ملاحظة الاستلام',
+          createdAt: '2026-12-30T10:00:00Z',
+        },
+      ],
       salesInvoices: [sampleInvoice],
       features: { preparations: true, returns: false, delivery: true },
       updateDeliveryStatus: async (id, st, note) => {
@@ -379,21 +389,42 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
     })
   );
 
-  const kitchenTree = hKitchen.render(delMod.default);
-  const kitchenText = getText(kitchenTree);
-  assert.ok(kitchenText.includes('INV-2026-00099'));
-  assert.ok(kitchenText.includes('سمك بوري (مشوي)'));
-  assert.ok(kitchenText.includes('متأخر'), 'يجب إظهار تحذير التأخير بعد 20 دقيقة');
-  assert.ok(kitchenText.includes('تم التجهيز'));
-  assert.ok(kitchenText.includes('ملاحظة للمطبخ'), 'يجب عرض عنوان ملاحظة المطبخ');
-  assert.ok(kitchenText.includes('بدون بصل'), 'يجب عرض نص ملاحظة المطبخ في البطاقة');
-  assert.ok(!kitchenText.includes('250.00 ج.م'), 'مستخدم المطبخ لا يجب أن يرى أي مبالغ');
-  assert.ok(!kitchenText.includes('تحصيل'), 'مستخدم المطبخ لا يجب أن يرى زر تحصيل');
+  // القائمة الموحدة بدون تبويبات الحالات
+  let kitchenTree = hKitchen.render(delMod.default);
+  const listText = getText(kitchenTree);
+  assert.ok(!listText.includes('تم التسليم'), 'لا يجب وجود تبويب تم التسليم');
+  assert.ok(listText.includes('INV-2026-00099'));
+  assert.ok(listText.includes('متأخر'), 'يجب إظهار تحذير التأخير بعد 20 دقيقة');
+  assert.ok(listText.includes('بدون بصل'), 'البطاقة تعرض السطر الأول من ملاحظة المطبخ');
+  assert.ok(!listText.includes('250.00 ج.م'), 'مستخدم المطبخ لا يجب أن يرى أي مبالغ');
+  assert.ok(!listText.includes('تحصيل'), 'مستخدم المطبخ لا يجب أن يرى زر تحصيل');
 
-  const readyBtn = findAll(kitchenTree, (el) => el.type === 'button' && getText(el).trim() === 'تم التجهيز')[0];
-  assert.ok(readyBtn, 'يجب العثور على زر تم التجهيز في بطاقة الطلب');
+  // الضغط على البطاقة يفتح النافذة بالتفاصيل والمسار والملاحظات والأصناف
+  const cardBtn = findAll(kitchenTree, (el) => el.type === 'button' && getText(el).includes('INV-2026-00099'))[0];
+  assert.ok(cardBtn, 'البطاقة يجب أن تكون قابلة للضغط');
+  cardBtn.props.onClick();
+  kitchenTree = hKitchen.rerender();
+
+  const popup = findAll(kitchenTree, (el) => el.props['data-dialog'] === 'open')[0];
+  assert.ok(popup, 'يجب فتح نافذة تفاصيل الطلب');
+  const popupText = getText(popup);
+  assert.ok(popupText.includes('الحالة الآن'));
+  assert.ok(popupText.includes('المسار'));
+  assert.ok(popupText.includes('ملاحظة الاستلام'));
+  assert.ok(popupText.includes('ملاحظة للمطبخ'));
+  assert.ok(popupText.includes('بدون بصل'));
+  assert.ok(popupText.includes('بدون شطة'));
+  assert.ok(popupText.includes('سمك بوري (مشوي)'));
+  assert.ok(!popupText.includes('250.00 ج.م'), 'النافذة لا تعرض أي مبالغ لمستخدم المطبخ');
+  assert.ok(!popupText.includes('تحصيل'), 'النافذة لا تعرض زر تحصيل لمستخدم المطبخ');
+  assert.ok(!popupText.includes('إلغاء'), 'مستخدم المطبخ لا يرى زر إلغاء');
+
+  const readyBtn = findAll(popup, (el) => el.type === 'button' && getText(el).trim() === 'تم التجهيز')[0];
+  assert.ok(readyBtn, 'يجب العثور على زر تم التجهيز داخل نافذة الطلب');
   await readyBtn.props.onClick();
   assert.deepStrictEqual(statusCalls, [{ id: 'del-1', st: 'ready', note: undefined }]);
+  kitchenTree = hKitchen.rerender();
+  assert.ok(findAll(kitchenTree, (el) => el.props['data-dialog'] === 'open').length === 1, 'تبقى النافذة مفتوحة بعد التحديث');
 
   // ج) الكاشير يعرض التبديل ويستدعي createDeliveryOrder بعد حفظ الفاتورة
   const createdSales = [];
@@ -1196,8 +1227,8 @@ test('Promised Time (I1/I2/I3/I4): Migration 0032، validateDeliveryTime، forma
     )
   );
 
-  // بطاقة الدليفري: وقت فقط / الاثنان معاً / بدون أي منهما
-  const renderCard = (overrides) => {
+  // بطاقة الدليفري والنافذة: وقت فقط / الاثنان معاً / بدون أي منهما
+  const renderCardAndPopup = (overrides) => {
     const h = createReactHarness();
     const m = loadTsModule(
       'app/delivery/page.tsx',
@@ -1221,6 +1252,7 @@ test('Promised Time (I1/I2/I3/I4): Migration 0032، validateDeliveryTime، forma
             ...overrides,
           },
         ],
+        deliveryOrderEvents: [],
         salesInvoices: [{ id: 'inv-t1', invoiceNumber: 'INV-T1', totalAmount: 100, remainingAmount: 100, status: 'completed', items: [] }],
         features: { preparations: true, returns: false, delivery: true },
         updateDeliveryStatus: async () => ({ ok: true }),
@@ -1229,20 +1261,23 @@ test('Promised Time (I1/I2/I3/I4): Migration 0032، validateDeliveryTime، forma
         isInitialLoading: false,
       })
     );
-    return h.render(m.default);
+    let tree = h.render(m.default);
+    const btn = findAll(tree, (el) => el.type === 'button' && getText(el).includes('INV-T1'))[0];
+    btn.props.onClick();
+    return h.rerender();
   };
 
-  const timeOnlyTree = renderCard({ promisedTime: '19:30' });
+  const timeOnlyTree = renderCardAndPopup({ promisedTime: '19:30' });
   const timeOnlyText = getText(timeOnlyTree);
   assert.ok(timeOnlyText.includes('التسليم الساعة 7:30 م'));
   assert.ok(!timeOnlyText.includes('ملاحظة للمطبخ'), 'لا يجب ظهور عنوان ملاحظة للمطبخ بدون ملاحظة');
 
-  const bothText = getText(renderCard({ kitchenNote: 'بدون بصل', promisedTime: '19:30' }));
+  const bothText = getText(renderCardAndPopup({ kitchenNote: 'بدون بصل', promisedTime: '19:30' }));
   assert.ok(bothText.includes('ملاحظة للمطبخ'));
   assert.ok(bothText.includes('بدون بصل'));
   assert.ok(bothText.includes('التسليم الساعة 7:30 م'));
 
-  const noneTree = renderCard({});
+  const noneTree = renderCardAndPopup({});
   assert.strictEqual(findAll(noneTree, (el) => el.props && el.props.role === 'note').length, 0);
 
   // الكاشير يحتوي input[type=time] ويمرر promisedTime

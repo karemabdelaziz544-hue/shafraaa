@@ -27,9 +27,10 @@ export async function GET() {
     admin: {} as Record<PermissionKey, boolean>,
     cashier: {} as Record<PermissionKey, boolean>,
     accountant: {} as Record<PermissionKey, boolean>,
+    kitchen: {} as Record<PermissionKey, boolean>,
   };
 
-  for (const r of ['admin', 'cashier', 'accountant'] as RoleKey[]) {
+  for (const r of ['admin', 'cashier', 'accountant', 'kitchen'] as RoleKey[]) {
     for (const p of ALL_PERMISSIONS) {
       matrix[r][p] = DEFAULT_ROLE_PERMISSIONS[r].includes(p);
     }
@@ -58,7 +59,7 @@ export async function PUT(request: Request) {
     const body = await request.json().catch(() => ({}));
     const targetRole = body.roleKey as RoleKey;
 
-    if (targetRole !== 'cashier' && targetRole !== 'accountant') {
+    if (targetRole !== 'cashier' && targetRole !== 'accountant' && targetRole !== 'kitchen') {
       return NextResponse.json(
         { ok: false, error: 'صلاحيات دور المدير (Admin) كاملة ودائمة ولا يمكن تقليصها.' },
         { status: 400 }
@@ -99,7 +100,7 @@ export async function PUT(request: Request) {
       new_data: {
         targetRole,
         enabledCount,
-        details: `تحديث صلاحيات دور (${targetRole === 'cashier' ? 'كاشير' : 'محاسب'}): ${enabledCount} صلاحية مفعلة`,
+        details: `تحديث صلاحيات دور (${targetRole === 'cashier' ? 'كاشير' : targetRole === 'accountant' ? 'محاسب' : 'المطبخ'}): ${enabledCount} صلاحية مفعلة`,
       },
     });
 

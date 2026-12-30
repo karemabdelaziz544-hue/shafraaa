@@ -14,10 +14,10 @@ import {
   Truck,
   ChefHat,
   Lock,
+  Package,
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
 import {
-  DELIVERY_STATUS_ORDER,
   DELIVERY_STATUS_LABELS,
   DELIVERY_PAYMENT_METHOD_LABELS,
   getElapsedMinutes,
@@ -32,12 +32,33 @@ import { Button, SaveButtonState } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
-import { formatCurrency } from '@/lib/formatters';
+import { formatArabicDateTime, formatCurrency } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+
+const TIMELINE_STEPS: Array<{
+  status: 'received' | 'ready' | 'dispatched' | 'delivered';
+  timestampField: 'receivedAt' | 'readyAt' | 'dispatchedAt' | 'deliveredAt';
+}> = [
+  { status: 'received', timestampField: 'receivedAt' },
+  { status: 'ready', timestampField: 'readyAt' },
+  { status: 'dispatched', timestampField: 'dispatchedAt' },
+  { status: 'delivered', timestampField: 'deliveredAt' },
+];
+
+function getStatusBadgeVariant(
+  status: DeliveryStatus
+): 'info' | 'warning' | 'accent' | 'success' | 'danger' {
+  if (status === 'ready') return 'warning';
+  if (status === 'dispatched') return 'accent';
+  if (status === 'delivered') return 'success';
+  if (status === 'cancelled') return 'danger';
+  return 'info';
+}
 
 export default function DeliveryPage() {
   const {
     deliveryOrders = [],
+    deliveryOrderEvents = [],
     salesInvoices = [],
     features = { preparations: false, returns: true, delivery: false },
     updateDeliveryStatus,
@@ -46,7 +67,8 @@ export default function DeliveryPage() {
     isInitialLoading,
   } = useShop();
 
-  const [activeTab, setActiveTab] = useState<DeliveryStatus>('received');
+  const [showCancelled, setShowCancelled] = useState(false);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
 
@@ -94,17 +116,46 @@ export default function DeliveryPage() {
     return counts;
   }, [deliveryOrders]);
 
-  const ordersInTab = useMemo(
+  const activeOrders = useMemo(
     () =>
       deliveryOrders
-        .filter((d) => d.status === activeTab)
+        .filter((d) => d.status === 'received' || d.status === 'ready' || d.status === 'dispatched')
         .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
-    [deliveryOrders, activeTab]
+    [deliveryOrders]
   );
 
-  // مستخدم المطبخ (delivery.view + delivery.update_status فقط) لا يرى أي مبالغ أو أزرار تحصيل
+  const cancelledOrders = useMemo(
+    () =>
+      deliveryOrders
+        .filter((d) => d.status === 'cancelled')
+        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+    [deliveryOrders]
+  );
+
+  const visibleOrders = useMemo(
+    () => (showCancelled ? [...activeOrders, ...cancelledOrders] : activeOrders),
+    [showCancelled, activeOrders, cancelledOrders]
+  );
+
+  const selectedOrder = useMemo(
+    () => (selectedOrderId ? deliveryOrders.find((d) => d.id === selectedOrderId) || null : null),
+    [deliveryOrders, selectedOrderId]
+  );
+  const selectedInvoice = selectedOrder ? invoiceById.get(selectedOrder.invoiceId) : undefined;
+  const selectedEvents = useMemo(
+    () =>
+      selectedOrder
+        ? deliveryOrderEvents
+            .filter((ev) => ev.deliveryId === selectedOrder.id)
+            .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+        : [],
+    [deliveryOrderEvents, selectedOrder]
+  );
+
+  // مستخدم المطبخ (delivery.view + delivery.update_status فقط) لا يرى أي مبالغ أو أزرار تحصيل أو إلغاء
   const canCollect = can('customers.collect_payment');
   const canUpdateStatus = can('delivery.update_status');
+  const canCancel = canUpdateStatus && can('sales.view');
   const canViewMoney =
     canCollect ||
     can('sales.view') ||
@@ -161,7 +212,9 @@ export default function DeliveryPage() {
     setActionMsg({
       ok: res.ok,
       text: res.ok
-        ? `تم نقل طلب "${order.customerName}" إلى «${DELIVERY_STATUS_LABELS[nextStatus]}».`
+        ? nextStatus === 'delivered'
+          ? `تم تسليم طلب "${order.customerName}" وإزالته من القائمة النشطة.`
+          : `تم نقل طلب "${order.customerName}" إلى «${DELIVERY_STATUS_LABELS[nextStatus]}».`
         : res.error || 'تعذر تحديث حالة الطلب.',
     });
   };
@@ -190,14 +243,11 @@ export default function DeliveryPage() {
       setCancelError(res.error || 'تعذر إلغاء طلب الدليفري.');
       return;
     }
-    setCancelSaveState('saved');
+    setCancelSaveState('idle');
+    cancelLockRef.current = false;
     setActionMsg({ ok: true, text: `تم إلغاء طلب "${cancelOrder.customerName}".` });
-    setTimeout(() => {
-      setCancelSaveState('idle');
-      cancelLockRef.current = false;
-      setCancelOrder(null);
-      setCancelNote('');
-    }, 300);
+    setCancelOrder(null);
+    setCancelNote('');
   };
 
   const handleOpenCollect = (
@@ -237,17 +287,34 @@ export default function DeliveryPage() {
       setCollectError(res.error || 'تعذر تسجيل التحصيل.');
       return;
     }
-    setCollectSaveState('saved');
+    setCollectSaveState('idle');
+    collectLockRef.current = false;
     setActionMsg({
       ok: true,
       text: `تم تحصيل ${formatCurrency(parsed)} من الفاتورة #${collectOrder.invoiceNumber}.`,
     });
-    setTimeout(() => {
-      setCollectSaveState('idle');
-      collectLockRef.current = false;
-      setCollectOrder(null);
-    }, 300);
+    setCollectOrder(null);
   };
+
+  const actionBanner = actionMsg ? (
+    <div
+      role={actionMsg.ok ? 'status' : 'alert'}
+      className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
+        actionMsg.ok
+          ? 'bg-success-bg border-success-border text-success'
+          : 'bg-danger-bg border-danger-border text-danger-text'
+      }`}
+    >
+      <span>{actionMsg.text}</span>
+      <button
+        type="button"
+        onClick={() => setActionMsg(null)}
+        className="hover:underline text-[11px]"
+      >
+        إخفاء
+      </button>
+    </div>
+  ) : null;
 
   return (
     <div className="space-y-5">
@@ -258,280 +325,405 @@ export default function DeliveryPage() {
             <span>طلبات الدليفري</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            متابعة تجهيز وتوصيل طلبات الدليفري بالأقدم أولاً
+            جميع الطلبات غير المسلّمة في شاشة واحدة — اضغط على أي طلب لعرض التفاصيل وتحديث الحالة
           </p>
         </div>
       </div>
 
-      {actionMsg && (
-        <div
-          role={actionMsg.ok ? 'status' : 'alert'}
-          className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
-            actionMsg.ok
-              ? 'bg-success-bg border-success-border text-success'
-              : 'bg-danger-bg border-danger-border text-danger-text'
-          }`}
-        >
-          <span>{actionMsg.text}</span>
-          <button
-            type="button"
-            onClick={() => setActionMsg(null)}
-            className="hover:underline text-[11px]"
-          >
-            إخفاء
-          </button>
-        </div>
-      )}
+      {!selectedOrder && actionBanner}
 
-      {/* تبويبات الحالات */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-1">
-        {DELIVERY_STATUS_ORDER.map((status) => {
-          const active = activeTab === status;
-          return (
-            <button
-              key={status}
-              type="button"
-              onClick={() => setActiveTab(status)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors shrink-0 flex items-center gap-2 ${
-                active
-                  ? 'bg-primary border-primary text-primary-fg'
-                  : 'bg-surface border-line text-ink hover:bg-surface-alt'
-              }`}
-            >
-              <span>{DELIVERY_STATUS_LABELS[status]}</span>
-              <span
-                className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                  active ? 'bg-surface/20 text-primary-fg' : 'bg-surface-alt text-ink-muted'
-                }`}
-              >
-                {countsByStatus[status]}
-              </span>
-            </button>
-          );
-        })}
+      {/* شريط ملخص الأعداد + زر إظهار الملغاة */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-surface border border-line rounded-xl px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="info">
+            {DELIVERY_STATUS_LABELS.received}: {countsByStatus.received}
+          </Badge>
+          <Badge variant="warning">
+            {DELIVERY_STATUS_LABELS.ready}: {countsByStatus.ready}
+          </Badge>
+          <Badge variant="accent">
+            {DELIVERY_STATUS_LABELS.dispatched}: {countsByStatus.dispatched}
+          </Badge>
+          {countsByStatus.cancelled > 0 && (
+            <Badge variant="danger">
+              {DELIVERY_STATUS_LABELS.cancelled}: {countsByStatus.cancelled}
+            </Badge>
+          )}
+        </div>
+
+        <label className="inline-flex items-center gap-2 font-bold text-ink cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={showCancelled}
+            onChange={(e) => setShowCancelled(e.target.checked)}
+            className="h-4 w-4 accent-flame cursor-pointer"
+          />
+          <span>إظهار الملغاة</span>
+        </label>
       </div>
 
-      {/* قائمة الطلبات */}
-      {ordersInTab.length === 0 ? (
+      {/* قائمة موحدة لكل الطلبات النشطة (والملغاة عند التفعيل) بالأقدم أولاً */}
+      {visibleOrders.length === 0 ? (
         <Card>
           <CardContent className="p-10 text-center text-sm text-ink-muted">
-            لا توجد طلبات في حالة «{DELIVERY_STATUS_LABELS[activeTab]}» حالياً.
+            لا توجد طلبات دليفري نشطة حالياً.
           </CardContent>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {ordersInTab.map((order) => {
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+          {visibleOrders.map((order) => {
             const invoice = invoiceById.get(order.invoiceId);
             const elapsed = getElapsedMinutes(order.createdAt);
             const overdue = isDeliveryOverdue(order.status, order.createdAt);
-            const remainingAmount = Number(invoice?.remainingAmount ?? 0);
-            const isPaid = remainingAmount <= 0;
+            const isCancelled = order.status === 'cancelled';
+            const itemsCount = invoice?.items?.length ?? 0;
+            const kitchenFirstLine = order.kitchenNote
+              ? order.kitchenNote.split('\n')[0].trim()
+              : '';
 
             return (
-              <Card
+              <button
                 key={order.id}
-                className={overdue ? 'border-warning-border border-2' : 'border-line'}
+                type="button"
+                onClick={() => {
+                  setActionMsg(null);
+                  setSelectedOrderId(order.id);
+                }}
+                className={`w-full text-right rounded-card bg-surface p-4 space-y-2.5 border transition-colors hover:bg-surface-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-flame/40 ${
+                  isCancelled
+                    ? 'border-line opacity-65'
+                    : overdue
+                    ? 'border-warning-border border-2'
+                    : 'border-line'
+                }`}
               >
-                <CardContent className="p-4 space-y-3">
-                  {/* رأس البطاقة */}
-                  <div className="flex items-start justify-between gap-2 pb-2 border-b border-divider">
-                    <div>
-                      <p className="font-mono font-black text-sm text-ink-strong" dir="ltr">
-                        #{invoice?.invoiceNumber || '—'}
-                      </p>
-                      <p className="text-xs font-bold text-ink mt-0.5">{order.customerName}</p>
-                    </div>
-                    <div className="flex flex-col items-end gap-1">
-                      <span className="text-[11px] font-semibold text-ink-muted flex items-center gap-1">
-                        <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                        <span>{formatElapsedMinutesArabic(elapsed)}</span>
-                      </span>
-                      {overdue && (
-                        <Badge variant="warning" className="text-[10px] gap-1">
-                          <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3" />
-                          <span>متأخر</span>
-                        </Badge>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* ملاحظة للمطبخ ووقت التسليم — يظهران دائماً عند وجودهما دون شرط حالة أو صلاحية */}
-                  {(order.kitchenNote || order.promisedTime) && (
-                    <div
-                      role="note"
-                      className="bg-warning-bg border-2 border-warning-border rounded-lg p-2.5 space-y-1.5"
-                    >
-                      {order.kitchenNote && (
-                        <>
-                          <div className="flex items-center gap-1.5 text-[11px] font-black text-warning">
-                            <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
-                            <span>ملاحظة للمطبخ</span>
-                          </div>
-                          <p className="text-sm font-bold text-ink-strong leading-relaxed whitespace-pre-wrap">
-                            {order.kitchenNote}
-                          </p>
-                        </>
-                      )}
-                      {order.promisedTime && (
-                        <div className="flex items-center gap-1.5 text-sm font-black text-ink-strong">
-                          <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 text-warning" />
-                          <span>التسليم الساعة {formatDeliveryTime12h(order.promisedTime)}</span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* بيانات التواصل والعنوان */}
-                  <div className="space-y-1.5 text-xs">
-                    <a
-                      href={`tel:${order.customerPhone}`}
-                      dir="ltr"
-                      className="inline-flex items-center gap-1.5 font-mono font-bold text-primary hover:underline"
-                    >
-                      <Phone strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
-                      <span>{order.customerPhone}</span>
-                    </a>
-                    <p className="text-ink flex items-start gap-1.5 leading-relaxed">
-                      <MapPin strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0 mt-0.5 text-ink-muted" />
-                      <span>{order.customerAddress}</span>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="font-mono font-black text-sm text-ink-strong" dir="ltr">
+                      #{invoice?.invoiceNumber || '—'}
                     </p>
-                    {order.driverName && (
-                      <p className="text-[11px] text-ink-muted">
-                        المندوب: <strong className="text-ink-strong">{order.driverName}</strong>
-                      </p>
-                    )}
-                    {order.notes && (
-                      <p className="text-[11px] text-ink bg-surface-alt border border-line rounded-lg p-2">
-                        {order.notes}
-                      </p>
-                    )}
-                    {order.status === 'cancelled' && order.cancelledReason && (
-                      <p className="text-[11px] text-danger-text bg-danger-bg border border-danger-border rounded-lg p-2 font-bold">
-                        سبب الإلغاء: {order.cancelledReason}
-                      </p>
+                    <p className="text-xs font-bold text-ink mt-0.5 truncate">
+                      {order.customerName}
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 shrink-0">
+                    <Badge variant={getStatusBadgeVariant(order.status)}>
+                      {DELIVERY_STATUS_LABELS[order.status]}
+                    </Badge>
+                    {overdue && (
+                      <Badge variant="warning" className="text-[10px] gap-1">
+                        <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3" />
+                        <span>متأخر</span>
+                      </Badge>
                     )}
                   </div>
+                </div>
 
-                  {/* بنود الطلب (الاسم والكمية والتجهيز بالاسم فقط) */}
-                  {invoice && invoice.items && invoice.items.length > 0 && (
-                    <div className="border-t border-divider pt-2 space-y-1">
-                      <p className="text-[11px] font-bold text-ink-muted">الأصناف:</p>
-                      <ul className="space-y-1 text-xs">
-                        {invoice.items.map((item) => (
-                          <li key={item.id} className="flex items-center justify-between gap-2">
-                            <span className="font-bold text-ink-strong truncate">
-                              {item.productName}
-                              {item.preparationName ? ` (${item.preparationName})` : ''}
-                            </span>
-                            <span className="font-mono font-bold text-ink shrink-0">
-                              × {item.quantity}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted pt-1.5 border-t border-divider">
+                  <span className="inline-flex items-center gap-1 font-semibold">
+                    <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                    <span>{formatElapsedMinutesArabic(elapsed)}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 font-bold text-ink">
+                    <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-ink-muted" />
+                    <span>{itemsCount} صنف</span>
+                  </span>
+                </div>
 
-                  {/* حالة الدفع والمبالغ (تُخفى بالكامل عن مستخدم المطبخ) */}
-                  {canViewMoney && invoice && (
-                    <div className="pt-2 border-t border-divider flex items-center justify-between gap-2 text-xs">
-                      <div>
-                        <span className="text-ink-muted text-[11px] block">الإجمالي</span>
-                        <span className="font-mono font-black text-ink-strong">
-                          {formatCurrency(invoice.totalAmount)}
-                        </span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {isPaid ? (
-                          <Badge variant="success">مدفوع</Badge>
-                        ) : (
-                          <>
-                            <Badge variant="warning">معلقة</Badge>
-                            {canCollect && invoice.status !== 'cancelled' && (
-                              <Button
-                                type="button"
-                                variant="primary"
-                                size="sm"
-                                onClick={() =>
-                                  handleOpenCollect(order, invoice.invoiceNumber, remainingAmount)
-                                }
-                                className="text-xs gap-1"
-                              >
-                                <Banknote strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                                <span>تحصيل</span>
-                              </Button>
-                            )}
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  )}
+                {order.promisedTime && (
+                  <div className="flex items-center gap-1.5 text-xs font-black text-ink-strong">
+                    <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-warning shrink-0" />
+                    <span>التسليم الساعة {formatDeliveryTime12h(order.promisedTime)}</span>
+                  </div>
+                )}
 
-                  {/* أزرار تغيير الحالة (لمن يملك delivery.update_status) */}
-                  {canUpdateStatus &&
-                    (order.status === 'received' ||
-                      order.status === 'ready' ||
-                      order.status === 'dispatched') && (
-                      <div className="pt-2 border-t border-divider flex flex-wrap items-center gap-2">
-                        {order.status === 'received' && (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            disabled={busyOrderId === order.id}
-                            onClick={() => handleAdvanceStatus(order, 'ready')}
-                            className="flex-1 text-xs font-bold gap-1"
-                          >
-                            <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                            <span>تم التجهيز</span>
-                          </Button>
-                        )}
-                        {order.status === 'ready' && (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            disabled={busyOrderId === order.id}
-                            onClick={() => handleAdvanceStatus(order, 'dispatched')}
-                            className="flex-1 text-xs font-bold gap-1"
-                          >
-                            <Truck strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                            <span>في الطريق</span>
-                          </Button>
-                        )}
-                        {order.status === 'dispatched' && (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            disabled={busyOrderId === order.id}
-                            onClick={() => handleAdvanceStatus(order, 'delivered')}
-                            className="flex-1 text-xs font-bold gap-1"
-                          >
-                            <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                            <span>تم التسليم</span>
-                          </Button>
-                        )}
-                        {(order.status === 'received' || order.status === 'ready') && (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={busyOrderId === order.id}
-                            onClick={() => handleOpenCancel(order)}
-                            className="text-xs font-bold text-danger-text border-danger-border hover:bg-danger-bg gap-1"
-                          >
-                            <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                            <span>إلغاء</span>
-                          </Button>
-                        )}
-                      </div>
-                    )}
-                </CardContent>
-              </Card>
+                {kitchenFirstLine && (
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-warning bg-warning-bg border border-warning-border rounded-lg px-2 py-1 truncate">
+                    <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{kitchenFirstLine}</span>
+                  </div>
+                )}
+              </button>
             );
           })}
         </div>
+      )}
+
+      {/* نافذة تفاصيل الطلب والخط الزمني وتحديث الحالة */}
+      {selectedOrder && (
+        <Dialog
+          isOpen={true}
+          onClose={() => {
+            if (busyOrderId !== selectedOrder.id) {
+              setSelectedOrderId(null);
+            }
+          }}
+          title={`طلب #${selectedInvoice?.invoiceNumber || '—'} - ${selectedOrder.customerName}`}
+          maxWidth="lg"
+          isDirty={false}
+        >
+          <div className="space-y-4">
+            {actionBanner}
+
+            {/* أ. الحالة الآن */}
+            <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-surface-alt border border-line">
+              <div className="flex items-center gap-2">
+                <span className="text-xs font-bold text-ink-muted">الحالة الآن:</span>
+                <Badge variant={getStatusBadgeVariant(selectedOrder.status)}>
+                  {DELIVERY_STATUS_LABELS[selectedOrder.status]}
+                </Badge>
+                {isDeliveryOverdue(selectedOrder.status, selectedOrder.createdAt) && (
+                  <Badge variant="warning" className="text-[10px] gap-1">
+                    <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3" />
+                    <span>متأخر</span>
+                  </Badge>
+                )}
+              </div>
+              <span className="text-xs font-semibold text-ink-muted inline-flex items-center gap-1">
+                <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                <span>{formatElapsedMinutesArabic(getElapsedMinutes(selectedOrder.createdAt))}</span>
+              </span>
+            </div>
+
+            {selectedOrder.status === 'delivered' && (
+              <div className="p-3 rounded-xl bg-success-bg border border-success-border text-xs font-bold text-success flex items-center gap-2">
+                <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                <span>تم تسليم هذا الطلب بنجاح وأُزيل من القائمة النشطة.</span>
+              </div>
+            )}
+
+            {/* ب. المسار (الخط الزمني للأربع خطوات) */}
+            <div className="space-y-2">
+              <h4 className="text-xs font-black text-ink-strong">المسار</h4>
+              <ol className="space-y-2 border-r-2 border-line pr-3.5">
+                {TIMELINE_STEPS.map((step) => {
+                  const matchingEvent = selectedEvents.find((ev) => ev.toStatus === step.status);
+                  const stepTimestamp =
+                    selectedOrder[step.timestampField] || matchingEvent?.createdAt || null;
+                  const reached = Boolean(stepTimestamp);
+                  const stepNote = matchingEvent?.note || null;
+
+                  return (
+                    <li key={step.status} className="relative text-xs">
+                      <span
+                        className={`w-2.5 h-2.5 rounded-full absolute -right-[19px] top-1 ${
+                          reached ? 'bg-success' : 'bg-line'
+                        }`}
+                      />
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className={reached ? 'font-bold text-ink-strong' : 'text-ink-muted'}>
+                          {DELIVERY_STATUS_LABELS[step.status]}
+                        </span>
+                        <span className="text-[11px] font-mono text-ink-muted">
+                          {stepTimestamp ? formatArabicDateTime(stepTimestamp) : 'قيد الانتظار'}
+                        </span>
+                      </div>
+                      {stepNote && (
+                        <p className="text-[11px] text-ink mt-0.5">{stepNote}</p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+
+            {/* ج. بيانات العميل */}
+            <div className="p-3 rounded-xl bg-surface-alt border border-line space-y-1.5 text-xs">
+              <h4 className="font-black text-ink-strong mb-1">بيانات العميل</h4>
+              <p className="font-bold text-ink-strong">{selectedOrder.customerName}</p>
+              <a
+                href={`tel:${selectedOrder.customerPhone}`}
+                dir="ltr"
+                className="inline-flex items-center gap-1.5 font-mono font-bold text-primary hover:underline"
+              >
+                <Phone strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
+                <span>{selectedOrder.customerPhone}</span>
+              </a>
+              <p className="text-ink flex items-start gap-1.5 leading-relaxed">
+                <MapPin strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0 mt-0.5 text-ink-muted" />
+                <span>{selectedOrder.customerAddress}</span>
+              </p>
+              {selectedOrder.driverName && (
+                <p className="text-[11px] text-ink-muted">
+                  المندوب: <strong className="text-ink-strong">{selectedOrder.driverName}</strong>
+                </p>
+              )}
+            </div>
+
+            {/* د. الملاحظات */}
+            {(selectedOrder.kitchenNote ||
+              selectedOrder.promisedTime ||
+              selectedOrder.notes ||
+              (selectedOrder.status === 'cancelled' && selectedOrder.cancelledReason)) && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-black text-ink-strong">الملاحظات</h4>
+                {(selectedOrder.kitchenNote || selectedOrder.promisedTime) && (
+                  <div
+                    role="note"
+                    className="bg-warning-bg border-2 border-warning-border rounded-lg p-2.5 space-y-1.5"
+                  >
+                    {selectedOrder.kitchenNote && (
+                      <>
+                        <div className="flex items-center gap-1.5 text-[11px] font-black text-warning">
+                          <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
+                          <span>ملاحظة للمطبخ</span>
+                        </div>
+                        <p className="text-sm font-bold text-ink-strong leading-relaxed whitespace-pre-wrap">
+                          {selectedOrder.kitchenNote}
+                        </p>
+                      </>
+                    )}
+                    {selectedOrder.promisedTime && (
+                      <div className="flex items-center gap-1.5 text-sm font-black text-ink-strong">
+                        <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 text-warning" />
+                        <span>التسليم الساعة {formatDeliveryTime12h(selectedOrder.promisedTime)}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+                {selectedOrder.notes && (
+                  <p className="text-xs text-ink bg-surface-alt border border-line rounded-lg p-2.5">
+                    <span className="font-bold text-ink-strong">ملاحظات التوصيل: </span>
+                    <span>{selectedOrder.notes}</span>
+                  </p>
+                )}
+                {selectedOrder.status === 'cancelled' && selectedOrder.cancelledReason && (
+                  <p className="text-xs text-danger-text bg-danger-bg border border-danger-border rounded-lg p-2.5 font-bold">
+                    سبب الإلغاء: {selectedOrder.cancelledReason}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* هـ. الأصناف (بدون أي أسعار) */}
+            {selectedInvoice && selectedInvoice.items && selectedInvoice.items.length > 0 && (
+              <div className="space-y-1.5 pt-2 border-t border-divider">
+                <h4 className="text-xs font-black text-ink-strong">الأصناف</h4>
+                <ul className="space-y-1.5 text-xs">
+                  {selectedInvoice.items.map((item) => (
+                    <li
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 p-2 rounded-lg bg-surface-alt border border-line"
+                    >
+                      <span className="font-bold text-ink-strong">
+                        {item.productName}
+                        {item.preparationName ? ` (${item.preparationName})` : ''}
+                      </span>
+                      <span className="font-mono font-bold text-ink shrink-0">
+                        × {item.quantity}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {/* حالة الدفع والمبالغ (تُخفى بالكامل عن مستخدم المطبخ) */}
+            {canViewMoney && selectedInvoice && (() => {
+              const remainingAmount = Number(selectedInvoice.remainingAmount ?? 0);
+              const isPaid = remainingAmount <= 0;
+              return (
+                <div className="pt-3 border-t border-divider flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <span className="text-ink-muted text-[11px] block">الإجمالي</span>
+                    <span className="font-mono font-black text-ink-strong">
+                      {formatCurrency(selectedInvoice.totalAmount)}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {isPaid ? (
+                      <Badge variant="success">مدفوع</Badge>
+                    ) : (
+                      <>
+                        <Badge variant="warning">معلقة</Badge>
+                        {canCollect && selectedInvoice.status !== 'cancelled' && (
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            onClick={() =>
+                              handleOpenCollect(
+                                selectedOrder,
+                                selectedInvoice.invoiceNumber,
+                                remainingAmount
+                              )
+                            }
+                            className="text-xs gap-1"
+                          >
+                            <Banknote strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                            <span>تحصيل</span>
+                          </Button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* و. أزرار الإجراءات */}
+            {canUpdateStatus &&
+              (selectedOrder.status === 'received' ||
+                selectedOrder.status === 'ready' ||
+                selectedOrder.status === 'dispatched') && (
+                <div className="pt-3 border-t border-divider flex flex-wrap items-center gap-2">
+                  {selectedOrder.status === 'received' && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="md"
+                      disabled={busyOrderId === selectedOrder.id}
+                      onClick={() => handleAdvanceStatus(selectedOrder, 'ready')}
+                      className="flex-1 text-xs font-bold gap-1.5"
+                    >
+                      <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                      <span>تم التجهيز</span>
+                    </Button>
+                  )}
+                  {selectedOrder.status === 'ready' && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="md"
+                      disabled={busyOrderId === selectedOrder.id}
+                      onClick={() => handleAdvanceStatus(selectedOrder, 'dispatched')}
+                      className="flex-1 text-xs font-bold gap-1.5"
+                    >
+                      <Truck strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                      <span>في الطريق</span>
+                    </Button>
+                  )}
+                  {selectedOrder.status === 'dispatched' && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="md"
+                      disabled={busyOrderId === selectedOrder.id}
+                      onClick={() => handleAdvanceStatus(selectedOrder, 'delivered')}
+                      className="flex-1 text-xs font-bold gap-1.5"
+                    >
+                      <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                      <span>تم التسليم</span>
+                    </Button>
+                  )}
+                  {canCancel &&
+                    (selectedOrder.status === 'received' || selectedOrder.status === 'ready') && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="md"
+                        disabled={busyOrderId === selectedOrder.id}
+                        onClick={() => handleOpenCancel(selectedOrder)}
+                        className="text-xs font-bold text-danger-text border-danger-border hover:bg-danger-bg gap-1.5"
+                      >
+                        <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                        <span>إلغاء</span>
+                      </Button>
+                    )}
+                </div>
+              )}
+          </div>
+        </Dialog>
       )}
 
       {/* حوار إلغاء طلب الدليفري */}

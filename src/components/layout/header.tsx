@@ -100,15 +100,13 @@ export function Header() {
           </Link>
         )}
 
-        <div className="hidden sm:block">
-          {can('drawer.view') ? (
+        {can('drawer.view') && (
+          <div className="hidden sm:block">
             <Link href="/drawer" className="hover:opacity-90 transition-opacity cursor-pointer">
               {drawerBadge}
             </Link>
-          ) : (
-            drawerBadge
-          )}
-        </div>
+          </div>
+        )}
 
         {can('pos.view') && can('pos.create') && (
           <Link href="/sales/new" className="hidden sm:inline-flex">

@@ -1,13 +1,13 @@
 /**
  * محرك الصلاحيات والأدوار الموحد (RBAC) - نظام محل شفرة
  * يغطي:
- * - الأدوار: admin (مدير/المالك)، cashier (كاشير)، accountant (محاسب)
+ * - الأدوار: admin (مدير/المالك)، cashier (كاشير)، accountant (محاسب)، kitchen (المطبخ)
  * - مصفوفة الصلاحيات الافتراضية لكل دور
  * - التجاوزات الفردية لكل مستخدم (allow / deny / inherit)
  * - حماية المسارات وإخفاء البيانات المالية الحساسة (التكلفة، الربح، الهامش)
  */
 
-export type RoleKey = 'admin' | 'cashier' | 'accountant';
+export type RoleKey = 'admin' | 'cashier' | 'accountant' | 'kitchen';
 
 export type PermissionKey =
   | 'dashboard.view'
@@ -71,6 +71,7 @@ export const ROLE_LABELS: Record<RoleKey, string> = {
   admin: 'مدير النظام (المالك)',
   cashier: 'كاشير',
   accountant: 'محاسب',
+  kitchen: 'المطبخ',
 };
 
 export const PERMISSION_DEFINITIONS: PermissionDefinition[] = [
@@ -177,12 +178,14 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<RoleKey, PermissionKey[]> = {
     'employees.view',
     'closing.view',
   ],
+  kitchen: ['delivery.view', 'delivery.update_status'],
 };
 
 export function normalizeRoleKey(role?: string | null): RoleKey {
   if (!role || role === 'owner' || role === 'admin') return 'admin';
   if (role === 'cashier') return 'cashier';
   if (role === 'accountant') return 'accountant';
+  if (role === 'kitchen') return 'kitchen';
   return 'cashier';
 }
 
