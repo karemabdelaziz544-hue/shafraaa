@@ -557,3 +557,220 @@ test('6) SettingsPage gates logo upload/remove on settings.manage and shows Arab
   assert.ok(!t3.includes('ارفع لوجو المحل'));
   assert.ok(!t3.includes('شيل اللوجو'));
 });
+
+test('7) ShopFavicon sets icon hrefs with ?v=, handles missing/broken logos, updates on change, restores on unmount, and mounts only in authenticated shell', () => {
+  const createEffectHarness = () => {
+    const refs = [];
+    let refIdx = 0;
+    const effects = [];
+    let effectIdx = 0;
+    let currentComponent = null;
+
+    const ReactMock = {
+      useRef(initial) {
+        const idx = refIdx++;
+        if (!(idx in refs)) refs[idx] = { current: initial };
+        return refs[idx];
+      },
+      useEffect(fn, deps) {
+        const idx = effectIdx++;
+        const prev = effects[idx];
+        const changed =
+          !prev ||
+          !deps ||
+          !prev.deps ||
+          deps.length !== prev.deps.length ||
+          deps.some((d, i) => d !== prev.deps[i]);
+        if (changed) {
+          if (prev && typeof prev.cleanup === 'function') prev.cleanup();
+          const cleanup = fn();
+          effects[idx] = { deps, cleanup };
+        }
+      },
+    };
+
+    return {
+      ReactMock,
+      render(Component) {
+        currentComponent = Component;
+        refIdx = 0;
+        effectIdx = 0;
+        return currentComponent();
+      },
+      unmount() {
+        for (const e of effects) {
+          if (e && typeof e.cleanup === 'function') e.cleanup();
+        }
+      },
+    };
+  };
+
+  const makeLink = (rel, href, type = null) => {
+    const attrs = new Map();
+    attrs.set('rel', rel);
+    if (href !== null) attrs.set('href', href);
+    if (type !== null) attrs.set('type', type);
+    const el = {
+      parentNode: null,
+      getAttribute(k) {
+        return attrs.has(k) ? attrs.get(k) : null;
+      },
+      setAttribute(k, v) {
+        attrs.set(k, String(v));
+      },
+      removeAttribute(k) {
+        attrs.delete(k);
+      },
+      remove() {
+        if (el.parentNode) {
+          el.parentNode.removeChild(el);
+        }
+      },
+    };
+    return el;
+  };
+
+  const makeFakeDocument = (initialLinks) => {
+    const children = [];
+    const head = {
+      appendChild(node) {
+        node.parentNode = head;
+        children.push(node);
+      },
+      removeChild(node) {
+        const idx = children.indexOf(node);
+        if (idx >= 0) children.splice(idx, 1);
+        node.parentNode = null;
+      },
+      querySelectorAll() {
+        return children.filter((el) => {
+          const rel = (el.getAttribute('rel') || '').toLowerCase();
+          return rel.split(/\s+/).includes('icon') || rel === 'apple-touch-icon';
+        });
+      },
+    };
+    for (const l of initialLinks) head.appendChild(l);
+    return {
+      head,
+      getLinks: () => children,
+      createElement() {
+        return makeLink('', null, null);
+      },
+    };
+  };
+
+  const prevDoc = global.document;
+  const prevImg = global.Image;
+
+  try {
+    let imageBehavior = 'load';
+    const createdProbes = [];
+    global.Image = class FakeImage {
+      constructor() {
+        this.onload = null;
+        this.onerror = null;
+        this.complete = false;
+        this.naturalWidth = 0;
+        createdProbes.push(this);
+      }
+      set src(val) {
+        this._src = val;
+        if (imageBehavior === 'load' && typeof this.onload === 'function') {
+          this.complete = true;
+          this.naturalWidth = 64;
+          this.onload();
+        } else if (imageBehavior === 'error' && typeof this.onerror === 'function') {
+          this.complete = true;
+          this.naturalWidth = 0;
+          this.onerror();
+        }
+      }
+      get src() {
+        return this._src;
+      }
+    };
+
+    // Case A: shop has no logo -> default links untouched
+    const iconA = makeLink('icon', '/icon.svg', 'image/svg+xml');
+    const appleA = makeLink('apple-touch-icon', '/apple-icon.png', 'image/png');
+    global.document = makeFakeDocument([iconA, appleA]);
+
+    const hA = createEffectHarness();
+    let currentLogo = null;
+    const modA = loadTsModule('components/layout/shop-favicon.tsx', {
+      react: Object.assign({ default: hA.ReactMock }, hA.ReactMock),
+      '@/lib/store/shop-store': { useShop: () => ({ shopLogoUrl: currentLogo }) },
+    });
+
+    assert.strictEqual(hA.render(modA.ShopFavicon), null);
+    assert.strictEqual(iconA.getAttribute('href'), '/icon.svg');
+    assert.strictEqual(iconA.getAttribute('type'), 'image/svg+xml');
+    assert.strictEqual(appleA.getAttribute('href'), '/apple-icon.png');
+    assert.strictEqual(global.document.getLinks().length, 2);
+
+    // Case B: logo is uploaded -> updates all existing links preserving ?v= and infers MIME type
+    currentLogo = 'https://cdn.example.com/shop-1/logo.png?v=1001';
+    hA.render(modA.ShopFavicon);
+    assert.strictEqual(iconA.getAttribute('href'), 'https://cdn.example.com/shop-1/logo.png?v=1001');
+    assert.strictEqual(iconA.getAttribute('type'), 'image/png');
+    assert.strictEqual(appleA.getAttribute('href'), 'https://cdn.example.com/shop-1/logo.png?v=1001');
+    assert.strictEqual(appleA.getAttribute('type'), 'image/png');
+    assert.strictEqual(global.document.getLinks().length, 2);
+
+    // Case C: logo replaced (new ?v= / different shop webp) -> updates without losing originals
+    currentLogo = 'https://cdn.example.com/shop-2/logo.webp?v=2002';
+    hA.render(modA.ShopFavicon);
+    assert.strictEqual(iconA.getAttribute('href'), 'https://cdn.example.com/shop-2/logo.webp?v=2002');
+    assert.strictEqual(iconA.getAttribute('type'), 'image/webp');
+    assert.strictEqual(appleA.getAttribute('href'), 'https://cdn.example.com/shop-2/logo.webp?v=2002');
+
+    // Case D: broken logo -> restores default icon
+    imageBehavior = 'error';
+    currentLogo = 'https://cdn.example.com/shop-2/broken.jpg?v=3003';
+    hA.render(modA.ShopFavicon);
+    assert.strictEqual(iconA.getAttribute('href'), '/icon.svg');
+    assert.strictEqual(iconA.getAttribute('type'), 'image/svg+xml');
+    assert.strictEqual(appleA.getAttribute('href'), '/apple-icon.png');
+
+    // Case E: valid logo then unmount (sign out) -> restores original hrefs & types
+    imageBehavior = 'load';
+    currentLogo = 'https://cdn.example.com/shop-1/logo.jpg?v=4004';
+    hA.render(modA.ShopFavicon);
+    assert.strictEqual(iconA.getAttribute('href'), 'https://cdn.example.com/shop-1/logo.jpg?v=4004');
+    assert.strictEqual(iconA.getAttribute('type'), 'image/jpeg');
+    hA.unmount();
+    assert.strictEqual(iconA.getAttribute('href'), '/icon.svg');
+    assert.strictEqual(iconA.getAttribute('type'), 'image/svg+xml');
+    assert.strictEqual(appleA.getAttribute('href'), '/apple-icon.png');
+    assert.strictEqual(appleA.getAttribute('type'), 'image/png');
+
+    // Case F: no existing links in head -> appends one link[rel="icon"], removes it on unmount
+    global.document = makeFakeDocument([]);
+    const hF = createEffectHarness();
+    const modF = loadTsModule('components/layout/shop-favicon.tsx', {
+      react: Object.assign({ default: hF.ReactMock }, hF.ReactMock),
+      '@/lib/store/shop-store': {
+        useShop: () => ({ shopLogoUrl: 'https://cdn.example.com/shop-3/logo.png?v=5005' }),
+      },
+    });
+    hF.render(modF.ShopFavicon);
+    assert.strictEqual(global.document.getLinks().length, 1);
+    const appended = global.document.getLinks()[0];
+    assert.strictEqual(appended.getAttribute('rel'), 'icon');
+    assert.strictEqual(appended.getAttribute('href'), 'https://cdn.example.com/shop-3/logo.png?v=5005');
+    assert.strictEqual(appended.getAttribute('type'), 'image/png');
+    hF.unmount();
+    assert.strictEqual(global.document.getLinks().length, 0);
+
+    // Case G: mounted inside authenticated AppShell branch (after standalone auth & unauth returns)
+    const shellSrc = readRepo('src/components/layout/app-shell.tsx');
+    const authGuardIdx = shellSrc.indexOf('if (isAuthStandaloneRoute)');
+    const unauthGuardIdx = shellSrc.indexOf('if (isSupabaseConfigured && (isAuthChecking || !isAuthenticated || !routeAllowed))');
+    const mountIdx = shellSrc.indexOf('<ShopFavicon />');
+    assert.ok(authGuardIdx > 0 && unauthGuardIdx > authGuardIdx);
+    assert.ok(mountIdx > unauthGuardIdx, '<ShopFavicon /> must render only inside the authenticated shell');
+  } finally {
+    global.document = prevDoc;
+    global.Image = prevImg;
+  }
+});

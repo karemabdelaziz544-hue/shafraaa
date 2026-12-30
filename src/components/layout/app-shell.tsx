@@ -8,6 +8,7 @@ import { canAccessRoute } from '@/lib/rbac';
 import { DesktopSidebar } from '@/components/layout/desktop-sidebar';
 import { MobileBottomNav } from '@/components/layout/mobile-bottom-nav';
 import { Header } from '@/components/layout/header';
+import { ShopFavicon } from '@/components/layout/shop-favicon';
 import { TopProgressBar } from '@/components/motion/top-progress-bar';
 import { RouteTransition } from '@/components/motion/route-transition';
 import { DashboardSkeleton } from '@/components/ui/skeleton';
@@ -153,6 +154,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      <ShopFavicon />
       <TopProgressBar />
 
       {/* الشريط الجانبي للشاشات الكبيرة */}
