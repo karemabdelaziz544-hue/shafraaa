@@ -20,6 +20,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const {
+    shopId,
     shopName,
     isAuthChecking,
     isAuthenticated,
@@ -37,6 +38,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     refreshFromCloud,
   } = useShop();
 
+  const isShopIdentityResolved = Boolean(shopId && (shopName || '').trim());
+
   const [reopenTodayReason, setReopenTodayReason] = useState('استكمال عمليات اليوم بعد الإقفال اليومي');
   const [isReopeningToday, setIsReopeningToday] = useState(false);
   const canReopenToday = userRole === 'admin' || can('closing.manage');
@@ -46,12 +49,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     ? Boolean(isPlatformAdmin)
     : canAccessRoute(pathname, permissions);
 
-  // تحديث عنوان المتصفح تلقائياً عند تغيير اسم المحل من الإعدادات
+  // تحديث عنوان المتصفح تلقائياً عند تغيير اسم المحل من الإعدادات (فقط بعد حسم هوية المحل)
   useEffect(() => {
-    if (typeof document !== 'undefined' && shopName) {
+    if (typeof document === 'undefined') return;
+    if ((!isSupabaseConfigured || isShopIdentityResolved) && shopName) {
       document.title = `${shopName} | لوحة إدارة المحل`;
     }
-  }, [shopName]);
+  }, [isSupabaseConfigured, isShopIdentityResolved, shopName]);
 
   // تعريب جميع رسائل التحقق الافتراضية للمتصفح (HTML5 constraint validation) في كل النماذج
   useEffect(() => {
@@ -139,12 +143,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (isSupabaseConfigured && (isAuthChecking || !isAuthenticated || !routeAllowed)) {
+  if (
+    isSupabaseConfigured &&
+    (isAuthChecking || !isAuthenticated || !routeAllowed || (!isShopIdentityResolved && !cloudError))
+  ) {
     return (
       <>
         <TopProgressBar />
         <div className="flex-1 min-h-screen p-4 sm:p-6 max-w-7xl w-full mx-auto">
           <DashboardSkeleton />
+        </div>
+      </>
+    );
+  }
+
+  if (isSupabaseConfigured && !isShopIdentityResolved && cloudError) {
+    return (
+      <>
+        <TopProgressBar />
+        <div className="flex-1 min-h-screen p-4 sm:p-6 max-w-2xl w-full mx-auto flex items-center justify-center">
+          <div className="w-full p-5 rounded-2xl bg-danger-bg border border-danger-border text-danger-text space-y-3">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-danger shrink-0 mt-0.5" />
+              <div>
+                <p className="font-bold text-sm">تعذر تحميل بيانات المحل</p>
+                <p className="text-xs mt-1">{cloudError}</p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void refreshFromCloud()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-surface border border-line text-ink-strong text-xs font-bold hover:bg-surface-alt"
+            >
+              <RefreshCw strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+              <span>إعادة المحاولة</span>
+            </button>
+          </div>
         </div>
       </>
     );

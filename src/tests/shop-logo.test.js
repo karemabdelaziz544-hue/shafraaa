@@ -765,7 +765,7 @@ test('7) ShopFavicon sets icon hrefs with ?v=, handles missing/broken logos, upd
     // Case G: mounted inside authenticated AppShell branch (after standalone auth & unauth returns)
     const shellSrc = readRepo('src/components/layout/app-shell.tsx');
     const authGuardIdx = shellSrc.indexOf('if (isAuthStandaloneRoute)');
-    const unauthGuardIdx = shellSrc.indexOf('if (isSupabaseConfigured && (isAuthChecking || !isAuthenticated || !routeAllowed))');
+    const unauthGuardIdx = shellSrc.indexOf('!isShopIdentityResolved && !cloudError');
     const mountIdx = shellSrc.indexOf('<ShopFavicon />');
     assert.ok(authGuardIdx > 0 && unauthGuardIdx > authGuardIdx);
     assert.ok(mountIdx > unauthGuardIdx, '<ShopFavicon /> must render only inside the authenticated shell');

@@ -29,6 +29,12 @@ import {
 } from '@/lib/supabase/shop-sync';
 import { SHOP_LOGO_BUCKET, validateShopLogoFile } from '@/lib/shop-logo';
 import {
+  clearAllShopSnapshots,
+  patchShopSnapshot,
+  readShopSnapshot,
+  writeShopSnapshot,
+} from '@/lib/tenant-snapshot';
+import {
   getDefaultHomeRoute,
   hasPermission,
   normalizeRoleKey,
@@ -1733,7 +1739,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [currentUserName, setCurrentUserName] = useState<string>(() => (supabase ? '' : 'كريم'));
   const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState<number>(120);
   const lastActivityRef = useRef<number>(Date.now());
-  const [shopName, setShopName] = useState('محل شفرة');
+  const [shopName, setShopName] = useState(() => (supabase ? '' : 'محل شفرة'));
   const [shopAddress, setShopAddress] = useState('');
   const [shopLogoUrl, setShopLogoUrl] = useState<string | null>(null);
   const [businessType, setBusinessType] = useState<BusinessType>(DEFAULT_BUSINESS_TYPE);
@@ -1743,7 +1749,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     DEFAULT_CLOSING_VARIANCE_THRESHOLD
   );
   const localInvoiceSeqByYearRef = useRef<Record<number, number>>({});
-  const [ownerName, setOwnerName] = useState('كريم');
+  const [ownerName, setOwnerName] = useState(() => (supabase ? '' : 'كريم'));
   const [isAuthChecking, setIsAuthChecking] = useState<boolean>(Boolean(supabase));
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(!supabase);
   const [cloudError, setCloudError] = useState<string | null>(null);
@@ -1818,14 +1824,28 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const clearShopState = useCallback(() => {
     setShopId(null);
+    setShopName(supabase ? '' : 'محل شفرة');
     setShopAddress('');
+    setShopLogoUrl(null);
     setBusinessType(DEFAULT_BUSINESS_TYPE);
+    setShopTimezone(DEFAULT_SHOP_TIMEZONE);
+    setClosingVarianceThreshold(DEFAULT_CLOSING_VARIANCE_THRESHOLD);
+    setOwnerName(supabase ? '' : 'كريم');
+    setUserRole(supabase ? 'cashier' : 'admin');
+    setIsPlatformAdmin(false);
+    setPermissions(
+      supabase
+        ? resolveEffectivePermissions({ role: 'cashier', rolePermissions: {} })
+        : resolveEffectivePermissions({ role: 'admin' })
+    );
     setCloudError(null);
     setSyncError(null);
+    setClosedTodayPrompt(null);
     setProducts([]);
     setCategories([]);
     setPreparations([]);
     setCustomers([]);
+    setCustomerPayments([]);
     setSuppliers([]);
     setSupplierPayments([]);
     setDamagedItems([]);
@@ -1833,7 +1853,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setSalesReturns([]);
     setPurchaseInvoices([]);
     setExpenses([]);
-    setShopOwners(defaultShopOwners);
+    setShopOwners(supabase ? [] : defaultShopOwners);
+    setShopWallets([]);
     setOwnerWithdrawals([]);
     setPhysicalCounts([]);
     setDrawerSessions([]);
@@ -1841,35 +1862,44 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     setOnlineOrders([]);
     setDeliveryOrders([]);
     setDeliveryOrderEvents([]);
+    setInvoicePayments([]);
     setStockMovements([]);
     setEmployees([]);
     setEmployeeTransactions([]);
-    setExpenseCategories(defaultExpenseCategories);
+    setExpenseCategories(supabase ? [] : defaultExpenseCategories);
     setRecurringExpenseTemplates([]);
     setShippingSettlements([]);
     setDailyCloses([]);
     setMonthlyCloses([]);
     setMonthlySalaryRuns([]);
     setClosingAdjustments([]);
-  }, []);
+  }, [supabase]);
+
+  const inFlightHydrationRef = useRef<{ uid: string; seq: number; promise: Promise<boolean> } | null>(null);
+  const hydrationSeqRef = useRef<number>(0);
+  const loadedUserRef = useRef<string | null>(null);
+  const loadedShopRef = useRef<string | null>(null);
 
   const signOut = useCallback(async (reason?: string) => {
+    hydrationSeqRef.current += 1;
+    inFlightHydrationRef.current = null;
+    loadedUserRef.current = null;
+    loadedShopRef.current = null;
     try {
-      if (typeof window !== 'undefined' && userId) {
-        sessionStorage.removeItem(`shafra_snapshot_${userId}`);
+      if (typeof window !== 'undefined') {
+        clearAllShopSnapshots(window.sessionStorage);
       }
     } catch {
       // تجاهل أخطاء التخزين المؤقت
     }
-    if (supabase) {
-      await supabase.auth.signOut();
-    }
     clearShopState();
     setUserId(null);
     setUserEmail(null);
-    setIsPlatformAdmin(false);
     setCurrentUserName(supabase ? '' : 'كريم');
     setIsAuthenticated(false);
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
     const target =
       reason === 'deactivated'
         ? '/login?deactivated=1'
@@ -1877,11 +1907,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           ? '/login?timeout=1'
           : '/login';
     router.replace(target);
-  }, [supabase, clearShopState, router, userId]);
-
-  const inFlightHydrationRef = useRef<{ uid: string; seq: number; promise: Promise<boolean> } | null>(null);
-  const hydrationSeqRef = useRef<number>(0);
-  const loadedUserRef = useRef<string | null>(null);
+  }, [supabase, clearShopState, router]);
 
   const applyHydratedPayload = useCallback(
     (p: NonNullable<Awaited<ReturnType<typeof loadShopDataFromSupabase>>['payload']>, email?: string | null) => {
@@ -1945,7 +1971,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     async (
       uid: string,
       email?: string | null,
-      opts?: { silent?: boolean; forceRefresh?: boolean }
+      opts?: { silent?: boolean; forceRefresh?: boolean; expectedShopId?: string | null }
     ): Promise<boolean> => {
       if (!supabase) return false;
       if (
@@ -1958,21 +1984,38 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
       const seq = ++hydrationSeqRef.current;
 
-      // تحميل فوري من ذاكرة الجلسة المؤقتة لنفس المستخدم لإزالة الانتظار الطويل للـ skeleton ثم التحديث بالخلفية
+      // عند تبديل المستخدم: نمسح كل بيانات وذواكر المحل السابق فوراً قبل أي قراءة
+      if (loadedUserRef.current && loadedUserRef.current !== uid) {
+        loadedUserRef.current = null;
+        loadedShopRef.current = null;
+        if (typeof window !== 'undefined') {
+          clearAllShopSnapshots(window.sessionStorage);
+        }
+        clearShopState();
+      }
+
+      // تحميل فوري من ذاكرة الجلسة المؤقتة فقط عند تطابق (userId + shopId) معاً
       let usedFastSnapshot = false;
-      if (!opts?.silent && loadedUserRef.current !== uid && typeof window !== 'undefined') {
-        try {
-          const cachedRaw = sessionStorage.getItem(`shafra_snapshot_${uid}`);
-          if (cachedRaw) {
-            const parsed = JSON.parse(cachedRaw);
-            if (parsed?.shopId && Array.isArray(parsed.customers) && Array.isArray(parsed.suppliers)) {
-              applyHydratedPayload(parsed, email);
-              setIsAuthChecking(false);
-              usedFastSnapshot = true;
-            }
-          }
-        } catch {
-          // تجاهل أي بيانات مؤقتة تالفة
+      if (
+        !opts?.silent &&
+        loadedUserRef.current !== uid &&
+        opts?.expectedShopId &&
+        typeof window !== 'undefined'
+      ) {
+        const cached = readShopSnapshot<
+          NonNullable<Awaited<ReturnType<typeof loadShopDataFromSupabase>>['payload']>
+        >(window.sessionStorage, uid, opts.expectedShopId);
+        if (
+          cached &&
+          cached.shopId === opts.expectedShopId &&
+          Array.isArray(cached.customers) &&
+          Array.isArray(cached.suppliers)
+        ) {
+          loadedUserRef.current = uid;
+          loadedShopRef.current = cached.shopId;
+          applyHydratedPayload(cached, email);
+          setIsAuthChecking(false);
+          usedFastSnapshot = true;
         }
       }
 
@@ -1984,15 +2027,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         try {
           const result = await loadShopDataFromSupabase(supabase, uid);
           if (result.deactivated) {
-            try {
-              if (typeof window !== 'undefined') sessionStorage.removeItem(`shafra_snapshot_${uid}`);
-            } catch {
-              // ignore
+            if (typeof window !== 'undefined') {
+              clearAllShopSnapshots(window.sessionStorage);
             }
             errorToast(result.error || 'تم إيقاف هذا الحساب من قِبل مدير النظام');
             await supabase.auth.signOut();
             clearShopState();
             loadedUserRef.current = null;
+            loadedShopRef.current = null;
             setUserId(null);
             setUserEmail(null);
             setIsAuthenticated(false);
@@ -2003,21 +2045,27 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             if (seq !== hydrationSeqRef.current) {
               return true;
             }
-            loadedUserRef.current = uid;
-            applyHydratedPayload(result.payload, email);
-            try {
+            if (loadedShopRef.current && loadedShopRef.current !== result.payload.shopId) {
               if (typeof window !== 'undefined') {
-                sessionStorage.setItem(`shafra_snapshot_${uid}`, JSON.stringify(result.payload));
+                clearAllShopSnapshots(window.sessionStorage);
               }
-            } catch {
-              // تجاهل امتلاء الذاكرة المؤقتة
+              clearShopState();
+            }
+            loadedUserRef.current = uid;
+            loadedShopRef.current = result.payload.shopId;
+            applyHydratedPayload(result.payload, email);
+            if (typeof window !== 'undefined') {
+              writeShopSnapshot(window.sessionStorage, uid, result.payload);
             }
             return true;
           } else {
             if (seq !== hydrationSeqRef.current) {
               return false;
             }
+            loadedShopRef.current = null;
             setShopId(null);
+            setShopName('');
+            setShopLogoUrl(null);
             setCloudError(
               localizeAuthAndValidationError(
                 result.error,
@@ -2030,7 +2078,10 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           if (seq !== hydrationSeqRef.current) {
             return false;
           }
+          loadedShopRef.current = null;
           setShopId(null);
+          setShopName('');
+          setShopLogoUrl(null);
           setCloudError(
             localizeAuthAndValidationError(
               err?.message,
@@ -2055,8 +2106,12 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
 
   const refreshFromCloud = useCallback(async (): Promise<boolean> => {
     if (!supabase || !userId) return false;
-    return hydrateFromSupabase(userId, userEmail, { silent: true, forceRefresh: true });
-  }, [supabase, userId, userEmail, hydrateFromSupabase]);
+    return hydrateFromSupabase(userId, userEmail, {
+      silent: true,
+      forceRefresh: true,
+      expectedShopId: shopId,
+    });
+  }, [supabase, userId, userEmail, shopId, hydrateFromSupabase]);
 
   const completeFastLogin = useCallback(
     async (payload: {
@@ -2077,17 +2132,25 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       };
     }) => {
       const { user, session, bootstrap } = payload;
+      const switchingTenant =
+        loadedUserRef.current !== user.id || loadedShopRef.current !== bootstrap.shopId;
+
+      hydrationSeqRef.current += 1;
+      inFlightHydrationRef.current = null;
+
+      if (switchingTenant && typeof window !== 'undefined') {
+        clearAllShopSnapshots(window.sessionStorage);
+      }
+      clearShopState();
+
       loadedUserRef.current = user.id;
+      loadedShopRef.current = bootstrap.shopId;
       setUserId(user.id);
       setUserEmail(user.email || null);
       setShopId(bootstrap.shopId);
       setShopName(bootstrap.shopName);
-      if (typeof bootstrap.shopAddress === 'string') {
-        setShopAddress(bootstrap.shopAddress.trim());
-      }
-      if (bootstrap.shopLogoUrl !== undefined) {
-        setShopLogoUrl(bootstrap.shopLogoUrl || null);
-      }
+      setShopAddress((bootstrap.shopAddress || '').trim());
+      setShopLogoUrl(bootstrap.shopLogoUrl ? bootstrap.shopLogoUrl.trim() : null);
       setBusinessType(normalizeBusinessType(bootstrap.businessType));
       setOwnerName(bootstrap.ownerName);
       setCurrentUserName(bootstrap.fullName);
@@ -2100,20 +2163,40 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setIsAuthChecking(false);
       setIsLoaded(true);
 
-      // مزامنة عميل المتصفح وجلب الجداول في الخلفية دون تأخير الانتقال إلى لوحة التحكم
+      if (typeof window !== 'undefined') {
+        const cached = readShopSnapshot<
+          NonNullable<Awaited<ReturnType<typeof loadShopDataFromSupabase>>['payload']>
+        >(window.sessionStorage, user.id, bootstrap.shopId);
+        if (cached && cached.shopId === bootstrap.shopId) {
+          applyHydratedPayload(
+            {
+              ...cached,
+              shopName: bootstrap.shopName,
+              shopLogoUrl: bootstrap.shopLogoUrl ? bootstrap.shopLogoUrl.trim() : null,
+            },
+            user.email
+          );
+        }
+      }
+
+      // مزامنة عميل المتصفح أولاً ثم جلب بيانات المحل الحالي بالجلسة الجديدة
       if (supabase) {
         if (session?.access_token && session?.refresh_token) {
-          void supabase.auth
+          await supabase.auth
             .setSession({
               access_token: session.access_token,
               refresh_token: session.refresh_token,
             })
             .catch(() => null);
         }
-        void hydrateFromSupabase(user.id, user.email, { silent: true });
+        void hydrateFromSupabase(user.id, user.email, {
+          silent: true,
+          forceRefresh: true,
+          expectedShopId: bootstrap.shopId,
+        });
       }
     },
-    [supabase, hydrateFromSupabase]
+    [supabase, clearShopState, applyHydratedPayload, hydrateFromSupabase]
   );
 
   const updateShopName = useCallback(
@@ -2144,24 +2227,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }
         const savedName = data.shopName || trimmed;
         setShopName(savedName);
-        if (typeof window !== 'undefined' && userId) {
-          try {
-            const raw = sessionStorage.getItem(`shafra_snapshot_${userId}`);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              parsed.shopName = savedName;
-              sessionStorage.setItem(`shafra_snapshot_${userId}`, JSON.stringify(parsed));
-            }
-          } catch {
-            // ignore
-          }
+        if (typeof window !== 'undefined') {
+          patchShopSnapshot(window.sessionStorage, userId, shopId, { shopName: savedName });
         }
         return { ok: true };
       } catch {
         return { ok: false, error: 'تعذر الاتصال بالخادم لحفظ اسم المحل' };
       }
     },
-    [supabase, userRole, userId]
+    [supabase, userRole, userId, shopId]
   );
 
   const updateShopAddress = useCallback(
@@ -2192,24 +2266,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }
         const savedAddress = typeof data.address === 'string' ? data.address : trimmed;
         setShopAddress(savedAddress);
-        if (typeof window !== 'undefined' && userId) {
-          try {
-            const raw = sessionStorage.getItem(`shafra_snapshot_${userId}`);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              parsed.shopAddress = savedAddress;
-              sessionStorage.setItem(`shafra_snapshot_${userId}`, JSON.stringify(parsed));
-            }
-          } catch {
-            // ignore
-          }
+        if (typeof window !== 'undefined') {
+          patchShopSnapshot(window.sessionStorage, userId, shopId, { shopAddress: savedAddress });
         }
         return { ok: true };
       } catch {
         return { ok: false, error: 'تعذر الاتصال بالخادم لحفظ عنوان المحل' };
       }
     },
-    [supabase, userRole, userId]
+    [supabase, userRole, userId, shopId]
   );
 
   const uploadShopLogo = useCallback(
@@ -2281,17 +2346,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
             ? data.logoUrl.trim()
             : uploadRes.publicUrl;
         setShopLogoUrl(savedLogoUrl);
-        if (typeof window !== 'undefined' && userId) {
-          try {
-            const raw = sessionStorage.getItem(`shafra_snapshot_${userId}`);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              parsed.shopLogoUrl = savedLogoUrl;
-              sessionStorage.setItem(`shafra_snapshot_${userId}`, JSON.stringify(parsed));
-            }
-          } catch {
-            // ignore
-          }
+        if (typeof window !== 'undefined') {
+          patchShopSnapshot(window.sessionStorage, userId, shopId, { shopLogoUrl: savedLogoUrl });
         }
         return { ok: true };
       } catch {
@@ -2344,17 +2400,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }
       }
       setShopLogoUrl(null);
-      if (typeof window !== 'undefined' && userId) {
-        try {
-          const raw = sessionStorage.getItem(`shafra_snapshot_${userId}`);
-          if (raw) {
-            const parsed = JSON.parse(raw);
-            parsed.shopLogoUrl = null;
-            sessionStorage.setItem(`shafra_snapshot_${userId}`, JSON.stringify(parsed));
-          }
-        } catch {
-          // ignore
-        }
+      if (typeof window !== 'undefined') {
+        patchShopSnapshot(window.sessionStorage, userId, shopId, { shopLogoUrl: null });
       }
       return { ok: true };
     } catch {
@@ -2386,24 +2433,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         }
         const savedType = normalizeBusinessType(data.businessType || normalized);
         setBusinessType(savedType);
-        if (typeof window !== 'undefined' && userId) {
-          try {
-            const raw = sessionStorage.getItem(`shafra_snapshot_${userId}`);
-            if (raw) {
-              const parsed = JSON.parse(raw);
-              parsed.businessType = savedType;
-              sessionStorage.setItem(`shafra_snapshot_${userId}`, JSON.stringify(parsed));
-            }
-          } catch {
-            // ignore
-          }
+        if (typeof window !== 'undefined') {
+          patchShopSnapshot(window.sessionStorage, userId, shopId, { businessType: savedType });
         }
         return { ok: true };
       } catch {
         return { ok: false, error: 'تعذر الاتصال بالخادم لحفظ نوع النشاط' };
       }
     },
-    [supabase, userRole, userId]
+    [supabase, userRole, userId, shopId]
   );
 
   const updateClosingVarianceThreshold = useCallback(
@@ -2637,18 +2675,38 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       if (!isMounted) return;
       const user = session?.user;
       if (!user || event === 'SIGNED_OUT') {
+        hydrationSeqRef.current += 1;
+        inFlightHydrationRef.current = null;
         loadedUserRef.current = null;
+        loadedShopRef.current = null;
+        if (typeof window !== 'undefined') {
+          clearAllShopSnapshots(window.sessionStorage);
+        }
         setUserId(null);
         setUserEmail(null);
         setIsAuthenticated(false);
         clearShopState();
         setIsAuthChecking(false);
       } else if (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        const userChanged = Boolean(loadedUserRef.current && loadedUserRef.current !== user.id);
+        if (userChanged) {
+          hydrationSeqRef.current += 1;
+          inFlightHydrationRef.current = null;
+          loadedUserRef.current = null;
+          loadedShopRef.current = null;
+          if (typeof window !== 'undefined') {
+            clearAllShopSnapshots(window.sessionStorage);
+          }
+          clearShopState();
+        }
         setUserId(user.id);
         setUserEmail(user.email || null);
         setIsAuthenticated(true);
-        const alreadyLoadedSameUser = loadedUserRef.current === user.id;
-        void hydrateFromSupabase(user.id, user.email, { silent: alreadyLoadedSameUser });
+        const alreadyLoadedSameUser = !userChanged && loadedUserRef.current === user.id;
+        void hydrateFromSupabase(user.id, user.email, {
+          silent: alreadyLoadedSameUser,
+          forceRefresh: userChanged,
+        });
       }
     });
 
@@ -2657,6 +2715,56 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       authSub.subscription.unsubscribe();
     };
   }, [supabase, clearShopState, hydrateFromSupabase]);
+
+  // التحقق عند كل تنقل بين الصفحات من أن جلسة المتصفح لم تتبدل لمستخدم/محل آخر
+  useEffect(() => {
+    if (!supabase || !isAuthenticated) return;
+    const isPublicAuthPath =
+      pathname === '/login' ||
+      pathname === '/forgot-password' ||
+      pathname === '/reset-password' ||
+      pathname === '/auth/callback';
+    if (isPublicAuthPath) return;
+
+    let cancelled = false;
+    supabase.auth.getSession().then(({ data }) => {
+      if (cancelled) return;
+      const sessionUser = data?.session?.user;
+      if (!sessionUser) {
+        hydrationSeqRef.current += 1;
+        inFlightHydrationRef.current = null;
+        loadedUserRef.current = null;
+        loadedShopRef.current = null;
+        if (typeof window !== 'undefined') {
+          clearAllShopSnapshots(window.sessionStorage);
+        }
+        clearShopState();
+        setUserId(null);
+        setUserEmail(null);
+        setIsAuthenticated(false);
+        setIsAuthChecking(false);
+        return;
+      }
+      if (loadedUserRef.current && sessionUser.id !== loadedUserRef.current) {
+        hydrationSeqRef.current += 1;
+        inFlightHydrationRef.current = null;
+        loadedUserRef.current = null;
+        loadedShopRef.current = null;
+        if (typeof window !== 'undefined') {
+          clearAllShopSnapshots(window.sessionStorage);
+        }
+        clearShopState();
+        setUserId(sessionUser.id);
+        setUserEmail(sessionUser.email || null);
+        setIsAuthChecking(true);
+        void hydrateFromSupabase(sessionUser.id, sessionUser.email, { forceRefresh: true });
+      }
+    }).catch(() => null);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname, supabase, isAuthenticated, clearShopState, hydrateFromSupabase]);
 
   // توجيه غير المسجلين إلى صفحة الدخول، والمسجلين إلى الصفحة الافتراضية المسموحة لدورهم
   useEffect(() => {

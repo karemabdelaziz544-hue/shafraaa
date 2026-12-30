@@ -129,6 +129,7 @@ export async function POST(request: Request) {
     let bootstrap: {
       shopId: string;
       shopName: string;
+      shopLogoUrl?: string | null;
       ownerName: string;
       fullName: string;
       role: ReturnType<typeof normalizeRoleKey>;
@@ -263,6 +264,25 @@ export async function POST(request: Request) {
           new_data: { details: `تسجيل دخول ناجح للمستخدم: ${profile.full_name} (${email})` },
         }),
       ]);
+    }
+
+    if (bootstrap?.shopId) {
+      try {
+        const { data: logoRow, error: logoErr } = await supabase
+          .from('shops')
+          .select('logo_url')
+          .eq('id', bootstrap.shopId)
+          .maybeSingle();
+        if (!logoErr) {
+          const rawLogo = (logoRow as { logo_url?: string | null } | null)?.logo_url;
+          bootstrap.shopLogoUrl =
+            typeof rawLogo === 'string' && rawLogo.trim().length > 0 ? rawLogo.trim() : null;
+        } else {
+          bootstrap.shopLogoUrl = null;
+        }
+      } catch {
+        bootstrap.shopLogoUrl = null;
+      }
     }
 
     globalLoginRateLimiter.clear(email, ip);
