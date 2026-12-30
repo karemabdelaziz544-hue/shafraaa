@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Settings,
   Database,
@@ -15,6 +15,7 @@ import {
   Moon,
   Clock,
   Users,
+  Wallet,
   Plus,
   Edit,
   Trash2,
@@ -66,6 +67,10 @@ export default function SettingsPage() {
     addShopOwner,
     updateShopOwner,
     deleteShopOwner,
+    shopWallets = [],
+    addShopWallet,
+    updateShopWallet,
+    deactivateShopWallet,
   } = useShop();
   const { theme, setTheme } = useTheme();
 
@@ -127,6 +132,74 @@ export default function SettingsPage() {
 
   const canManageOwners =
     userRole === 'admin' || can('settings.manage') || can('withdrawals.create');
+
+  const canManageWallets = can('settings.manage');
+  const [newWalletNameInput, setNewWalletNameInput] = useState('');
+  const [newWalletPhoneInput, setNewWalletPhoneInput] = useState('');
+  const [isSavingWallet, setIsSavingWallet] = useState(false);
+  const [editingWalletId, setEditingWalletId] = useState<string | null>(null);
+  const [editingWalletNameInput, setEditingWalletNameInput] = useState('');
+  const [walletFeedback, setWalletFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const walletNameInputRef = useRef<HTMLInputElement>(null);
+
+  const handleAddWallet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newWalletNameInput.trim()) {
+      setWalletFeedback({ ok: false, text: 'يرجى إدخال اسم المحفظة.' });
+      return;
+    }
+    setIsSavingWallet(true);
+    setWalletFeedback(null);
+    const res = await addShopWallet({
+      name: newWalletNameInput,
+      phone: newWalletPhoneInput || undefined,
+    });
+    setWalletFeedback({
+      ok: res.ok,
+      text: res.ok
+        ? `تمت إضافة المحفظة "${newWalletNameInput.trim()}" بنجاح.`
+        : res.error || 'تعذر إضافة المحفظة',
+    });
+    if (res.ok) {
+      setNewWalletNameInput('');
+      setNewWalletPhoneInput('');
+    }
+    setIsSavingWallet(false);
+  };
+
+  const handleSaveWalletEdit = async (walletId: string) => {
+    if (!editingWalletNameInput.trim()) {
+      setWalletFeedback({ ok: false, text: 'يرجى إدخال اسم المحفظة.' });
+      return;
+    }
+    setIsSavingWallet(true);
+    setWalletFeedback(null);
+    const res = await updateShopWallet(walletId, { name: editingWalletNameInput });
+    setWalletFeedback({
+      ok: res.ok,
+      text: res.ok ? 'تم تحديث اسم المحفظة بنجاح.' : res.error || 'تعذر تحديث بيانات المحفظة',
+    });
+    if (res.ok) {
+      setEditingWalletId(null);
+      setEditingWalletNameInput('');
+    }
+    setIsSavingWallet(false);
+  };
+
+  const handleToggleWalletActive = async (walletId: string, currentActive: boolean) => {
+    setWalletFeedback(null);
+    const res = currentActive
+      ? await deactivateShopWallet(walletId)
+      : await updateShopWallet(walletId, { isActive: true });
+    setWalletFeedback({
+      ok: res.ok,
+      text: res.ok
+        ? !currentActive
+          ? 'تم تفعيل المحفظة بنجاح.'
+          : 'تم إيقاف المحفظة بنجاح.'
+        : res.error || 'تعذر تغيير حالة المحفظة',
+    });
+  };
 
   useEffect(() => {
     setShopNameInput(shopName);
@@ -716,6 +789,187 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+
+      {/* إدارة المحافظ الإلكترونية للمحل */}
+      {canManageWallets && (
+        <Card data-wallets-card="true">
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Wallet strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5 text-truffle dark:text-flame" />
+              <span>المحافظ الإلكترونية</span>
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p className="text-xs text-ink-muted leading-relaxed">
+              أضف محافظ المحل (فودافون كاش، اتصالات كاش، أورنج كاش…) واختار المحفظة اللي استلمت المبلغ وقت البيع أو التحصيل.
+            </p>
+
+            {walletFeedback && (
+              <div
+                role={walletFeedback.ok ? 'status' : 'alert'}
+                className={`p-3 rounded-xl text-xs font-bold border flex items-center gap-2 ${
+                  walletFeedback.ok
+                    ? 'bg-success-bg border-success-border text-success'
+                    : 'bg-danger-bg border-danger-border text-danger-text'
+                }`}
+              >
+                {walletFeedback.ok ? (
+                  <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                ) : (
+                  <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0" />
+                )}
+                <span>{walletFeedback.text}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleAddWallet} noValidate className="space-y-2.5">
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  ref={walletNameInputRef}
+                  type="text"
+                  value={newWalletNameInput}
+                  onChange={(e) => setNewWalletNameInput(e.target.value)}
+                  placeholder="اسم المحفظة (مثال: فودافون كاش)..."
+                  aria-label="اسم المحفظة الجديدة"
+                  className="flex-1 h-10 px-3.5 rounded-xl border border-line bg-surface text-ink-strong placeholder:text-ink-muted text-xs sm:text-sm font-bold focus:outline-none focus:border-flame"
+                />
+                <input
+                  type="tel"
+                  dir="ltr"
+                  value={newWalletPhoneInput}
+                  onChange={(e) => setNewWalletPhoneInput(e.target.value)}
+                  placeholder="رقم المحفظة (اختياري)"
+                  aria-label="رقم المحفظة (اختياري)"
+                  className="sm:w-48 h-10 px-3.5 rounded-xl border border-line bg-surface text-ink-strong placeholder:text-ink-muted text-xs font-mono focus:outline-none focus:border-flame"
+                />
+                <Button type="submit" variant="primary" size="md" isLoading={isSavingWallet} className="gap-1.5 shrink-0">
+                  <Plus strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                  <span>إضافة محفظة</span>
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {['فودافون كاش', 'اتصالات كاش', 'أورنج كاش'].map((suggestion) => (
+                  <button
+                    key={suggestion}
+                    type="button"
+                    onClick={() => {
+                      setNewWalletNameInput(suggestion);
+                      walletNameInputRef.current?.focus();
+                    }}
+                    className="px-3 py-1 rounded-pill text-xs font-bold border border-line bg-surface-alt text-ink hover:border-flame hover:text-ink-strong transition-colors"
+                  >
+                    {suggestion}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewWalletNameInput('');
+                    walletNameInputRef.current?.focus();
+                  }}
+                  className="px-3 py-1 rounded-pill text-xs font-bold border border-dashed border-line bg-surface text-ink-muted hover:border-flame hover:text-ink-strong transition-colors"
+                >
+                  + محفظة تانية
+                </button>
+              </div>
+            </form>
+
+            <div className="divide-y divide-divider border border-line rounded-xl overflow-hidden">
+              {shopWallets.length === 0 ? (
+                <div className="p-6 text-center text-xs text-ink-muted">
+                  لا توجد محافظ إلكترونية مسجلة حالياً.
+                </div>
+              ) : (
+                shopWallets.map((wallet) => {
+                  const isEditing = editingWalletId === wallet.id;
+                  return (
+                    <div
+                      key={wallet.id}
+                      className="p-3 sm:p-3.5 bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                        {isEditing ? (
+                          <div className="flex items-center gap-2 flex-1">
+                            <input
+                              type="text"
+                              value={editingWalletNameInput}
+                              onChange={(e) => setEditingWalletNameInput(e.target.value)}
+                              aria-label={`تعديل اسم ${wallet.name}`}
+                              className="flex-1 h-9 px-3 rounded-lg border border-flame bg-surface text-ink-strong text-xs font-bold focus:outline-none"
+                            />
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              isLoading={isSavingWallet}
+                              onClick={() => void handleSaveWalletEdit(wallet.id)}
+                            >
+                              حفظ
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setEditingWalletId(null);
+                                setEditingWalletNameInput('');
+                              }}
+                            >
+                              إلغاء
+                            </Button>
+                          </div>
+                        ) : (
+                          <>
+                            <span className="font-bold text-sm text-ink-strong truncate">
+                              {wallet.name}
+                            </span>
+                            {wallet.phone && (
+                              <span className="font-mono text-xs text-ink-muted" dir="ltr">
+                                {wallet.phone}
+                              </span>
+                            )}
+                            {!wallet.isActive && <Badge variant="default">موقوفة</Badge>}
+                          </>
+                        )}
+                      </div>
+
+                      {!isEditing && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              setEditingWalletId(wallet.id);
+                              setEditingWalletNameInput(wallet.name);
+                              setWalletFeedback(null);
+                            }}
+                            className="text-xs gap-1"
+                          >
+                            <Edit strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                            <span>تعديل الاسم</span>
+                          </Button>
+
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void handleToggleWalletActive(wallet.id, wallet.isActive)}
+                            className="text-xs"
+                          >
+                            {wallet.isActive ? 'إيقاف' : 'تفعيل'}
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* مظهر الواجهة (الوضع الفاتح / الوضع الداكن) */}
       <Card>

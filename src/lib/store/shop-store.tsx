@@ -45,6 +45,9 @@ import {
   getDefaultActiveOwner,
   type ShopOwner,
 } from '@/lib/owners';
+import type { ShopWallet } from '@/lib/wallets';
+import { validatePhone } from '@/lib/validation';
+export type { ShopWallet };
 import {
   validateDeliveryOrderInput,
   validateDeliveryTransition,
@@ -519,6 +522,7 @@ interface ShopContextType {
   purchaseInvoices: PurchaseInvoice[];
   expenses: Expense[];
   shopOwners: ShopOwner[];
+  shopWallets: ShopWallet[];
   ownerWithdrawals: OwnerWithdrawal[];
   physicalCounts: PhysicalCount[];
   drawerSessions: DrawerSession[];
@@ -763,6 +767,12 @@ interface ShopContextType {
   addShopOwner: (data: { name: string }) => Promise<ActionResult & { owner?: ShopOwner }>;
   updateShopOwner: (id: string, updates: { name?: string; isActive?: boolean }) => Promise<ActionResult>;
   deleteShopOwner: (id: string) => Promise<ActionResult>;
+  addShopWallet: (data: { name: string; phone?: string }) => Promise<ActionResult & { wallet?: ShopWallet }>;
+  updateShopWallet: (
+    id: string,
+    updates: { name?: string; phone?: string | null; isActive?: boolean }
+  ) => Promise<ActionResult>;
+  deactivateShopWallet: (id: string) => Promise<ActionResult>;
   addOwnerWithdrawal: (
     data: Omit<OwnerWithdrawal, 'id' | 'createdAt' | 'ownerName' | 'ownerId'> & { ownerId?: string }
   ) => Promise<ActionResult>;
@@ -1753,6 +1763,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const [purchaseInvoices, setPurchaseInvoices] = useState<PurchaseInvoice[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [shopOwners, setShopOwners] = useState<ShopOwner[]>(defaultShopOwners);
+  const [shopWallets, setShopWallets] = useState<ShopWallet[]>([]);
   const [ownerWithdrawals, setOwnerWithdrawals] = useState<OwnerWithdrawal[]>([]);
   const [physicalCounts, setPhysicalCounts] = useState<PhysicalCount[]>([]);
   const [drawerSessions, setDrawerSessions] = useState<DrawerSession[]>([]);
@@ -1887,6 +1898,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       setPurchaseInvoices(p.purchaseInvoices);
       setExpenses(p.expenses);
       setShopOwners(p.shopOwners?.length ? p.shopOwners : defaultShopOwners);
+      setShopWallets(Array.isArray(p.shopWallets) ? p.shopWallets : []);
       setOwnerWithdrawals(p.ownerWithdrawals);
       setPhysicalCounts(p.physicalCounts);
       setDrawerSessions(p.drawerSessions);
@@ -2335,6 +2347,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           setPurchaseInvoices(parsed.purchaseInvoices || []);
           setExpenses(parsed.expenses || defaultExpenses);
           setShopOwners(parsed.shopOwners?.length ? parsed.shopOwners : defaultShopOwners);
+          setShopWallets(Array.isArray(parsed.shopWallets) ? parsed.shopWallets : []);
           setOwnerWithdrawals(parsed.ownerWithdrawals || []);
           setPhysicalCounts(parsed.physicalCounts || []);
           setDrawerSessions(parsed.drawerSessions || [defaultDrawer]);
@@ -2504,6 +2517,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         purchaseInvoices,
         expenses,
         shopOwners,
+        shopWallets,
         ownerWithdrawals,
         physicalCounts,
         drawerSessions,
@@ -2539,6 +2553,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     purchaseInvoices,
     expenses,
     shopOwners,
+    shopWallets,
     ownerWithdrawals,
     physicalCounts,
     drawerSessions,
@@ -6846,6 +6861,174 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     );
   };
 
+  const canManageWallets = () => userRole === 'admin' || can('settings.manage');
+
+  const addShopWallet = async (data: {
+    name: string;
+    phone?: string;
+  }): Promise<ActionResult & { wallet?: ShopWallet }> => {
+    if (!canManageWallets()) {
+      const msg = 'غير مصرح لك بإدارة المحافظ الإلكترونية حسب صلاحيات حسابك';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    const trimmedName = (data.name || '').trim();
+    if (!trimmedName) {
+      return { ok: false, error: 'يرجى إدخال اسم المحفظة.' };
+    }
+    const duplicate = shopWallets.find(
+      (w) => !w.deletedAt && w.name.trim().toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (duplicate) {
+      return { ok: false, error: `المحفظة "${trimmedName}" مسجلة بالفعل.` };
+    }
+
+    const rawPhone = (data.phone || '').trim();
+    let normalizedPhone: string | undefined;
+    if (rawPhone) {
+      const phoneCheck = validatePhone(rawPhone, { required: false, label: 'رقم المحفظة' });
+      if (!phoneCheck.valid) {
+        return { ok: false, error: phoneCheck.error || 'رقم المحفظة غير صحيح.' };
+      }
+      normalizedPhone = phoneCheck.normalized;
+    }
+
+    const newWallet: ShopWallet = {
+      id: generateUuid(),
+      shopId: shopId || undefined,
+      name: trimmedName,
+      phone: normalizedPhone,
+      isActive: true,
+      sortOrder: shopWallets.length,
+      createdAt: new Date().toISOString(),
+      deletedAt: null,
+    };
+
+    if (!supabase) {
+      setShopWallets((prev) => [...prev, newWallet]);
+      pushLocalAudit('INSERT', 'shop_wallets', `إضافة محفظة إلكترونية جديدة: ${trimmedName}`);
+      successToast(`تمت إضافة المحفظة "${trimmedName}" بنجاح`);
+      return { ok: true, wallet: newWallet };
+    }
+
+    const res = await runSupabaseWrite(
+      'إضافة محفظة إلكترونية',
+      async (sb, sId, uId) => {
+        assertSupabaseOk(
+          await sb.from('shop_wallets').insert({
+            id: newWallet.id,
+            shop_id: sId,
+            name: trimmedName,
+            phone: normalizedPhone || null,
+            is_active: true,
+            sort_order: newWallet.sortOrder,
+          }),
+          'إضافة محفظة إلكترونية'
+        );
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'INSERT',
+          'shop_wallets',
+          `إضافة محفظة إلكترونية جديدة للمحل: ${trimmedName}`,
+          newWallet.id
+        );
+      },
+      `تمت إضافة المحفظة "${trimmedName}" بنجاح`
+    );
+    return res.ok ? { ...res, wallet: newWallet } : res;
+  };
+
+  const updateShopWallet = async (
+    id: string,
+    updates: { name?: string; phone?: string | null; isActive?: boolean }
+  ): Promise<ActionResult> => {
+    if (!canManageWallets()) {
+      const msg = 'غير مصرح لك بإدارة المحافظ الإلكترونية حسب صلاحيات حسابك';
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    const existing = shopWallets.find((w) => w.id === id && !w.deletedAt);
+    if (!existing) {
+      return { ok: false, error: 'المحفظة غير موجودة.' };
+    }
+
+    const nextName = updates.name !== undefined ? updates.name.trim() : existing.name;
+    if (!nextName) {
+      return { ok: false, error: 'يرجى إدخال اسم المحفظة.' };
+    }
+    const duplicate = shopWallets.find(
+      (w) => !w.deletedAt && w.id !== id && w.name.trim().toLowerCase() === nextName.toLowerCase()
+    );
+    if (duplicate) {
+      return { ok: false, error: `توجد محفظة أخرى مسجلة باسم "${nextName}".` };
+    }
+
+    let nextPhone = existing.phone;
+    if (updates.phone !== undefined) {
+      const rawPhone = (updates.phone || '').trim();
+      if (!rawPhone) {
+        nextPhone = undefined;
+      } else {
+        const phoneCheck = validatePhone(rawPhone, { required: false, label: 'رقم المحفظة' });
+        if (!phoneCheck.valid) {
+          return { ok: false, error: phoneCheck.error || 'رقم المحفظة غير صحيح.' };
+        }
+        nextPhone = phoneCheck.normalized;
+      }
+    }
+
+    const nextActive = updates.isActive !== undefined ? updates.isActive : existing.isActive;
+
+    if (!supabase) {
+      setShopWallets((prev) =>
+        prev.map((w) =>
+          w.id === id ? { ...w, name: nextName, phone: nextPhone, isActive: nextActive } : w
+        )
+      );
+      pushLocalAudit(
+        'UPDATE',
+        'shop_wallets',
+        `تعديل بيانات المحفظة (${existing.name} ← ${nextName}، الحالة: ${nextActive ? 'نشطة' : 'موقوفة'})`
+      );
+      successToast('تم تحديث بيانات المحفظة بنجاح');
+      return { ok: true };
+    }
+
+    return runSupabaseWrite(
+      'تعديل بيانات المحفظة',
+      async (sb, sId, uId) => {
+        assertSupabaseOk(
+          await sb
+            .from('shop_wallets')
+            .update({
+              name: nextName,
+              phone: nextPhone || null,
+              is_active: nextActive,
+            })
+            .eq('id', id)
+            .eq('shop_id', sId),
+          'تعديل بيانات المحفظة'
+        );
+        await insertAuditRow(
+          sb,
+          sId,
+          uId,
+          'UPDATE',
+          'shop_wallets',
+          `تعديل بيانات المحفظة (${existing.name} ← ${nextName}، الحالة: ${nextActive ? 'نشطة' : 'موقوفة'})`,
+          id
+        );
+      },
+      'تم تحديث بيانات المحفظة بنجاح'
+    );
+  };
+
+  const deactivateShopWallet = async (id: string): Promise<ActionResult> => {
+    return updateShopWallet(id, { isActive: false });
+  };
+
   const addOwnerWithdrawal = async (
     data: Omit<OwnerWithdrawal, 'id' | 'createdAt' | 'ownerName' | 'ownerId'> & { ownerId?: string }
   ): Promise<ActionResult> => {
@@ -9705,6 +9888,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       expenseCategories,
       recurringExpenseTemplates,
       shopOwners,
+      shopWallets,
       ownerWithdrawals,
       physicalCounts,
       drawerSessions,
@@ -9736,6 +9920,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       if (parsed.purchaseInvoices) setPurchaseInvoices(parsed.purchaseInvoices);
       if (parsed.expenses) setExpenses(parsed.expenses);
       if (parsed.shopOwners) setShopOwners(parsed.shopOwners);
+      if (parsed.shopWallets) setShopWallets(parsed.shopWallets);
       if (parsed.ownerWithdrawals) setOwnerWithdrawals(parsed.ownerWithdrawals);
       if (parsed.physicalCounts) setPhysicalCounts(parsed.physicalCounts);
       if (parsed.drawerSessions) setDrawerSessions(parsed.drawerSessions);
@@ -9830,6 +10015,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         purchaseInvoices: purchaseInvoices.filter((p) => !p.deletedAt),
         expenses: expenses.filter((e) => !e.deletedAt),
         shopOwners: shopOwners.filter((o) => !o.deletedAt),
+        shopWallets: shopWallets.filter((w) => !w.deletedAt),
         ownerWithdrawals: ownerWithdrawals.filter((w) => !w.deletedAt),
         physicalCounts,
         drawerSessions,
@@ -9902,6 +10088,9 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
         addShopOwner,
         updateShopOwner,
         deleteShopOwner,
+        addShopWallet,
+        updateShopWallet,
+        deactivateShopWallet,
         addOwnerWithdrawal,
         updateOwnerWithdrawal,
         deleteOwnerWithdrawal,

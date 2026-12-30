@@ -19,6 +19,7 @@ import type {
 import { normalizeMovementType, type StockMovement } from '@/lib/stock-ledger';
 import type { Employee, EmployeeTransaction } from '@/lib/payroll';
 import type { ShopOwner } from '@/lib/owners';
+import type { ShopWallet } from '@/lib/wallets';
 import type { Category } from '@/lib/categories-tree';
 import type {
   DeliveryCollectMethod,
@@ -139,6 +140,7 @@ export interface LoadedShopPayload {
   purchaseInvoices: PurchaseInvoice[];
   expenses: Expense[];
   shopOwners: ShopOwner[];
+  shopWallets: ShopWallet[];
   ownerWithdrawals: OwnerWithdrawal[];
   physicalCounts: PhysicalCount[];
   drawerSessions: DrawerSession[];
@@ -404,6 +406,7 @@ export async function loadShopDataFromSupabase(
     closingAdjRes,
     salaryRunsRes,
     shopOwnersRes,
+    shopWalletsRes,
     customerPaymentsRes,
     categoriesRes,
     preparationsRes,
@@ -629,6 +632,13 @@ export async function loadShopDataFromSupabase(
         .is('deleted_at', null)
         .order('created_at', { ascending: true })
       : Promise.resolve(okEmpty),
+    supabase
+      .from('shop_wallets')
+      .select('*')
+      .eq('shop_id', shopId)
+      .is('deleted_at', null)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
     canReadDrawer || canReadCustomers
       ? supabase
         .from('customer_transactions')
@@ -734,6 +744,7 @@ export async function loadShopDataFromSupabase(
   const ignoreMissingClosingAdj = isMissingTableErr(closingAdjRes.error);
   const ignoreMissingSalaryRuns = isMissingTableErr(salaryRunsRes.error);
   const ignoreMissingShopOwners = isMissingTableErr(shopOwnersRes.error);
+  const ignoreMissingShopWallets = isMissingTableErr(shopWalletsRes.error);
 
   const tableErrors = [
     { name: 'products', err: productsRes.error },
@@ -762,6 +773,7 @@ export async function loadShopDataFromSupabase(
     { name: 'closing_adjustments', err: ignoreMissingClosingAdj ? null : closingAdjRes.error },
     { name: 'monthly_salary_runs', err: ignoreMissingSalaryRuns ? null : salaryRunsRes.error },
     { name: 'shop_owners', err: ignoreMissingShopOwners ? null : shopOwnersRes.error },
+    { name: 'shop_wallets', err: ignoreMissingShopWallets ? null : shopWalletsRes.error },
   ].filter((t) => t.err);
 
   if (tableErrors.length > 0) {
@@ -1032,6 +1044,19 @@ export async function loadShopDataFromSupabase(
     createdAt: o.created_at,
     deletedAt: o.deleted_at || null,
   }));
+
+  const shopWallets: ShopWallet[] = ignoreMissingShopWallets
+    ? []
+    : (shopWalletsRes.data || []).map((w: any) => ({
+        id: w.id,
+        shopId: w.shop_id,
+        name: w.name,
+        phone: w.phone || undefined,
+        isActive: w.is_active !== false,
+        sortOrder: Number.isFinite(Number(w.sort_order)) ? Number(w.sort_order) : 0,
+        createdAt: w.created_at,
+        deletedAt: w.deleted_at || null,
+      }));
 
   const shopOwners: ShopOwner[] =
     mappedOwners.length > 0
@@ -1481,6 +1506,7 @@ export async function loadShopDataFromSupabase(
       purchaseInvoices,
       expenses,
       shopOwners,
+      shopWallets,
       ownerWithdrawals,
       physicalCounts,
       drawerSessions,
