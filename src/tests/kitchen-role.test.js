@@ -280,7 +280,7 @@ test('3) شاشة /users تعرض خيار «المطبخ» في المصفوف�
   assert.ok(createShopSrc.includes("['admin', 'cashier', 'accountant', 'kitchen'] as RoleKey[]"));
 });
 
-test('4) Header يخفي شارة الدرج لمن لا يملك drawer.view ويظهرها لمن يملكها، و/delivery يقيّد «إلغاء» بـ sales.view ويخفي المسلّمة والملغاة افتراضياً', () => {
+test('4) Header يخفي شارة الدرج لمن لا يملك drawer.view ويظهرها لمن يملكها، و/delivery يقيّد «إلغاء» بـ sales.view ويستخدم شريط 6 شرائح', () => {
   const passthrough = (tag, R) => ({ children, ...rest }) => R.createElement(tag, rest, ...(children || []));
   const iconProxy = new Proxy(
     {},
@@ -367,18 +367,51 @@ test('4) Header يخفي شارة الدرج لمن لا يملك drawer.view و
 
   // مستخدم مطبخ
   const kitchenCtx = makeDeliveryHarness({ 'delivery.view': true, 'delivery.update_status': true });
+  const getChip = (tree, label) =>
+    findAll(
+      tree,
+      (el) => el.type === 'button' && el.props['aria-pressed'] !== undefined && getText(el).includes(label)
+    )[0];
+
   let kTree = kitchenCtx.h.render(kitchenCtx.mod.default);
   let kText = getText(kTree);
+  assert.strictEqual(getChip(kTree, 'الكل').props['aria-pressed'], true);
   assert.ok(kText.includes('عميل نشط'));
-  assert.ok(!kText.includes('عميل مُسلّم'), 'الطلبات المسلمة لا تظهر أبداً في القائمة');
-  assert.ok(!kText.includes('عميل ملغاة'), 'الطلبات الملغاة مخفية افتراضياً');
+  assert.ok(!kText.includes('عميل مُسلّم'), 'الطلبات المسلمة مستبعدة من «الكل»');
+  assert.ok(!kText.includes('عميل ملغاة'), 'الطلبات الملغاة مستبعدة من «الكل»');
 
-  // تفعيل «إظهار الملغاة»
-  findAll(kTree, (el) => el.type === 'input' && el.props.type === 'checkbox')[0].props.onChange({ target: { checked: true } });
+  // الضغط على شريحة «تم التسليم» يعرض الطلب للقراءة فقط
+  getChip(kTree, 'تم التسليم').props.onClick();
   kTree = kitchenCtx.h.rerender();
-  assert.ok(getText(kTree).includes('عميل ملغاة'), 'يجب ظهور الملغاة بعد تفعيل التبديل');
+  assert.ok(getText(kTree).includes('عميل مُسلّم'), 'يجب ظهور المسلّم عند اختيار «تم التسليم»');
+  findAll(kTree, (el) => el.type === 'button' && getText(el).includes('INV-2'))[0].props.onClick();
+  kTree = kitchenCtx.h.rerender();
+  const delPopupBtns = findAll(
+    findAll(kTree, (el) => el.props['data-dialog'] === 'open')[0],
+    (el) => el.type === 'button'
+  ).map((b) => getText(b).trim());
+  assert.ok(!delPopupBtns.includes('تم التجهيز'));
+  assert.ok(!delPopupBtns.includes('في الطريق'));
+  assert.ok(!delPopupBtns.includes('تم التسليم'));
+  assert.ok(!delPopupBtns.includes('إلغاء'));
 
-  // فتح نافذة الطلب النشط: لا يوجد «إلغاء» للمطبخ
+  // الضغط على شريحة «ملغاة» يعرض الطلب الملغى وسببه بدون أزرار إجراءات
+  getChip(kTree, 'ملغاة').props.onClick();
+  kTree = kitchenCtx.h.rerender();
+  assert.ok(getText(kTree).includes('عميل ملغاة'), 'يجب ظهور الملغاة عند اختيار «ملغاة»');
+  findAll(kTree, (el) => el.type === 'button' && getText(el).includes('INV-3'))[0].props.onClick();
+  kTree = kitchenCtx.h.rerender();
+  const canPopup = findAll(kTree, (el) => el.props['data-dialog'] === 'open')[0];
+  assert.ok(getText(canPopup).includes('اعتذر العميل'));
+  const canPopupBtns = findAll(canPopup, (el) => el.type === 'button').map((b) => getText(b).trim());
+  assert.ok(!canPopupBtns.includes('تم التجهيز'));
+  assert.ok(!canPopupBtns.includes('في الطريق'));
+  assert.ok(!canPopupBtns.includes('تم التسليم'));
+  assert.ok(!canPopupBtns.includes('إلغاء'));
+
+  // العودة إلى «الكل» وفتح نافذة الطلب النشط: لا يوجد «إلغاء» للمطبخ
+  getChip(kTree, 'الكل').props.onClick();
+  kTree = kitchenCtx.h.rerender();
   findAll(kTree, (el) => el.type === 'button' && getText(el).includes('INV-1'))[0].props.onClick();
   kTree = kitchenCtx.h.rerender();
   const kPopupText = getText(findAll(kTree, (el) => el.props['data-dialog'] === 'open')[0]);

@@ -13,8 +13,8 @@ import {
   XCircle,
   Truck,
   ChefHat,
+  ChevronLeft,
   Lock,
-  Package,
 } from 'lucide-react';
 import { useShop } from '@/lib/store/shop-store';
 import {
@@ -45,6 +45,25 @@ const TIMELINE_STEPS: Array<{
   { status: 'delivered', timestampField: 'deliveredAt' },
 ];
 
+type DeliveryFilterKey =
+  | 'active'
+  | 'received'
+  | 'ready'
+  | 'dispatched'
+  | 'delivered'
+  | 'cancelled';
+
+function getStatusDotAndTextClasses(status: DeliveryStatus): {
+  dot: string;
+  text: string;
+} {
+  if (status === 'ready') return { dot: 'bg-warning', text: 'text-warning' };
+  if (status === 'dispatched') return { dot: 'bg-primary', text: 'text-primary' };
+  if (status === 'delivered') return { dot: 'bg-success', text: 'text-success' };
+  if (status === 'cancelled') return { dot: 'bg-danger', text: 'text-danger' };
+  return { dot: 'bg-ink-muted/40', text: 'text-ink-muted' };
+}
+
 function getStatusBadgeVariant(
   status: DeliveryStatus
 ): 'info' | 'warning' | 'accent' | 'success' | 'danger' {
@@ -67,7 +86,7 @@ export default function DeliveryPage() {
     isInitialLoading,
   } = useShop();
 
-  const [showCancelled, setShowCancelled] = useState(false);
+  const [activeFilter, setActiveFilter] = useState<DeliveryFilterKey>('active');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
@@ -124,18 +143,53 @@ export default function DeliveryPage() {
     [deliveryOrders]
   );
 
+  const deliveredOrders = useMemo(
+    () =>
+      deliveryOrders
+        .filter((d) => d.status === 'delivered')
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
+    [deliveryOrders]
+  );
+
   const cancelledOrders = useMemo(
     () =>
       deliveryOrders
         .filter((d) => d.status === 'cancelled')
-        .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt)),
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
     [deliveryOrders]
   );
 
-  const visibleOrders = useMemo(
-    () => (showCancelled ? [...activeOrders, ...cancelledOrders] : activeOrders),
-    [showCancelled, activeOrders, cancelledOrders]
+  const filteredOrders = useMemo(() => {
+    if (activeFilter === 'active') return activeOrders;
+    if (activeFilter === 'delivered') return deliveredOrders;
+    if (activeFilter === 'cancelled') return cancelledOrders;
+    return activeOrders.filter((d) => d.status === activeFilter);
+  }, [activeFilter, activeOrders, deliveredOrders, cancelledOrders]);
+
+  const filterChips = useMemo<Array<{ key: DeliveryFilterKey; label: string; count: number }>>(
+    () => [
+      {
+        key: 'active',
+        label: 'الكل',
+        count: countsByStatus.received + countsByStatus.ready + countsByStatus.dispatched,
+      },
+      { key: 'received', label: 'تم الاستلام', count: countsByStatus.received },
+      { key: 'ready', label: 'تم التجهيز', count: countsByStatus.ready },
+      { key: 'dispatched', label: 'في الطريق', count: countsByStatus.dispatched },
+      { key: 'delivered', label: 'تم التسليم', count: countsByStatus.delivered },
+      { key: 'cancelled', label: 'ملغاة', count: countsByStatus.cancelled },
+    ],
+    [countsByStatus]
   );
+
+  const emptyStateMessage =
+    activeFilter === 'active'
+      ? 'لا توجد طلبات نشطة حالياً.'
+      : activeFilter === 'delivered'
+      ? 'لا توجد طلبات مسلّمة بعد.'
+      : activeFilter === 'cancelled'
+      ? 'لا توجد طلبات ملغاة.'
+      : 'لا توجد طلبات في هذه الحالة.';
 
   const selectedOrder = useMemo(
     () => (selectedOrderId ? deliveryOrders.find((d) => d.id === selectedOrderId) || null : null),
@@ -321,7 +375,9 @@ export default function DeliveryPage() {
       <div className="pb-2 border-b border-line flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div>
           <h1 className="text-xl sm:text-2xl font-black text-ink-strong flex items-center gap-2">
-            <Bike strokeWidth={ICON_TOKENS.strokeWidth} className="w-6 h-6 text-truffle dark:text-flame" />
+            <span className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-flame/10 text-flame shrink-0">
+              <Bike strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
+            </span>
             <span>طلبات الدليفري</span>
           </h1>
           <p className="text-xs text-ink-muted">
@@ -332,46 +388,45 @@ export default function DeliveryPage() {
 
       {!selectedOrder && actionBanner}
 
-      {/* شريط ملخص الأعداد + زر إظهار الملغاة */}
-      <div className="flex flex-wrap items-center justify-between gap-3 bg-surface border border-line rounded-xl px-4 py-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge variant="info">
-            {DELIVERY_STATUS_LABELS.received}: {countsByStatus.received}
-          </Badge>
-          <Badge variant="warning">
-            {DELIVERY_STATUS_LABELS.ready}: {countsByStatus.ready}
-          </Badge>
-          <Badge variant="accent">
-            {DELIVERY_STATUS_LABELS.dispatched}: {countsByStatus.dispatched}
-          </Badge>
-          {countsByStatus.cancelled > 0 && (
-            <Badge variant="danger">
-              {DELIVERY_STATUS_LABELS.cancelled}: {countsByStatus.cancelled}
-            </Badge>
-          )}
-        </div>
-
-        <label className="inline-flex items-center gap-2 font-bold text-ink cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={showCancelled}
-            onChange={(e) => setShowCancelled(e.target.checked)}
-            className="h-4 w-4 accent-flame cursor-pointer"
-          />
-          <span>إظهار الملغاة</span>
-        </label>
+      {/* شريط الفلاتر (6 شرائح) */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+        {filterChips.map((chip) => {
+          const isActive = activeFilter === chip.key;
+          return (
+            <button
+              key={chip.key}
+              type="button"
+              aria-pressed={isActive}
+              onClick={() => setActiveFilter(chip.key)}
+              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                isActive
+                  ? 'bg-flame text-primary-fg shadow-sm'
+                  : 'border border-line bg-surface text-ink-muted hover:bg-surface-alt'
+              }`}
+            >
+              <span>{chip.label}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${
+                  isActive ? 'bg-surface/20' : 'bg-ink/10'
+                }`}
+              >
+                {chip.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* قائمة موحدة لكل الطلبات النشطة (والملغاة عند التفعيل) بالأقدم أولاً */}
-      {visibleOrders.length === 0 ? (
+      {/* شبكة الطلبات بهيكل ثابت من 5 صفوف لبطاقات متساوية الارتفاع */}
+      {filteredOrders.length === 0 ? (
         <Card>
           <CardContent className="p-10 text-center text-sm text-ink-muted">
-            لا توجد طلبات دليفري نشطة حالياً.
+            {emptyStateMessage}
           </CardContent>
         </Card>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-          {visibleOrders.map((order) => {
+          {filteredOrders.map((order) => {
             const invoice = invoiceById.get(order.invoiceId);
             const elapsed = getElapsedMinutes(order.createdAt);
             const overdue = isDeliveryOverdue(order.status, order.createdAt);
@@ -380,6 +435,7 @@ export default function DeliveryPage() {
             const kitchenFirstLine = order.kitchenNote
               ? order.kitchenNote.split('\n')[0].trim()
               : '';
+            const statusStyle = getStatusDotAndTextClasses(order.status);
 
             return (
               <button
@@ -389,60 +445,68 @@ export default function DeliveryPage() {
                   setActionMsg(null);
                   setSelectedOrderId(order.id);
                 }}
-                className={`w-full text-right rounded-card bg-surface p-4 space-y-2.5 border transition-colors hover:bg-surface-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-flame/40 ${
-                  isCancelled
-                    ? 'border-line opacity-65'
-                    : overdue
-                    ? 'border-warning-border border-2'
-                    : 'border-line'
+                className={`h-full w-full text-right rounded-card bg-surface p-4 flex flex-col gap-2 border border-line transition-colors hover:bg-surface-alt focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-flame/40 ${
+                  isCancelled ? 'opacity-65' : ''
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-mono font-black text-sm text-ink-strong" dir="ltr">
-                      #{invoice?.invoiceNumber || '—'}
-                    </p>
-                    <p className="text-xs font-bold text-ink mt-0.5 truncate">
-                      {order.customerName}
-                    </p>
-                  </div>
-                  <div className="flex flex-col items-end gap-1 shrink-0">
-                    <Badge variant={getStatusBadgeVariant(order.status)}>
-                      {DELIVERY_STATUS_LABELS[order.status]}
-                    </Badge>
+                {/* 1. رقم الفاتورة + الوقت المنقضي + تنبيه التأخير */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-black text-sm text-ink-strong" dir="ltr">
+                    #{invoice?.invoiceNumber || '—'}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0 text-[11px] text-ink-muted">
+                    <span className="inline-flex items-center gap-1 font-semibold">
+                      <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                      <span>{formatElapsedMinutesArabic(elapsed)}</span>
+                    </span>
                     {overdue && (
-                      <Badge variant="warning" className="text-[10px] gap-1">
+                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-warning">
                         <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3" />
                         <span>متأخر</span>
-                      </Badge>
+                      </span>
                     )}
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted pt-1.5 border-t border-divider">
-                  <span className="inline-flex items-center gap-1 font-semibold">
-                    <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                    <span>{formatElapsedMinutesArabic(elapsed)}</span>
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-bold text-ink">
-                    <Package strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-ink-muted" />
-                    <span>{itemsCount} صنف</span>
+                {/* 2. اسم العميل */}
+                <p className="text-xs font-bold text-ink truncate">{order.customerName}</p>
+
+                {/* 3. الحالة (نقطة ملونة + تسمية) */}
+                <div className="flex items-center">
+                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${statusStyle.text}`}>
+                    <span className={`w-2 h-2 rounded-full ${statusStyle.dot}`} />
+                    <span>{DELIVERY_STATUS_LABELS[order.status]}</span>
                   </span>
                 </div>
 
-                {order.promisedTime && (
-                  <div className="flex items-center gap-1.5 text-xs font-black text-ink-strong">
-                    <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-warning shrink-0" />
-                    <span>التسليم الساعة {formatDeliveryTime12h(order.promisedTime)}</span>
-                  </div>
-                )}
+                {/* 4. خانة ملاحظة المطبخ (ثابتة الارتفاع دائماً) */}
+                <div className="min-h-[20px] flex items-center" data-card-note="true">
+                  {kitchenFirstLine ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-ink-muted min-w-0">
+                      <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 shrink-0" />
+                      <span className="truncate">{kitchenFirstLine}</span>
+                    </span>
+                  ) : null}
+                </div>
 
-                {kitchenFirstLine && (
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold text-warning bg-warning-bg border border-warning-border rounded-lg px-2 py-1 truncate">
-                    <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{kitchenFirstLine}</span>
+                {/* 5. التذييل (وقت التسليم المتفق عليه + عدد الأصناف + التفاصيل) */}
+                <div className="mt-auto flex items-center justify-between gap-2 pt-1.5 border-t border-divider text-[11px]">
+                  <div className="min-w-0">
+                    {order.promisedTime ? (
+                      <span className="inline-flex items-center gap-1 font-bold text-ink-strong truncate">
+                        <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 text-warning shrink-0" />
+                        <span className="truncate">التسليم الساعة {formatDeliveryTime12h(order.promisedTime)}</span>
+                      </span>
+                    ) : null}
                   </div>
-                )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="font-semibold text-ink-muted">{itemsCount} صنف</span>
+                    <span className="inline-flex items-center gap-0.5 font-bold text-flame">
+                      <span>التفاصيل</span>
+                      <ChevronLeft strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                    </span>
+                  </div>
+                </div>
               </button>
             );
           })}
@@ -492,43 +556,60 @@ export default function DeliveryPage() {
               </div>
             )}
 
-            {/* ب. المسار (الخط الزمني للأربع خطوات) */}
+            {/* ب. المسار (الخط الزمني للخطوات المنجزة فقط) */}
             <div className="space-y-2">
               <h4 className="text-xs font-black text-ink-strong">المسار</h4>
-              <ol className="space-y-2 border-r-2 border-line pr-3.5">
-                {TIMELINE_STEPS.map((step) => {
+              {(() => {
+                const reachedSteps = TIMELINE_STEPS.map((step) => {
                   const matchingEvent = selectedEvents.find((ev) => ev.toStatus === step.status);
                   const stepTimestamp =
                     selectedOrder[step.timestampField] || matchingEvent?.createdAt || null;
-                  const reached = Boolean(stepTimestamp);
-                  const stepNote = matchingEvent?.note || null;
+                  return {
+                    status: step.status,
+                    timestamp: stepTimestamp,
+                    note: matchingEvent?.note || null,
+                  };
+                }).filter(
+                  (step): step is { status: 'received' | 'ready' | 'dispatched' | 'delivered'; timestamp: string; note: string | null } =>
+                    Boolean(step.timestamp)
+                );
+                const hasPendingSteps = reachedSteps.length < TIMELINE_STEPS.length;
 
-                  return (
-                    <li key={step.status} className="relative text-xs">
-                      <span
-                        className={`w-2.5 h-2.5 rounded-full absolute -right-[19px] top-1 ${
-                          reached ? 'bg-success' : 'bg-line'
-                        }`}
-                      />
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className={reached ? 'font-bold text-ink-strong' : 'text-ink-muted'}>
-                          {DELIVERY_STATUS_LABELS[step.status]}
-                        </span>
-                        <span className="text-[11px] font-mono text-ink-muted">
-                          {stepTimestamp ? formatArabicDateTime(stepTimestamp) : 'قيد الانتظار'}
-                        </span>
-                      </div>
-                      {stepNote && (
-                        <p className="text-[11px] text-ink mt-0.5">{stepNote}</p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ol>
+                return (
+                  <div className="space-y-2">
+                    {reachedSteps.length > 0 && (
+                      <ol className="space-y-2">
+                        {reachedSteps.map((step, idx) => (
+                          <li key={step.status} className="relative pr-5 text-xs">
+                            <span className="absolute right-0 top-1.5 w-2.5 h-2.5 rounded-full bg-success" />
+                            {idx < reachedSteps.length - 1 && (
+                              <span className="absolute right-[4px] top-[16px] bottom-[-10px] w-px bg-success" />
+                            )}
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <span className="font-bold text-ink-strong">
+                                {DELIVERY_STATUS_LABELS[step.status]}
+                              </span>
+                              <span className="text-[11px] font-mono text-ink-muted">
+                                {formatArabicDateTime(step.timestamp)}
+                              </span>
+                            </div>
+                            {step.note && (
+                              <p className="text-[11px] text-ink mt-0.5">{step.note}</p>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
+                    )}
+                    {hasPendingSteps && (
+                      <p className="pr-5 text-[11px] text-ink-muted">لم يبدأ بعد</p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
 
             {/* ج. بيانات العميل */}
-            <div className="p-3 rounded-xl bg-surface-alt border border-line space-y-1.5 text-xs">
+            <div className="p-2.5 rounded-xl bg-surface-alt border border-line space-y-1 text-xs">
               <h4 className="font-black text-ink-strong mb-1">بيانات العميل</h4>
               <p className="font-bold text-ink-strong">{selectedOrder.customerName}</p>
               <a
@@ -603,7 +684,7 @@ export default function DeliveryPage() {
                   {selectedInvoice.items.map((item) => (
                     <li
                       key={item.id}
-                      className="flex items-center justify-between gap-2 p-2 rounded-lg bg-surface-alt border border-line"
+                      className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg bg-surface-alt border border-line"
                     >
                       <span className="font-bold text-ink-strong">
                         {item.productName}
@@ -666,7 +747,7 @@ export default function DeliveryPage() {
               (selectedOrder.status === 'received' ||
                 selectedOrder.status === 'ready' ||
                 selectedOrder.status === 'dispatched') && (
-                <div className="pt-3 border-t border-divider flex flex-wrap items-center gap-2">
+                <div className="sticky bottom-0 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 bg-surface border-t border-divider flex flex-wrap items-center gap-2">
                   {selectedOrder.status === 'received' && (
                     <Button
                       type="button"

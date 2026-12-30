@@ -389,10 +389,16 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
     })
   );
 
-  // القائمة الموحدة بدون تبويبات الحالات
+  // شريط الفلاتر (6 شرائح) و«الكل» محدد افتراضياً
   let kitchenTree = hKitchen.render(delMod.default);
   const listText = getText(kitchenTree);
-  assert.ok(!listText.includes('تم التسليم'), 'لا يجب وجود تبويب تم التسليم');
+  const filterButtons = findAll(
+    kitchenTree,
+    (el) => el.type === 'button' && el.props['aria-pressed'] !== undefined
+  );
+  assert.strictEqual(filterButtons.length, 6, 'يجب عرض 6 شرائح فلتر');
+  assert.strictEqual(filterButtons[0].props['aria-pressed'], true, 'الكل يجب أن يكون محدداً افتراضياً');
+  assert.ok(getText(filterButtons[0]).includes('الكل'));
   assert.ok(listText.includes('INV-2026-00099'));
   assert.ok(listText.includes('متأخر'), 'يجب إظهار تحذير التأخير بعد 20 دقيقة');
   assert.ok(listText.includes('بدون بصل'), 'البطاقة تعرض السطر الأول من ملاحظة المطبخ');
@@ -1347,4 +1353,228 @@ test('Promised Time (I1/I2/I3/I4): Migration 0032، validateDeliveryTime، forma
   await findAll(posTree, (el) => el.type === 'button' && getText(el).includes('تأكيد وإتمام البيع'))[0].props.onClick();
   assert.strictEqual(created.length, 1);
   assert.strictEqual(created[0].promisedTime, '19:30');
+});
+
+test('6-chip filter bar, equal-height card skeleton, ordering, read-only delivered/cancelled popups, and collapsed timeline', () => {
+  const h = createReactHarness();
+  const baseOrders = [
+    {
+      id: 'd-rec',
+      invoiceId: 'inv-rec',
+      customerName: 'عميل مستلم',
+      customerPhone: '01011111111',
+      customerAddress: 'عنوان 1',
+      notes: '',
+      kitchenNote: 'بدون بصل',
+      promisedTime: '19:30',
+      paymentMode: 'on_delivery',
+      status: 'received',
+      receivedAt: '2026-12-30T10:00:00Z',
+      createdAt: '2026-12-30T10:00:00Z',
+    },
+    {
+      id: 'd-ready',
+      invoiceId: 'inv-ready',
+      customerName: 'عميل جاهز',
+      customerPhone: '01022222222',
+      customerAddress: 'عنوان 2',
+      notes: '',
+      kitchenNote: '',
+      promisedTime: '',
+      paymentMode: 'on_delivery',
+      status: 'ready',
+      receivedAt: '2026-12-30T09:00:00Z',
+      readyAt: '2026-12-30T09:10:00Z',
+      createdAt: '2026-12-30T09:00:00Z',
+    },
+    {
+      id: 'd-del-old',
+      invoiceId: 'inv-del-old',
+      customerName: 'مسلّم قديم',
+      customerPhone: '01033333333',
+      customerAddress: 'عنوان 3',
+      notes: '',
+      kitchenNote: '',
+      promisedTime: '',
+      paymentMode: 'now',
+      status: 'delivered',
+      receivedAt: '2026-12-30T06:00:00Z',
+      readyAt: '2026-12-30T06:10:00Z',
+      dispatchedAt: '2026-12-30T06:20:00Z',
+      deliveredAt: '2026-12-30T06:40:00Z',
+      createdAt: '2026-12-30T06:00:00Z',
+    },
+    {
+      id: 'd-del-new',
+      invoiceId: 'inv-del-new',
+      customerName: 'مسلّم حديث',
+      customerPhone: '01044444444',
+      customerAddress: 'عنوان 4',
+      notes: '',
+      kitchenNote: '',
+      promisedTime: '',
+      paymentMode: 'now',
+      status: 'delivered',
+      receivedAt: '2026-12-30T08:00:00Z',
+      readyAt: '2026-12-30T08:10:00Z',
+      dispatchedAt: '2026-12-30T08:20:00Z',
+      deliveredAt: '2026-12-30T08:40:00Z',
+      createdAt: '2026-12-30T08:00:00Z',
+    },
+    {
+      id: 'd-can-old',
+      invoiceId: 'inv-can-old',
+      customerName: 'ملغى قديم',
+      customerPhone: '01055555555',
+      customerAddress: 'عنوان 5',
+      notes: '',
+      kitchenNote: '',
+      promisedTime: '',
+      paymentMode: 'on_delivery',
+      status: 'cancelled',
+      cancelledReason: 'العميل ألغى القديم',
+      receivedAt: '2026-12-30T05:00:00Z',
+      createdAt: '2026-12-30T05:00:00Z',
+    },
+    {
+      id: 'd-can-new',
+      invoiceId: 'inv-can-new',
+      customerName: 'ملغى حديث',
+      customerPhone: '01066666666',
+      customerAddress: 'عنوان 6',
+      notes: '',
+      kitchenNote: '',
+      promisedTime: '',
+      paymentMode: 'on_delivery',
+      status: 'cancelled',
+      cancelledReason: 'العميل ألغى الحديث',
+      receivedAt: '2026-12-30T07:00:00Z',
+      createdAt: '2026-12-30T07:00:00Z',
+    },
+  ];
+  const baseInvoices = [
+    { id: 'inv-rec', invoiceNumber: 'INV-REC', totalAmount: 100, remainingAmount: 100, status: 'completed', items: [{ id: 'i1', productName: 'شاورما', quantity: 1 }] },
+    { id: 'inv-ready', invoiceNumber: 'INV-READY', totalAmount: 120, remainingAmount: 120, status: 'completed', items: [{ id: 'i2', productName: 'برجر', quantity: 2 }] },
+    { id: 'inv-del-old', invoiceNumber: 'INV-DEL-OLD', totalAmount: 80, remainingAmount: 0, status: 'completed', items: [] },
+    { id: 'inv-del-new', invoiceNumber: 'INV-DEL-NEW', totalAmount: 90, remainingAmount: 0, status: 'completed', items: [] },
+    { id: 'inv-can-old', invoiceNumber: 'INV-CAN-OLD', totalAmount: 50, remainingAmount: 50, status: 'cancelled', items: [] },
+    { id: 'inv-can-new', invoiceNumber: 'INV-CAN-NEW', totalAmount: 60, remainingAmount: 60, status: 'cancelled', items: [] },
+  ];
+
+  const delMod = loadTsModule(
+    'app/delivery/page.tsx',
+    createCommonMocks(h.ReactMock, {
+      deliveryOrders: baseOrders,
+      deliveryOrderEvents: [],
+      salesInvoices: baseInvoices,
+      features: { preparations: true, returns: false, delivery: true },
+      updateDeliveryStatus: async () => ({ ok: true }),
+      collectInvoicePayment: async () => ({ ok: true }),
+      can: (k) => k === 'delivery.view' || k === 'delivery.update_status' || k === 'sales.view',
+      isInitialLoading: false,
+    })
+  );
+
+  const getChip = (tree, label) =>
+    findAll(
+      tree,
+      (el) => el.type === 'button' && el.props['aria-pressed'] !== undefined && getText(el).includes(label)
+    )[0];
+
+  const getCards = (tree) =>
+    findAll(
+      tree,
+      (el) => el.type === 'button' && el.props['aria-pressed'] === undefined && getText(el).includes('التفاصيل')
+    );
+
+  // 1. Default view: «الكل» selected with 6 chips and accurate counts
+  let tree = h.render(delMod.default);
+  const allChips = findAll(
+    tree,
+    (el) => el.type === 'button' && el.props['aria-pressed'] !== undefined
+  );
+  assert.strictEqual(allChips.length, 6);
+  const expectedChips = [
+    ['الكل', '2', true],
+    ['تم الاستلام', '1', false],
+    ['تم التجهيز', '1', false],
+    ['في الطريق', '0', false],
+    ['تم التسليم', '2', false],
+    ['ملغاة', '2', false],
+  ];
+  expectedChips.forEach(([label, count, pressed], idx) => {
+    const txt = getText(allChips[idx]);
+    assert.ok(txt.includes(label), `Chip ${idx} should include ${label}, got ${txt}`);
+    assert.ok(txt.includes(count), `Chip ${label} should include count ${count}, got ${txt}`);
+    assert.strictEqual(allChips[idx].props['aria-pressed'], pressed);
+  });
+
+  // Active cards are oldest-first (INV-READY created 09:00 before INV-REC created 10:00)
+  let cards = getCards(tree);
+  assert.strictEqual(cards.length, 2);
+  assert.ok(getText(cards[0]).includes('INV-READY'));
+  assert.ok(getText(cards[1]).includes('INV-REC'));
+
+  // Equal skeleton: every card has data-card-note="true" even when one has no kitchen note
+  const noteSlots = findAll(tree, (el) => el.props['data-card-note'] === 'true');
+  assert.strictEqual(noteSlots.length, cards.length);
+
+  // Ready order appears under «تم التجهيز» and nowhere else
+  getChip(tree, 'تم الاستلام').props.onClick();
+  tree = h.rerender();
+  assert.ok(!getText(tree).includes('INV-READY'));
+  assert.ok(getText(tree).includes('INV-REC'));
+
+  getChip(tree, 'تم التجهيز').props.onClick();
+  tree = h.rerender();
+  assert.ok(getText(tree).includes('INV-READY'));
+  assert.ok(!getText(tree).includes('INV-REC'));
+  assert.ok(!getText(tree).includes('INV-DEL-NEW'));
+  assert.ok(!getText(tree).includes('INV-CAN-NEW'));
+
+  // Empty state on «في الطريق»
+  getChip(tree, 'في الطريق').props.onClick();
+  tree = h.rerender();
+  assert.strictEqual(getCards(tree).length, 0);
+  assert.ok(getText(tree).includes('لا توجد طلبات في هذه الحالة.'));
+
+  // Delivered: newest-first and read-only popup (no action buttons)
+  getChip(tree, 'تم التسليم').props.onClick();
+  tree = h.rerender();
+  cards = getCards(tree);
+  assert.strictEqual(cards.length, 2);
+  assert.ok(getText(cards[0]).includes('INV-DEL-NEW'), 'تم التسليم مرتب بالأحدث أولاً');
+  assert.ok(getText(cards[1]).includes('INV-DEL-OLD'));
+  assert.ok(!getText(tree).includes('INV-READY'));
+
+  cards[0].props.onClick();
+  tree = h.rerender();
+  let popup = findAll(tree, (el) => el.props['data-dialog'] === 'open')[0];
+  assert.ok(popup);
+  let popupButtons = findAll(popup, (el) => el.type === 'button').map((b) => getText(b).trim());
+  assert.ok(!popupButtons.includes('تم التجهيز'));
+  assert.ok(!popupButtons.includes('في الطريق'));
+  assert.ok(!popupButtons.includes('تم التسليم'));
+  assert.ok(!popupButtons.includes('إلغاء'));
+  assert.ok(!getText(popup).includes('لم يبدأ بعد'), 'كل الخطوات مكتملة في المسلم');
+
+  // Cancelled: newest-first, popup shows reason, no action buttons, collapsed pending steps
+  getChip(tree, 'ملغاة').props.onClick();
+  tree = h.rerender();
+  cards = getCards(tree);
+  assert.strictEqual(cards.length, 2);
+  assert.ok(getText(cards[0]).includes('INV-CAN-NEW'), 'ملغاة مرتب بالأحدث أولاً');
+  assert.ok(getText(cards[1]).includes('INV-CAN-OLD'));
+
+  cards[0].props.onClick();
+  tree = h.rerender();
+  popup = findAll(tree, (el) => el.props['data-dialog'] === 'open')[0];
+  assert.ok(popup);
+  assert.ok(getText(popup).includes('العميل ألغى الحديث'));
+  assert.ok(getText(popup).includes('لم يبدأ بعد'));
+  popupButtons = findAll(popup, (el) => el.type === 'button').map((b) => getText(b).trim());
+  assert.ok(!popupButtons.includes('تم التجهيز'));
+  assert.ok(!popupButtons.includes('في الطريق'));
+  assert.ok(!popupButtons.includes('تم التسليم'));
+  assert.ok(!popupButtons.includes('إلغاء'));
 });
