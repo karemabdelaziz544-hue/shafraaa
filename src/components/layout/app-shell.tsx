@@ -16,6 +16,8 @@ import { PREFETCH_ROUTES } from '@/lib/motion';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { getArabicValidationMessage } from '@/lib/validation';
 
+export const NEUTRAL_DASHBOARD_TITLE = 'لوحة إدارة المحل';
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -49,13 +51,42 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     ? Boolean(isPlatformAdmin)
     : canAccessRoute(pathname, permissions);
 
-  // تحديث عنوان المتصفح تلقائياً عند تغيير اسم المحل من الإعدادات (فقط بعد حسم هوية المحل)
+  const isAuthStandaloneRoute =
+    pathname === '/login' ||
+    pathname === '/forgot-password' ||
+    pathname === '/reset-password' ||
+    pathname === '/auth/callback';
+
+  // تحديث عنوان المتصفح تلقائياً على كل مسار مصدّق وعند تغيير اسم المحل، وبعنوان محايد قبل حسم الهوية
   useEffect(() => {
-    if (typeof document === 'undefined') return;
-    if ((!isSupabaseConfigured || isShopIdentityResolved) && shopName) {
-      document.title = `${shopName} | لوحة إدارة المحل`;
+    if (typeof document === 'undefined' || isAuthStandaloneRoute) return;
+
+    const trimmedShopName = (shopName || '').trim();
+    const desiredTitle =
+      (!isSupabaseConfigured || isShopIdentityResolved) && trimmedShopName
+        ? `${trimmedShopName} | ${NEUTRAL_DASHBOARD_TITLE}`
+        : NEUTRAL_DASHBOARD_TITLE;
+
+    if (document.title !== desiredTitle) {
+      document.title = desiredTitle;
     }
-  }, [isSupabaseConfigured, isShopIdentityResolved, shopName]);
+
+    if (typeof MutationObserver === 'function' && document.head) {
+      const observer = new MutationObserver(() => {
+        if (document.title !== desiredTitle) {
+          document.title = desiredTitle;
+        }
+      });
+      observer.observe(document.head, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+      return () => {
+        observer.disconnect();
+      };
+    }
+  }, [pathname, isAuthStandaloneRoute, isSupabaseConfigured, isShopIdentityResolved, shopName]);
 
   // تعريب جميع رسائل التحقق الافتراضية للمتصفح (HTML5 constraint validation) في كل النماذج
   useEffect(() => {
@@ -102,12 +133,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       router.replace('/no-permission');
     }
   }, [isAuthChecking, isAuthenticated, isSupabaseConfigured, routeAllowed, router]);
-
-  const isAuthStandaloneRoute =
-    pathname === '/login' ||
-    pathname === '/forgot-password' ||
-    pathname === '/reset-password' ||
-    pathname === '/auth/callback';
 
   // تحميل استباقي خفيف للمسارات المصرح للمستخدم بفتحها فقط
   useEffect(() => {

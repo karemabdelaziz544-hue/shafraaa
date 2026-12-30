@@ -6,8 +6,8 @@ import { ShopProvider } from '@/lib/store/shop-store';
 import { AppShell } from '@/components/layout/app-shell';
 
 export const metadata: Metadata = {
-  title: 'محل شفرة | لوحة إدارة المحل',
-  description: 'نظام إدارة محل التجزئة المتكامل في مصر - المالك: كريم',
+  title: 'لوحة إدارة المحل',
+  description: 'نظام إدارة محل التجزئة المتكامل',
   manifest: '/manifest.json',
   icons: {
     icon: '/icon.svg',

@@ -697,8 +697,10 @@ test('7) ShopFavicon sets icon hrefs with ?v=, handles missing/broken logos, upd
 
     const hA = createEffectHarness();
     let currentLogo = null;
+    let currentPath = '/';
     const modA = loadTsModule('components/layout/shop-favicon.tsx', {
       react: Object.assign({ default: hA.ReactMock }, hA.ReactMock),
+      'next/navigation': { usePathname: () => currentPath },
       '@/lib/store/shop-store': { useShop: () => ({ shopLogoUrl: currentLogo }) },
     });
 
@@ -716,6 +718,14 @@ test('7) ShopFavicon sets icon hrefs with ?v=, handles missing/broken logos, upd
     assert.strictEqual(appleA.getAttribute('href'), 'https://cdn.example.com/shop-1/logo.png?v=1001');
     assert.strictEqual(appleA.getAttribute('type'), 'image/png');
     assert.strictEqual(global.document.getLinks().length, 2);
+
+    // Case B2: client-side navigation resets/replaces link -> re-applies logo URL immediately
+    currentPath = '/sales';
+    iconA.setAttribute('href', '/icon.svg');
+    iconA.setAttribute('type', 'image/svg+xml');
+    hA.render(modA.ShopFavicon);
+    assert.strictEqual(iconA.getAttribute('href'), 'https://cdn.example.com/shop-1/logo.png?v=1001');
+    assert.strictEqual(iconA.getAttribute('type'), 'image/png');
 
     // Case C: logo replaced (new ?v= / different shop webp) -> updates without losing originals
     currentLogo = 'https://cdn.example.com/shop-2/logo.webp?v=2002';
@@ -749,6 +759,7 @@ test('7) ShopFavicon sets icon hrefs with ?v=, handles missing/broken logos, upd
     const hF = createEffectHarness();
     const modF = loadTsModule('components/layout/shop-favicon.tsx', {
       react: Object.assign({ default: hF.ReactMock }, hF.ReactMock),
+      'next/navigation': { usePathname: () => '/' },
       '@/lib/store/shop-store': {
         useShop: () => ({ shopLogoUrl: 'https://cdn.example.com/shop-3/logo.png?v=5005' }),
       },
@@ -772,5 +783,157 @@ test('7) ShopFavicon sets icon hrefs with ?v=, handles missing/broken logos, upd
   } finally {
     global.document = prevDoc;
     global.Image = prevImg;
+  }
+});
+
+test('8) Document title uses neutral default metadata, resolves to {shopName} | لوحة إدارة المحل across routes & edits, and never leaks محل شفرة', () => {
+  const layoutSrc = readRepo('src/app/layout.tsx');
+  assert.ok(!layoutSrc.includes('محل شفرة'), 'root layout metadata must not hardcode محل شفرة');
+  assert.ok(layoutSrc.includes("title: 'لوحة إدارة المحل'"));
+
+  const prevDoc = global.document;
+  const prevObs = global.MutationObserver;
+  const prevWin = global.window;
+
+  try {
+    let headCallback = null;
+    global.MutationObserver = class FakeMutationObserver {
+      constructor(cb) {
+        headCallback = cb;
+      }
+      observe() {}
+      disconnect() {
+        headCallback = null;
+      }
+    };
+    global.document = {
+      title: 'لوحة إدارة المحل',
+      head: {},
+      addEventListener() {},
+      removeEventListener() {},
+    };
+    global.window = {
+      setTimeout,
+      clearTimeout,
+    };
+
+    const states = [];
+    let stateIdx = 0;
+    const effects = [];
+    let effectIdx = 0;
+
+    const ReactMock = {
+      Fragment: Symbol.for('react.fragment'),
+      createElement: (type, props, ...children) => ({
+        $$typeof: 'mock.element',
+        type,
+        props: { ...(props || {}), children },
+      }),
+      useState(initial) {
+        const idx = stateIdx++;
+        if (!(idx in states)) {
+          states[idx] = typeof initial === 'function' ? initial() : initial;
+        }
+        return [states[idx], (v) => { states[idx] = typeof v === 'function' ? v(states[idx]) : v; }];
+      },
+      useEffect(fn, deps) {
+        const idx = effectIdx++;
+        const prev = effects[idx];
+        const changed =
+          !prev ||
+          !deps ||
+          !prev.deps ||
+          deps.length !== prev.deps.length ||
+          deps.some((d, i) => d !== prev.deps[i]);
+        if (changed) {
+          if (prev && typeof prev.cleanup === 'function') prev.cleanup();
+          effects[idx] = { deps, cleanup: fn() };
+        }
+      },
+    };
+
+    let currentPath = '/';
+    let shopState = {
+      shopId: null,
+      shopName: '',
+      isAuthChecking: false,
+      isAuthenticated: true,
+      isSupabaseConfigured: true,
+      permissions: { 'dashboard.view': true, 'sales.view': true },
+      cloudError: null,
+      syncError: null,
+      clearSyncError() {},
+      closedTodayPrompt: null,
+      dismissClosedTodayPrompt() {},
+      reopenClosedDay: async () => ({ ok: true }),
+      can: () => true,
+      userRole: 'admin',
+      isPlatformAdmin: false,
+      refreshFromCloud: async () => true,
+    };
+
+    const passthrough = (tag) => ({ children, ...rest }) =>
+      ReactMock.createElement(tag, rest, ...(children || []));
+
+    const mod = loadTsModule('components/layout/app-shell.tsx', {
+      react: Object.assign({ default: ReactMock }, ReactMock),
+      'next/navigation': {
+        usePathname: () => currentPath,
+        useRouter: () => ({ replace() {}, prefetch() {} }),
+      },
+      'lucide-react': iconProxy,
+      '@/lib/store/shop-store': { useShop: () => shopState },
+      '@/components/layout/desktop-sidebar': { DesktopSidebar: () => null },
+      '@/components/layout/mobile-bottom-nav': { MobileBottomNav: () => null },
+      '@/components/layout/header': { Header: () => null },
+      '@/components/layout/shop-favicon': { ShopFavicon: () => null },
+      '@/components/motion/top-progress-bar': { TopProgressBar: () => null },
+      '@/components/motion/route-transition': { RouteTransition: passthrough('div') },
+      '@/components/ui/skeleton': { DashboardSkeleton: () => null },
+    });
+
+    const renderShell = () => {
+      stateIdx = 0;
+      effectIdx = 0;
+      return mod.AppShell({ children: null });
+    };
+
+    // Unresolved identity -> neutral title, no shop name
+    renderShell();
+    assert.strictEqual(global.document.title, 'لوحة إدارة المحل');
+    assert.ok(!global.document.title.includes('شفرة'));
+
+    // Hydrated as السطوحي on /
+    shopState = { ...shopState, shopId: 'shop-satohy', shopName: 'السطوحي' };
+    renderShell();
+    assert.strictEqual(global.document.title, 'السطوحي | لوحة إدارة المحل');
+
+    // Client-side navigation to /sales (even if Next.js briefly resets document.title)
+    currentPath = '/sales';
+    global.document.title = 'لوحة إدارة المحل';
+    renderShell();
+    assert.strictEqual(global.document.title, 'السطوحي | لوحة إدارة المحل');
+
+    // Simulate async head rewrite caught by MutationObserver
+    global.document.title = 'لوحة إدارة المحل';
+    assert.strictEqual(typeof headCallback, 'function');
+    headCallback();
+    assert.strictEqual(global.document.title, 'السطوحي | لوحة إدارة المحل');
+
+    // Shop name edited / switched
+    shopState = { ...shopState, shopId: 'shop-noor', shopName: 'النور' };
+    renderShell();
+    assert.strictEqual(global.document.title, 'النور | لوحة إدارة المحل');
+    assert.ok(!global.document.title.includes('محل شفرة'));
+
+    // Login route leaves document.title untouched
+    currentPath = '/login';
+    global.document.title = 'تسجيل الدخول';
+    renderShell();
+    assert.strictEqual(global.document.title, 'تسجيل الدخول');
+  } finally {
+    global.document = prevDoc;
+    global.MutationObserver = prevObs;
+    global.window = prevWin;
   }
 });

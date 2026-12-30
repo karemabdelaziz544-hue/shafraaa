@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { usePathname } from 'next/navigation';
 import { useShop } from '@/lib/store/shop-store';
 
 interface SavedIconAttributes {
@@ -18,13 +19,28 @@ export function inferFaviconMimeType(url: string): string | null {
 }
 
 export function ShopFavicon() {
+  const pathname = usePathname();
   const { shopLogoUrl = null } = useShop();
   const trimmedLogoUrl = (shopLogoUrl || '').trim();
   const originalsRef = useRef<Map<HTMLLinkElement, SavedIconAttributes>>(new Map());
   const createdLinkRef = useRef<HTMLLinkElement | null>(null);
+  const verifiedUrlRef = useRef<string | null>(null);
+  const appliedUrlRef = useRef<string | null>(null);
+  const observerRef = useRef<MutationObserver | null>(null);
+
+  const disconnectObserver = () => {
+    if (observerRef.current) {
+      observerRef.current.disconnect();
+      observerRef.current = null;
+    }
+  };
 
   const restoreFavicons = () => {
+    disconnectObserver();
+    appliedUrlRef.current = null;
+
     originalsRef.current.forEach((orig, link) => {
+      if ('isConnected' in link && link.isConnected === false) return;
       if (orig.href !== null) {
         link.setAttribute('href', orig.href);
       } else {
@@ -48,10 +64,16 @@ export function ShopFavicon() {
     }
   };
 
-  const applyFavicon = (url: string) => {
+  const reconcileIconLinks = (url: string) => {
     if (typeof document === 'undefined' || !document.head) return;
 
     const mimeType = inferFaviconMimeType(url);
+    originalsRef.current.forEach((_orig, link) => {
+      if ('isConnected' in link && link.isConnected === false) {
+        originalsRef.current.delete(link);
+      }
+    });
+
     const existingLinks = Array.from(
       document.head.querySelectorAll<HTMLLinkElement>(
         'link[rel~="icon"], link[rel="apple-touch-icon"]'
@@ -75,10 +97,14 @@ export function ShopFavicon() {
             type: link.getAttribute('type'),
           });
         }
-        link.setAttribute('href', url);
+        if (link.getAttribute('href') !== url) {
+          link.setAttribute('href', url);
+        }
         if (mimeType) {
-          link.setAttribute('type', mimeType);
-        } else {
+          if (link.getAttribute('type') !== mimeType) {
+            link.setAttribute('type', mimeType);
+          }
+        } else if (link.getAttribute('type') !== null) {
           link.removeAttribute('type');
         }
       }
@@ -92,11 +118,47 @@ export function ShopFavicon() {
       document.head.appendChild(created);
       createdLinkRef.current = created;
     }
-    created.setAttribute('href', url);
+    if (created.getAttribute('href') !== url) {
+      created.setAttribute('href', url);
+    }
     if (mimeType) {
-      created.setAttribute('type', mimeType);
-    } else {
+      if (created.getAttribute('type') !== mimeType) {
+        created.setAttribute('type', mimeType);
+      }
+    } else if (created.getAttribute('type') !== null) {
       created.removeAttribute('type');
+    }
+  };
+
+  const applyFavicon = (url: string) => {
+    if (typeof document === 'undefined' || !document.head) return;
+
+    disconnectObserver();
+    appliedUrlRef.current = url;
+    reconcileIconLinks(url);
+
+    if (typeof MutationObserver === 'function' && document.head) {
+      const observer = new MutationObserver(() => {
+        const activeUrl = appliedUrlRef.current;
+        if (!activeUrl) return;
+        observer.disconnect();
+        reconcileIconLinks(activeUrl);
+        if (document.head) {
+          observer.observe(document.head, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ['href', 'rel', 'type'],
+          });
+        }
+      });
+      observer.observe(document.head, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['href', 'rel', 'type'],
+      });
+      observerRef.current = observer;
     }
   };
 
@@ -104,7 +166,13 @@ export function ShopFavicon() {
     if (typeof document === 'undefined' || !document.head) return;
 
     if (!trimmedLogoUrl) {
+      verifiedUrlRef.current = null;
       restoreFavicons();
+      return;
+    }
+
+    if (verifiedUrlRef.current === trimmedLogoUrl) {
+      applyFavicon(trimmedLogoUrl);
       return;
     }
 
@@ -114,17 +182,20 @@ export function ShopFavicon() {
 
       probe.onload = () => {
         if (!cancelled) {
+          verifiedUrlRef.current = trimmedLogoUrl;
           applyFavicon(trimmedLogoUrl);
         }
       };
       probe.onerror = () => {
         if (!cancelled) {
+          verifiedUrlRef.current = null;
           restoreFavicons();
         }
       };
 
       probe.src = trimmedLogoUrl;
       if (probe.complete && probe.naturalWidth > 0) {
+        verifiedUrlRef.current = trimmedLogoUrl;
         applyFavicon(trimmedLogoUrl);
       }
 
@@ -135,8 +206,9 @@ export function ShopFavicon() {
       };
     }
 
+    verifiedUrlRef.current = trimmedLogoUrl;
     applyFavicon(trimmedLogoUrl);
-  }, [trimmedLogoUrl]);
+  }, [trimmedLogoUrl, pathname]);
 
   useEffect(() => {
     return () => {
