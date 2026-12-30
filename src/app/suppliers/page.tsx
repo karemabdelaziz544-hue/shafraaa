@@ -31,6 +31,7 @@ import { buildSupplierStatement, checkNegativeExpectedCashImpact } from '@/lib/c
 import { findDuplicatePhone, validatePhone } from '@/lib/validation';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { getShopTodayDateKey, toShopDateKey } from '@/lib/timezone';
+import { useToast } from '@/components/motion/toast-provider';
 
 interface PurchaseLineFormItem {
   isNew: boolean;
@@ -58,6 +59,7 @@ export default function SuppliersPage() {
     isInitialLoading,
   } = useShop();
 
+  const { successToast } = useToast();
   const [purchaseSaveState, setPurchaseSaveState] = useState<SaveButtonState>('idle');
   const purchaseLockRef = useRef(false);
 
@@ -305,35 +307,31 @@ export default function SuppliersPage() {
 
     purchaseLockRef.current = true;
     setPurchaseSaveState('saving');
-    const res = await createPurchaseInvoice({
-      supplierId: selectedSupplier.id,
-      supplierName: selectedSupplier.name,
-      items: validItems.map((item) => ({
-        isNew: item.isNew,
-        productId: item.isNew ? undefined : item.productId,
-        productName: item.isNew ? item.productName : undefined,
-        quantity: item.quantity,
-        unitCost: item.unitCost,
-        salePrice: item.isNew ? item.salePrice : undefined,
-      })),
-      paymentMethod: purchaseData.paymentMethod,
-      paidAmount: parsedPaid,
-      invoicePhotoUrl: purchaseData.invoicePhotoUrl,
-      notes: purchaseData.notes,
-    });
+    try {
+      const res = await createPurchaseInvoice({
+        supplierId: selectedSupplier.id,
+        supplierName: selectedSupplier.name,
+        items: validItems.map((item) => ({
+          isNew: item.isNew,
+          productId: item.isNew ? undefined : item.productId,
+          productName: item.isNew ? item.productName : undefined,
+          quantity: item.quantity,
+          unitCost: item.unitCost,
+          salePrice: item.isNew ? item.salePrice : undefined,
+        })),
+        paymentMethod: purchaseData.paymentMethod,
+        paidAmount: parsedPaid,
+        invoicePhotoUrl: purchaseData.invoicePhotoUrl,
+        notes: purchaseData.notes,
+      });
 
-    if (!res.ok) {
-      setPurchaseSaveState('idle');
-      purchaseLockRef.current = false;
-      setPurchaseError(res.error || 'تعذر حفظ فاتورة الشراء في قاعدة البيانات.');
-      return;
-    }
+      if (!res.ok) {
+        setPurchaseError(res.error || 'تعذر حفظ فاتورة الشراء في قاعدة البيانات.');
+        return;
+      }
 
-    setPurchaseSaveState('saved');
-    setTimeout(() => {
-      setPurchaseSaveState('idle');
-      purchaseLockRef.current = false;
       setIsPurchaseModalOpen(false);
+      setPurchaseError(null);
       setPurchaseData({
         items: [{ isNew: false, productId: '', productName: '', quantity: 1, unitCost: 0, salePrice: 0 }],
         paymentMethod: 'cash',
@@ -341,7 +339,11 @@ export default function SuppliersPage() {
         notes: '',
         invoicePhotoUrl: null,
       });
-    }, 450);
+      successToast('تم حفظ فاتورة الشراء وتحديث المخزون بنجاح');
+    } finally {
+      setPurchaseSaveState('idle');
+      purchaseLockRef.current = false;
+    }
   };
 
   const openPurchaseModal = (s: Supplier) => {

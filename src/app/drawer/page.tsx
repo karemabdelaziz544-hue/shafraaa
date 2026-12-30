@@ -373,6 +373,12 @@ export default function DrawerPage() {
                       {formatCurrency(sessionTotals ? sessionTotals.cashDebtPayments : activeDrawer.cashDebtPayments)}
                     </span>
                   </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>تحصيلات الفواتير المعلقة (كاش):</span>
+                    <span className="font-mono font-bold">
+                      {formatCurrency(sessionTotals ? sessionTotals.pendingCollectionsCash : 0)}
+                    </span>
+                  </div>
                 </div>
               </div>
 
@@ -427,11 +433,11 @@ export default function DrawerPage() {
 
               <div className="bg-abyssal/45 p-3.5 rounded-2xl border border-flame/35 space-y-2">
                 <div>
-                  <span className="text-oatmeal block mb-0.5">المحافظ وإنستاباي (خارج الدرج):</span>
+                  <span className="text-oatmeal block mb-0.5">التحويلات والفيزا (خارج الدرج):</span>
                   <span className="text-lg font-bold text-flame font-mono">
                     {formatCurrency(
                       sessionTotals
-                        ? sessionTotals.walletTotal + sessionTotals.instapayTotal
+                        ? sessionTotals.walletTotal + sessionTotals.instapayTotal + sessionTotals.cardTotal
                         : activeDrawer.walletTotal + activeDrawer.instapayTotal
                     )}
                   </span>
@@ -449,6 +455,23 @@ export default function DrawerPage() {
                       {formatCurrency(sessionTotals ? sessionTotals.instapayTotal : activeDrawer.instapayTotal)}
                     </span>
                   </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span>فيزا (خارج الدرج):</span>
+                    <span className="font-mono font-bold text-palladian">
+                      {formatCurrency(sessionTotals ? sessionTotals.cardTotal : 0)}
+                    </span>
+                  </div>
+                  {sessionTotals &&
+                    (sessionTotals.pendingCollectionsWallet > 0 ||
+                      sessionTotals.pendingCollectionsInstapay > 0 ||
+                      sessionTotals.cardTotal > 0) && (
+                      <p className="pt-1 border-t border-oatmeal/10 text-[10px] text-oatmeal">
+                        منها تحصيلات فواتير معلقة: محفظة{' '}
+                        {formatCurrency(sessionTotals.pendingCollectionsWallet)} • إنستاباي{' '}
+                        {formatCurrency(sessionTotals.pendingCollectionsInstapay)} • فيزا{' '}
+                        {formatCurrency(sessionTotals.cardTotal)}
+                      </p>
+                    )}
                 </div>
               </div>
             </div>

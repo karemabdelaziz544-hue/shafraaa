@@ -227,6 +227,9 @@ function createCommonUiMocks(ReactMock, shopState) {
     '@/lib/design-tokens': {
       ICON_TOKENS: { strokeWidth: 1.75 },
     },
+    '@/components/motion/toast-provider': {
+      useToast: () => ({ successToast() {}, errorToast() {} }),
+    },
     '@/lib/formatters': formatters,
   };
 }

@@ -25,6 +25,7 @@ import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
 import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { formatCurrency, formatNumber, formatUserGreeting } from '@/lib/formatters';
+import { getShopTodayDateKey } from '@/lib/timezone';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export default function InventoryPage() {
@@ -36,10 +37,18 @@ export default function InventoryPage() {
     physicalCounts,
     savePhysicalCountDraft,
     approvePhysicalCount,
+    isDateLocked = () => ({ locked: false }),
     can,
     isInitialLoading,
   } = useShop();
   const canViewCost = can('finance.view_cost_profit');
+  const todayKey = getShopTodayDateKey(shopTimezone);
+  const todayLock = isDateLocked(todayKey);
+  const stocktakeClosedDayMsg = todayLock.locked
+    ? todayLock.scope === 'monthly'
+      ? `لا يمكن حفظ مسودة الجرد الفعلي لأن شهر ${todayKey.slice(0, 7)} مقفل. الجرد الفعلي يحتاج أن يكون اليوم والشهر مفتوحين — أعد فتح الشهر أولاً.`
+      : `لا يمكن حفظ مسودة الجرد الفعلي لأن يوم ${todayKey} مقفل. الجرد الفعلي يحتاج أن يكون اليوم مفتوحاً — أعد فتح اليوم من شاشة الإقفال اليومي أولاً.`
+    : null;
 
   const [isCountModalOpen, setIsCountModalOpen] = useState(false);
   const [countItems, setCountItems] = useState<Record<string, string>>({});
@@ -77,6 +86,10 @@ export default function InventoryPage() {
     if (isSavingCount) return;
     setCountFormError(null);
     setCountSuccessMsg(null);
+    if (stocktakeClosedDayMsg) {
+      setCountFormError(stocktakeClosedDayMsg);
+      return;
+    }
     const items: Array<{ productId: string; countedStock: number }> = [];
     for (const [productId, raw] of Object.entries(countItems)) {
       const trimmed = String(raw ?? '').trim();
@@ -552,9 +565,9 @@ export default function InventoryPage() {
               <span>تم إدخال العدد الفعلي لـ <strong className="text-ink-strong">{enteredCountItemsNum}</strong> من <strong className="text-ink-strong">{products.length}</strong> صنف</span>
             </div>
 
-            {countFormError && (
+            {(countFormError || stocktakeClosedDayMsg) && (
               <div role="alert" className="p-3 rounded-xl bg-danger-bg border border-danger-border text-danger-text text-xs font-bold">
-                {countFormError}
+                {countFormError || stocktakeClosedDayMsg}
               </div>
             )}
 

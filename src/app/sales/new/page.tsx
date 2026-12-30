@@ -460,143 +460,159 @@ export default function NewSalePage() {
     saleLockRef.current = true;
     setSaleSaveState('saving');
 
-    const isDeliveryOrder = Boolean(features?.delivery && orderMode === 'delivery');
-    let invoiceCustomerId: string | null = selectedCustomerId || null;
-    let invoicePaymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'pending' = paymentMethod;
-    let invoicePaidAmount = actualPaidAmount;
-    let normalizedDelivery: {
-      name: string;
-      phone: string;
-      address: string;
-      paymentMode: DeliveryPaymentMode;
-    } | null = null;
+    try {
+      const isDeliveryOrder = Boolean(features?.delivery && orderMode === 'delivery');
+      let invoiceCustomerId: string | null = selectedCustomerId || null;
+      let invoiceCustomerName: string | undefined = selectedCustomerId
+        ? customers.find((c) => c.id === selectedCustomerId)?.name
+        : undefined;
+      let invoicePaymentMethod: 'cash' | 'wallet' | 'instapay' | 'credit' | 'pending' = paymentMethod;
+      let invoicePaidAmount = actualPaidAmount;
+      let normalizedDelivery: {
+        name: string;
+        phone: string;
+        address: string;
+        paymentMode: DeliveryPaymentMode;
+      } | null = null;
 
-    if (isDeliveryOrder) {
-      const check = validateDeliveryOrderInput({
-        name: deliveryName,
-        phone: deliveryPhone,
-        address: deliveryAddress,
-        paymentMode: deliveryPaymentMode,
-      });
-      if (!check.ok || !check.normalized) {
-        const errMsg = check.error || 'بيانات طلب الدليفري غير صالحة.';
-        setSaleSaveState('idle');
-        saleLockRef.current = false;
-        setIsConfirmSaleOpen(false);
-        setInvoiceWarning(errMsg);
-        errorToast(errMsg);
-        return;
-      }
-      normalizedDelivery = check.normalized;
-
-      const existingCust = findDuplicatePhone(normalizedDelivery.phone, customers);
-      if (existingCust) {
-        invoiceCustomerId = existingCust.id;
-      } else {
-        const createdCust = await addCustomer({
-          name: normalizedDelivery.name,
-          phone: normalizedDelivery.phone,
-          creditLimit: 0,
-          notes: normalizedDelivery.address,
+      if (isDeliveryOrder) {
+        const check = validateDeliveryOrderInput({
+          name: deliveryName,
+          phone: deliveryPhone,
+          address: deliveryAddress,
+          paymentMode: deliveryPaymentMode,
         });
-        if (!createdCust.ok || !createdCust.customer) {
-          const errMsg = createdCust.error || 'تعذر تسجيل عميل طلب الدليفري.';
-          setSaleSaveState('idle');
-          saleLockRef.current = false;
+        if (!check.ok || !check.normalized) {
+          const errMsg = check.error || 'بيانات طلب الدليفري غير صالحة.';
           setIsConfirmSaleOpen(false);
           setInvoiceWarning(errMsg);
           errorToast(errMsg);
+          setSaleSaveState('idle');
+          saleLockRef.current = false;
           return;
         }
-        invoiceCustomerId = createdCust.customer.id;
+        normalizedDelivery = check.normalized;
+
+        const existingCust = findDuplicatePhone(normalizedDelivery.phone, customers);
+        if (existingCust) {
+          invoiceCustomerId = existingCust.id;
+          invoiceCustomerName = normalizedDelivery.name || existingCust.name;
+        } else {
+          const createdCust = await addCustomer({
+            name: normalizedDelivery.name,
+            phone: normalizedDelivery.phone,
+            creditLimit: 0,
+            notes: normalizedDelivery.address,
+          });
+          if (!createdCust.ok || !createdCust.customer) {
+            const errMsg = createdCust.error || 'تعذر تسجيل عميل طلب الدليفري.';
+            setIsConfirmSaleOpen(false);
+            setInvoiceWarning(errMsg);
+            errorToast(errMsg);
+            setSaleSaveState('idle');
+            saleLockRef.current = false;
+            return;
+          }
+          invoiceCustomerId = createdCust.customer.id;
+          invoiceCustomerName = normalizedDelivery.name || createdCust.customer.name;
+        }
+
+        const chosenNowMethod: 'cash' | 'wallet' | 'instapay' =
+          paymentMethod === 'wallet' || paymentMethod === 'instapay' ? paymentMethod : 'cash';
+        invoicePaymentMethod = normalizedDelivery.paymentMode === 'now' ? chosenNowMethod : 'pending';
+        invoicePaidAmount = normalizedDelivery.paymentMode === 'now' ? totalAmount : 0;
       }
 
-      const chosenNowMethod: 'cash' | 'wallet' | 'instapay' =
-        paymentMethod === 'wallet' || paymentMethod === 'instapay' ? paymentMethod : 'cash';
-      invoicePaymentMethod = normalizedDelivery.paymentMode === 'now' ? chosenNowMethod : 'pending';
-      invoicePaidAmount = normalizedDelivery.paymentMode === 'now' ? totalAmount : 0;
-    }
+      const { ok, invoice, warning, error } = await createSaleInvoice({
+        customerId: invoiceCustomerId,
+        customerName: invoiceCustomerName,
+        items: cart.map((item) => ({
+          productId: item.product.id,
+          preparationId: item.preparation?.id ?? null,
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+          discount: canEditPriceOrDiscount ? item.discount : 0,
+        })),
+        overallDiscount: effectiveOverallDiscount,
+        paymentMethod: invoicePaymentMethod,
+        paidAmount: invoicePaidAmount,
+      });
 
-    const { ok, invoice, warning, error } = await createSaleInvoice({
-      customerId: invoiceCustomerId,
-      items: cart.map((item) => ({
-        productId: item.product.id,
-        preparationId: item.preparation?.id ?? null,
-        quantity: item.quantity,
-        unitPrice: item.unitPrice,
-        discount: canEditPriceOrDiscount ? item.discount : 0,
-      })),
-      overallDiscount: effectiveOverallDiscount,
-      paymentMethod: invoicePaymentMethod,
-      paidAmount: invoicePaidAmount,
-    });
+      if (!ok || !invoice) {
+        const errMsg = error || warning || 'تعذر حفظ الفاتورة في قاعدة البيانات.';
+        setIsConfirmSaleOpen(false);
+        setInvoiceWarning(errMsg);
+        errorToast(errMsg);
+        setSaleSaveState('idle');
+        saleLockRef.current = false;
+        return;
+      }
 
-    if (!ok || !invoice) {
-      const errMsg = error || warning || 'تعذر حفظ الفاتورة في قاعدة البيانات.';
+      let deliveryFailureMsg: string | null = null;
+      if (isDeliveryOrder && normalizedDelivery && invoiceCustomerId && typeof createDeliveryOrder === 'function') {
+        const deliveryRes = await createDeliveryOrder({
+          invoiceId: invoice.id,
+          customerId: invoiceCustomerId,
+          name: normalizedDelivery.name,
+          phone: normalizedDelivery.phone,
+          address: normalizedDelivery.address,
+          notes: deliveryNotes,
+          kitchenNote: deliveryKitchenNote,
+          promisedTime: deliveryPromisedTime,
+          paymentMode: normalizedDelivery.paymentMode,
+          driverName: deliveryDriverName,
+        });
+        if (!deliveryRes.ok) {
+          deliveryFailureMsg = `تم حفظ الفاتورة #${invoice.invoiceNumber} ولكن تعذر إنشاء طلب الدليفري: ${
+            deliveryRes.error || 'خطأ غير معروف'
+          }. يمكنك إعادة المحاولة من صفحة سجل الفواتير.`;
+          errorToast(deliveryFailureMsg);
+        }
+      }
+
+      setIsConfirmSaleOpen(false);
+      if (deliveryFailureMsg) {
+        setInvoiceWarning(deliveryFailureMsg);
+      } else if (warning) {
+        setInvoiceWarning(warning);
+      } else {
+        setInvoiceWarning(null);
+      }
+
+      setCompletedInvoice(invoice);
+      setCart([]);
+      setQuantityDrafts({});
+      setOverallDiscount(0);
+      setIsPaidAmountManual(false);
+      setPaidAmountInput('');
+      setSelectedCustomerId('');
+      setActiveCategoryId(null);
+      setScannedHint(null);
+      setPendingPrepProduct(null);
+      if (isDeliveryOrder && !deliveryFailureMsg) {
+        setOrderMode('pickup');
+        setDeliveryName('');
+        setDeliveryPhone('');
+        setDeliveryAddress('');
+        setDeliveryNotes('');
+        setDeliveryKitchenNote('');
+        setDeliveryPromisedTime('');
+        setDeliveryPaymentMode('on_delivery');
+        setDeliveryDriverName('');
+      }
+      if (!deliveryFailureMsg) {
+        successToast(`تم حفظ الفاتورة #${invoice.invoiceNumber} بنجاح`);
+      }
       setSaleSaveState('idle');
       saleLockRef.current = false;
+    } catch (err: any) {
+      const errMsg = err?.message || 'حدث خطأ غير متوقع أثناء حفظ الفاتورة.';
       setIsConfirmSaleOpen(false);
       setInvoiceWarning(errMsg);
       errorToast(errMsg);
-      return;
-    }
-
-    let deliveryFailureMsg: string | null = null;
-    if (isDeliveryOrder && normalizedDelivery && invoiceCustomerId && typeof createDeliveryOrder === 'function') {
-      const deliveryRes = await createDeliveryOrder({
-        invoiceId: invoice.id,
-        customerId: invoiceCustomerId,
-        name: normalizedDelivery.name,
-        phone: normalizedDelivery.phone,
-        address: normalizedDelivery.address,
-        notes: deliveryNotes,
-        kitchenNote: deliveryKitchenNote,
-        promisedTime: deliveryPromisedTime,
-        paymentMode: normalizedDelivery.paymentMode,
-        driverName: deliveryDriverName,
-      });
-      if (!deliveryRes.ok) {
-        deliveryFailureMsg = `تم حفظ الفاتورة #${invoice.invoiceNumber} ولكن تعذر إنشاء طلب الدليفري: ${
-          deliveryRes.error || 'خطأ غير معروف'
-        }. يمكنك إعادة المحاولة من صفحة سجل الفواتير.`;
-        errorToast(deliveryFailureMsg);
-      }
-    }
-
-    setSaleSaveState('saved');
-    setIsConfirmSaleOpen(false);
-    if (deliveryFailureMsg) {
-      setInvoiceWarning(deliveryFailureMsg);
-    } else if (warning) {
-      setInvoiceWarning(warning);
-    } else {
-      setInvoiceWarning(null);
-    }
-
-    setCompletedInvoice(invoice);
-    setCart([]);
-    setQuantityDrafts({});
-    setOverallDiscount(0);
-    setIsPaidAmountManual(false);
-    setPaidAmountInput('');
-    setActiveCategoryId(null);
-    setScannedHint(null);
-    setPendingPrepProduct(null);
-    if (isDeliveryOrder && !deliveryFailureMsg) {
-      setOrderMode('pickup');
-      setDeliveryName('');
-      setDeliveryPhone('');
-      setDeliveryAddress('');
-      setDeliveryNotes('');
-      setDeliveryKitchenNote('');
-      setDeliveryPromisedTime('');
-      setDeliveryPaymentMode('on_delivery');
-      setDeliveryDriverName('');
-    }
-    setTimeout(() => {
       setSaleSaveState('idle');
       saleLockRef.current = false;
-    }, 800);
+    }
   };
 
   return (

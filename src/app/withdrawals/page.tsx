@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { WalletCards, Plus, User, Edit, Trash2, AlertTriangle, Lock } from 'lucide-react';
 import { useShop, OwnerWithdrawal } from '@/lib/store/shop-store';
 import {
@@ -17,6 +17,7 @@ import { formatCurrency, formatArabicDate } from '@/lib/formatters';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 import { getShopTodayDateKey } from '@/lib/timezone';
 import { validateNumberField } from '@/lib/validation';
+import { useToast } from '@/components/motion/toast-provider';
 
 export default function WithdrawalsPage() {
   const {
@@ -41,6 +42,9 @@ export default function WithdrawalsPage() {
     isInitialLoading,
   } = useShop();
 
+  const { successToast } = useToast();
+  const saveLockRef = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingWithdrawal, setEditingWithdrawal] = useState<OwnerWithdrawal | null>(null);
   const [selectedOwnerFilter, setSelectedOwnerFilter] = useState<string>('all');
@@ -149,6 +153,7 @@ export default function WithdrawalsPage() {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (saveLockRef.current) return;
     setFormError(null);
 
     if (!formData.ownerId) {
@@ -177,29 +182,47 @@ export default function WithdrawalsPage() {
       return;
     }
 
-    const res = editingWithdrawal
-      ? await updateOwnerWithdrawal(editingWithdrawal.id, {
-          ownerId: formData.ownerId,
-          amount: amtCheck.value,
-          paymentMethod: formData.paymentMethod,
-          date: formData.date,
-          reason: formData.reason.trim(),
-        })
-      : await addOwnerWithdrawal({
-          ownerId: formData.ownerId,
-          amount: amtCheck.value,
-          paymentMethod: formData.paymentMethod,
-          date: formData.date,
-          reason: formData.reason.trim(),
-        });
+    saveLockRef.current = true;
+    setIsSaving(true);
+    try {
+      const wasEditing = Boolean(editingWithdrawal);
+      const res = editingWithdrawal
+        ? await updateOwnerWithdrawal(editingWithdrawal.id, {
+            ownerId: formData.ownerId,
+            amount: amtCheck.value,
+            paymentMethod: formData.paymentMethod,
+            date: formData.date,
+            reason: formData.reason.trim(),
+          })
+        : await addOwnerWithdrawal({
+            ownerId: formData.ownerId,
+            amount: amtCheck.value,
+            paymentMethod: formData.paymentMethod,
+            date: formData.date,
+            reason: formData.reason.trim(),
+          });
 
-    if (!res.ok) {
-      setFormError(res.error || 'تعذر حفظ مسحوبات المالك في قاعدة البيانات');
-      return;
+      if (!res.ok) {
+        setFormError(res.error || 'تعذر حفظ مسحوبات المالك في قاعدة البيانات');
+        return;
+      }
+      setIsModalOpen(false);
+      setEditingWithdrawal(null);
+      setFormError(null);
+      setFormData({
+        ownerId: defaultActiveOwner?.id || '',
+        amountInput: '',
+        paymentMethod: 'cash',
+        date: getShopTodayDateKey(shopTimezone),
+        reason: 'مصاريف شخصية',
+      });
+      successToast(
+        wasEditing ? 'تم تحديث قيد المسحوبات بنجاح' : 'تم تسجيل مسحوبات المالك بنجاح'
+      );
+    } finally {
+      setIsSaving(false);
+      saveLockRef.current = false;
     }
-    setIsModalOpen(false);
-    setEditingWithdrawal(null);
-    setFormError(null);
   };
 
   const handleDelete = async (w: OwnerWithdrawal) => {
@@ -486,7 +509,7 @@ export default function WithdrawalsPage() {
               />
             </div>
 
-            <Button type="submit" size="lg" variant="danger" className="w-full font-bold">
+            <Button type="submit" size="lg" variant="danger" isLoading={isSaving} disabled={isSaving} className="w-full font-bold">
               {editingWithdrawal ? 'حفظ تعديل السحب' : 'تأكيد سحب المبلغ'}
             </Button>
           </form>

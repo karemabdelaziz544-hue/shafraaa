@@ -43,6 +43,7 @@ export default function MonthlyPayrollPage() {
   const {
     employees,
     employeeTransactions,
+    monthlyCloses = [],
     addEmployeeTransaction,
     can,
     isInitialLoading,
@@ -151,30 +152,50 @@ export default function MonthlyPayrollPage() {
       return;
     }
 
-    payLockRef.current = true;
-    setPaySaveState('saving');
-
-    const res = await addEmployeeTransaction({
-      employeeId: payingRow.employee.id,
-      date: payDate,
-      type: 'salary_payment',
-      amount: parsedPayAmount,
-      note: payNote.trim() || `صرف راتب شهر ${selectedMonth}`,
-    });
-
-    if (!res.ok) {
-      setPayError(res.error || 'تعذر تسجيل صرف الراتب');
-      setPaySaveState('idle');
-      payLockRef.current = false;
+    const effectiveMonth = (payDate || '').slice(0, 7) || selectedMonth;
+    const lockedMonthKey = monthlyCloses.some(
+      (m) => m.monthKey === selectedMonth && m.status === 'closed'
+    )
+      ? selectedMonth
+      : monthlyCloses.some((m) => m.monthKey === effectiveMonth && m.status === 'closed')
+      ? effectiveMonth
+      : null;
+    if (lockedMonthKey) {
+      const msg = `شهر ${lockedMonthKey} مقفل بالفعل؛ مسير المرتبات للقراءة فقط حتى إعادة فتح الشهر.`;
+      setPayError(msg);
+      errorToast(msg);
       return;
     }
 
-    setPaySaveState('saved');
-    setTimeout(() => {
+    payLockRef.current = true;
+    setPaySaveState('saving');
+
+    try {
+      const employeeName = payingRow.employee.name;
+      const res = await addEmployeeTransaction({
+        employeeId: payingRow.employee.id,
+        date: payDate,
+        type: 'salary_payment',
+        amount: parsedPayAmount,
+        note: payNote.trim() || `صرف راتب شهر ${selectedMonth}`,
+      });
+
+      if (!res.ok) {
+        setPayError(res.error || 'تعذر تسجيل صرف الراتب');
+        return;
+      }
+
+      setPayingRow(null);
+      setPayAmount('');
+      setPayDate('');
+      setPayNote('');
+      setConfirmNegative(false);
+      setPayError(null);
+      successToast(`تم تسجيل صرف راتب ${employeeName} بنجاح`);
+    } finally {
       setPaySaveState('idle');
       payLockRef.current = false;
-      setPayingRow(null);
-    }, 450);
+    }
   };
 
   const handlePrintPayroll = () => {
@@ -256,11 +277,10 @@ export default function MonthlyPayrollPage() {
       {exportFeedback && (
         <div
           role={exportFeedback.ok ? 'status' : 'alert'}
-          className={`no-print p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${
-            exportFeedback.ok
-              ? 'bg-success-bg border-success-border text-success'
-              : 'bg-danger-bg border-danger-border text-danger-text'
-          }`}
+          className={`no-print p-3 rounded-xl border text-xs font-bold flex items-center justify-between gap-2 ${exportFeedback.ok
+            ? 'bg-success-bg border-success-border text-success'
+            : 'bg-danger-bg border-danger-border text-danger-text'
+            }`}
         >
           <span className="flex items-center gap-2">
             {exportFeedback.ok ? (

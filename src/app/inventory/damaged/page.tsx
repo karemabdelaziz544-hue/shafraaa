@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertOctagon,
@@ -21,10 +21,14 @@ import { TableSkeletonRows } from '@/components/ui/skeleton';
 import { formatCurrency, formatUserGreeting } from '@/lib/formatters';
 import { getShopCurrentMonthKey, getShopTodayDateKey } from '@/lib/timezone';
 import { ICON_TOKENS } from '@/lib/design-tokens';
+import { useToast } from '@/components/motion/toast-provider';
 
 export default function DamagedInventoryPage() {
   const { products, damagedItems, addDamagedItem, can, isInitialLoading, shopTimezone, currentUserName } = useShop();
+  const { successToast } = useToast();
   const canViewCost = can('finance.view_cost_profit');
+  const damageLockRef = useRef(false);
+  const [isSavingDamaged, setIsSavingDamaged] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMonth, setSelectedMonth] = useState(() => getShopCurrentMonthKey(shopTimezone));
@@ -93,6 +97,7 @@ export default function DamagedInventoryPage() {
 
   const handleSaveDamaged = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (damageLockRef.current) return;
 
     if (formData.selectionMode === 'product' && !formData.productId) {
       alert('يرجى اختيار الصنف من المخزن');
@@ -111,25 +116,44 @@ export default function DamagedInventoryPage() {
       return;
     }
 
-    const res = await addDamagedItem({
-      productId: formData.selectionMode === 'product' ? formData.productId : null,
-      productName:
-        formData.selectionMode === 'product'
-          ? products.find((p) => p.id === formData.productId)?.name
-          : formData.customName,
-      quantity: formData.quantity,
-      unitCost: formData.unitCost,
-      reason: formData.reason,
-      date: formData.date,
-      notes: formData.notes,
-    });
+    damageLockRef.current = true;
+    setIsSavingDamaged(true);
+    try {
+      const res = await addDamagedItem({
+        productId: formData.selectionMode === 'product' ? formData.productId : null,
+        productName:
+          formData.selectionMode === 'product'
+            ? products.find((p) => p.id === formData.productId)?.name
+            : formData.customName,
+        quantity: formData.quantity,
+        unitCost: formData.unitCost,
+        reason: formData.reason,
+        date: formData.date,
+        notes: formData.notes,
+      });
 
-    if (!res.ok) {
-      alert(res.error || 'تعذر تسجيل الهالك في قاعدة البيانات');
-      return;
+      if (!res.ok) {
+        alert(res.error || 'تعذر تسجيل الهالك في قاعدة البيانات');
+        return;
+      }
+
+      setIsAddModalOpen(false);
+      setFormData({
+        selectionMode: 'product',
+        productId: products[0]?.id || '',
+        customName: '',
+        quantity: 1,
+        quantityInput: '1',
+        unitCost: products[0] ? products[0].costPrice + products[0].extraCost : 0,
+        reason: 'كسر أثناء النسخ أو التجربة',
+        date: getShopTodayDateKey(shopTimezone),
+        notes: '',
+      });
+      successToast('تم تسجيل الهالك وتحديث المخزون بنجاح');
+    } finally {
+      setIsSavingDamaged(false);
+      damageLockRef.current = false;
     }
-
-    setIsAddModalOpen(false);
   };
 
   return (
@@ -541,7 +565,7 @@ export default function DamagedInventoryPage() {
             >
               إلغاء
             </Button>
-            <Button type="submit" variant="danger" size="md" className="font-bold">
+            <Button type="submit" variant="danger" size="md" isLoading={isSavingDamaged} disabled={isSavingDamaged} className="font-bold">
               تأكيد تسجيل الهالك وخفض المخزون
             </Button>
           </div>

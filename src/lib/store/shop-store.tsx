@@ -4634,13 +4634,27 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     let invoiceNumber = localAlloc.invoiceNumber;
     const invId = generateUuid();
 
+    const explicitCustomerName = (data.customerName || '').trim();
+    let resolvedCustomerName = 'عميل نقدي';
+    if (data.customerId) {
+      const lookedUpName =
+        explicitCustomerName ||
+        (customers.find((c) => c.id === data.customerId)?.name || '').trim();
+      if (!lookedUpName) {
+        const msg = 'تعذر تحديد اسم العميل للفاتورة.';
+        errorToast(msg);
+        return { ok: false, invoice: null, error: msg };
+      }
+      resolvedCustomerName = lookedUpName;
+    } else if (explicitCustomerName) {
+      resolvedCustomerName = explicitCustomerName;
+    }
+
     const newInvoice: SaleInvoice = {
       id: invId,
       invoiceNumber,
       customerId: data.customerId || null,
-      customerName:
-        data.customerName ||
-        (data.customerId ? customers.find((c) => c.id === data.customerId)?.name || 'عميل' : 'عميل نقدي'),
+      customerName: resolvedCustomerName,
       items: processedItems,
       subtotal: totals.subtotal,
       discount: totals.discount,
@@ -7159,8 +7173,19 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   ): Promise<ActionResult & { countId?: string }> => {
     const denied = denyIfUnauthorized('inventory.manage');
     if (denied) return denied;
-    const lockedToday = denyIfDateLocked(getTodayDateKey(shopTimezone));
-    if (lockedToday) return lockedToday;
+    const todayKey = getTodayDateKey(shopTimezone);
+    const lockCheck = checkDateLockStatus(todayKey, dailyCloses, monthlyCloses, todayKey);
+    if (lockCheck.locked) {
+      const msg =
+        lockCheck.scope === 'monthly'
+          ? `لا يمكن حفظ مسودة الجرد الفعلي لأن شهر ${(lockCheck.lockedDate || todayKey).slice(0, 7)} مقفل. الجرد الفعلي يحتاج أن يكون اليوم والشهر مفتوحين — أعد فتح الشهر أولاً.`
+          : `لا يمكن حفظ مسودة الجرد الفعلي لأن يوم ${lockCheck.lockedDate || todayKey} مقفل. الجرد الفعلي يحتاج أن يكون اليوم مفتوحاً — أعد فتح اليوم من شاشة الإقفال اليومي أولاً.`;
+      if (lockCheck.isToday && lockCheck.scope === 'daily' && lockCheck.lockedDate) {
+        setClosedTodayPrompt({ closeDate: lockCheck.lockedDate, message: msg });
+      }
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
     if (items.length === 0) {
       const msg = 'يرجى إدخال العدد الفعلي لصنف واحد على الأقل قبل حفظ مسودة الجرد.';
       errorToast(msg);
@@ -8445,7 +8470,14 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   }): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('employees.manage');
     if (denied) return denied;
-    const locked = denyIfDateLocked(data.date || getTodayDateKey());
+    const effectiveDate = toShopDateKey(data.date || getTodayDateKey(shopTimezone), shopTimezone);
+    const txMonthKey = effectiveDate.slice(0, 7);
+    if (monthlyCloses.some((m) => m.monthKey === txMonthKey && m.status === 'closed')) {
+      const msg = `شهر ${txMonthKey} مقفل بالفعل؛ مسير المرتبات للقراءة فقط حتى إعادة فتح الشهر.`;
+      errorToast(msg);
+      return { ok: false, error: msg };
+    }
+    const locked = denyIfDateLocked(effectiveDate);
     if (locked) return locked;
 
     const amount = Number((data.amount || 0).toFixed(2));
@@ -8555,6 +8587,18 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
   const deleteEmployeeTransaction = async (id: string): Promise<ActionResult> => {
     const denied = denyIfUnauthorized('employees.manage');
     if (denied) return denied;
+    const targetTx = employeeTransactions.find((t) => t.id === id);
+    if (targetTx) {
+      const txDate = toShopDateKey(targetTx.date, shopTimezone);
+      const txMonthKey = txDate.slice(0, 7);
+      if (monthlyCloses.some((m) => m.monthKey === txMonthKey && m.status === 'closed')) {
+        const msg = `شهر ${txMonthKey} مقفل بالفعل؛ مسير المرتبات للقراءة فقط حتى إعادة فتح الشهر.`;
+        errorToast(msg);
+        return { ok: false, error: msg };
+      }
+      const locked = denyIfDateLocked(txDate);
+      if (locked) return locked;
+    }
 
     if (!supabase) {
       setEmployeeTransactions((prev) => prev.filter((t) => t.id !== id));
