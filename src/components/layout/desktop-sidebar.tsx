@@ -33,6 +33,7 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Building2,
+  ChevronLeft,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/components/ui/button';
@@ -42,6 +43,7 @@ import type { BusinessFeatures } from '@/lib/business-types';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 const SIDEBAR_STORAGE_KEY = 'shafra_sidebar_collapsed';
+export const SIDEBAR_SECTIONS_STORAGE_KEY = 'shafraaa.sidebar.sections';
 
 export interface NavItemConfig {
   href: string;
@@ -52,33 +54,167 @@ export interface NavItemConfig {
   highlight?: boolean;
 }
 
-export const NAV_ITEMS: NavItemConfig[] = [
-  { href: '/', label: 'الرئيسية', icon: Home, permission: 'dashboard.view' },
-  { href: '/sales/new', label: 'فاتورة بيع (POS)', icon: ShoppingCart, permission: 'pos.view', highlight: true },
-  { href: '/online-orders', label: 'الطلبات الأونلاين', icon: ShoppingBag, permission: 'online_orders.view' },
-  { href: '/delivery', label: 'الدليفري', icon: Bike, permission: 'delivery.view', feature: 'delivery' },
-  { href: '/sales', label: 'سجل الفواتير', icon: ScrollText, permission: 'sales.view' },
-  { href: '/products', label: 'المنتجات والأسعار', icon: Package, permission: 'products.view' },
-  { href: '/categories', label: 'الأقسام والأصناف', icon: FolderTree, permission: 'categories.view' },
-  { href: '/preparations', label: 'التجهيزات', icon: UtensilsCrossed, permission: 'preparations.manage', feature: 'preparations' },
-  { href: '/customers', label: 'العملاء والديون', icon: Users, permission: 'customers.view' },
-  { href: '/suppliers', label: 'الموردين والمشتريات', icon: Truck, permission: 'suppliers.view' },
-  { href: '/inventory', label: 'المخزون والجرد', icon: Boxes, permission: 'inventory.view' },
-  { href: '/inventory/damaged', label: 'الهالك والتوالف', icon: AlertOctagon, permission: 'inventory.view' },
-  { href: '/expenses', label: 'المصروفات', icon: Receipt, permission: 'expenses.view' },
-  { href: '/employees', label: 'الموظفون والرواتب', icon: UserCheck, permission: 'employees.view' },
-  { href: '/employees/payroll', label: 'كشف الرواتب الشهري', icon: Banknote, permission: 'employees.view' },
-  { href: '/drawer', label: 'تقفيل الدرج اليومي', icon: Vault, permission: 'drawer.view' },
-  { href: '/closing/daily', label: 'الإقفال اليومي', icon: CalendarCheck, permission: 'closing.view' },
-  { href: '/closing/monthly', label: 'الإقفال الشهري', icon: CalendarRange, permission: 'closing.view' },
-  { href: '/reports', label: 'التقارير والأرباح', icon: BarChart3, permission: 'reports.view' },
-  { href: '/withdrawals', label: 'مسحوبات المالك', icon: WalletCards, permission: 'withdrawals.view' },
-  { href: '/import', label: 'استيراد شيت إكسيل', icon: FileSpreadsheet, permission: 'import.view' },
-  { href: '/users', label: 'المستخدمون والصلاحيات', icon: ShieldCheck, permission: 'users.manage' },
-  { href: '/audit-log', label: 'سجل التدقيق', icon: ClipboardList, permission: 'audit.view' },
-  { href: '/store-settings', label: 'إعدادات المتجر الإلكتروني', icon: Store, permission: 'store_settings.manage' },
-  { href: '/settings', label: 'الإعدادات والنسخ', icon: Settings, permission: 'settings.view' },
+export interface NavSectionConfig {
+  id: string;
+  title: string;
+  defaultOpen?: boolean;
+  items: NavItemConfig[];
+}
+
+export const NAV_SECTIONS: NavSectionConfig[] = [
+  {
+    id: 'daily-ops',
+    title: 'التشغيل اليومي',
+    defaultOpen: true,
+    items: [
+      { href: '/', label: 'الرئيسية', icon: Home, permission: 'dashboard.view' },
+      { href: '/sales/new', label: 'فاتورة بيع (POS)', icon: ShoppingCart, permission: 'pos.view', highlight: true },
+      { href: '/online-orders', label: 'الطلبات الأونلاين', icon: ShoppingBag, permission: 'online_orders.view' },
+      { href: '/delivery', label: 'الدليفري', icon: Bike, permission: 'delivery.view', feature: 'delivery' },
+      { href: '/sales', label: 'سجل الفواتير', icon: ScrollText, permission: 'sales.view' },
+    ],
+  },
+  {
+    id: 'products-inventory',
+    title: 'المنتجات والمخزون',
+    items: [
+      { href: '/products', label: 'المنتجات والأسعار', icon: Package, permission: 'products.view' },
+      { href: '/categories', label: 'الأقسام والأصناف', icon: FolderTree, permission: 'categories.view' },
+      { href: '/preparations', label: 'التجهيزات', icon: UtensilsCrossed, permission: 'preparations.manage', feature: 'preparations' },
+      { href: '/inventory', label: 'المخزون والجرد', icon: Boxes, permission: 'inventory.view' },
+      { href: '/inventory/damaged', label: 'الهالك والتوالف', icon: AlertOctagon, permission: 'inventory.view' },
+      { href: '/import', label: 'استيراد شيت إكسيل', icon: FileSpreadsheet, permission: 'import.view' },
+    ],
+  },
+  {
+    id: 'parties',
+    title: 'الأطراف',
+    items: [
+      { href: '/customers', label: 'العملاء والديون', icon: Users, permission: 'customers.view' },
+      { href: '/suppliers', label: 'الموردين والمشتريات', icon: Truck, permission: 'suppliers.view' },
+    ],
+  },
+  {
+    id: 'money-closing',
+    title: 'الفلوس والإقفال',
+    items: [
+      { href: '/expenses', label: 'المصروفات', icon: Receipt, permission: 'expenses.view' },
+      { href: '/withdrawals', label: 'مسحوبات المالك', icon: WalletCards, permission: 'withdrawals.view' },
+      { href: '/drawer', label: 'تقفيل الدرج اليومي', icon: Vault, permission: 'drawer.view' },
+      { href: '/closing/daily', label: 'الإقفال اليومي', icon: CalendarCheck, permission: 'closing.view' },
+      { href: '/closing/monthly', label: 'الإقفال الشهري', icon: CalendarRange, permission: 'closing.view' },
+      { href: '/reports', label: 'التقارير والأرباح', icon: BarChart3, permission: 'reports.view' },
+    ],
+  },
+  {
+    id: 'team',
+    title: 'الفريق',
+    items: [
+      { href: '/employees', label: 'الموظفون والرواتب', icon: UserCheck, permission: 'employees.view' },
+      { href: '/employees/payroll', label: 'كشف الرواتب الشهري', icon: Banknote, permission: 'employees.view' },
+      { href: '/users', label: 'المستخدمون والصلاحيات', icon: ShieldCheck, permission: 'users.manage' },
+    ],
+  },
+  {
+    id: 'system',
+    title: 'النظام',
+    items: [
+      { href: '/store-settings', label: 'إعدادات المتجر الإلكتروني', icon: Store, permission: 'store_settings.manage' },
+      { href: '/settings', label: 'الإعدادات والنسخ', icon: Settings, permission: 'settings.view' },
+      { href: '/audit-log', label: 'سجل التدقيق', icon: ClipboardList, permission: 'audit.view' },
+    ],
+  },
 ];
+
+export const NAV_ITEMS: NavItemConfig[] = NAV_SECTIONS.flatMap((section) => section.items);
+
+export function isNavItemActive(pathname: string, href: string): boolean {
+  return (
+    pathname === href ||
+    (href === '/products' && pathname.startsWith('/products/')) ||
+    (href === '/categories' && pathname.startsWith('/categories/')) ||
+    (href === '/employees' &&
+      pathname.startsWith('/employees/') &&
+      !pathname.startsWith('/employees/payroll')) ||
+    (href === '/reports' && pathname.startsWith('/reports/')) ||
+    (href === '/closing/monthly' && pathname.startsWith('/closing/monthly'))
+  );
+}
+
+export function getActiveSectionId(
+  pathname: string,
+  sections: NavSectionConfig[] = NAV_SECTIONS
+): string | null {
+  for (const section of sections) {
+    if (section.items.some((item) => isNavItemActive(pathname, item.href))) {
+      return section.id;
+    }
+  }
+  return null;
+}
+
+export function getDefaultSectionOpenState(
+  activeSectionId: string | null
+): Record<string, boolean> {
+  const state: Record<string, boolean> = {};
+  for (const section of NAV_SECTIONS) {
+    state[section.id] = Boolean(section.defaultOpen) || section.id === activeSectionId;
+  }
+  return state;
+}
+
+export function readStoredSidebarSections(
+  userKey: string,
+  activeSectionId: string | null
+): Record<string, boolean> {
+  const state = getDefaultSectionOpenState(activeSectionId);
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      const raw = window.localStorage.getItem(SIDEBAR_SECTIONS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          const maybeUserMap = parsed[userKey];
+          const source =
+            maybeUserMap && typeof maybeUserMap === 'object' ? maybeUserMap : parsed;
+          for (const section of NAV_SECTIONS) {
+            if (typeof source[section.id] === 'boolean') {
+              state[section.id] = source[section.id];
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore storage errors
+  }
+  if (activeSectionId) {
+    state[activeSectionId] = true;
+  }
+  return state;
+}
+
+export function writeStoredSidebarSections(
+  userKey: string,
+  state: Record<string, boolean>
+): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      let root: Record<string, unknown> = {};
+      const raw = window.localStorage.getItem(SIDEBAR_SECTIONS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          root = { ...parsed };
+        }
+      }
+      root[userKey] = state;
+      window.localStorage.setItem(SIDEBAR_SECTIONS_STORAGE_KEY, JSON.stringify(root));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function DesktopSidebar() {
   const pathname = usePathname();
@@ -109,6 +245,8 @@ export function DesktopSidebar() {
   };
 
   const {
+    userId,
+    userEmail,
     shopName,
     currentUserName,
     userRole,
@@ -121,9 +259,31 @@ export function DesktopSidebar() {
     signOut,
   } = useShop();
 
-  const visibleItems = NAV_ITEMS.filter(
-    (item) => can(item.permission) && (!item.feature || features[item.feature])
+  const userKey = userId || userEmail || 'local';
+  const visibleSections = NAV_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items.filter(
+      (item) => can(item.permission) && (!item.feature || features[item.feature])
+    ),
+  })).filter((section) => section.items.length > 0);
+  const activeSectionId = getActiveSectionId(pathname, visibleSections);
+
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() =>
+    getDefaultSectionOpenState(activeSectionId)
   );
+
+  useEffect(() => {
+    setOpenSections(readStoredSidebarSections(userKey, activeSectionId));
+  }, [userKey, activeSectionId]);
+
+  const toggleSection = (sectionId: string) => {
+    setOpenSections((prev) => {
+      const next = { ...prev, [sectionId]: !prev[sectionId] };
+      writeStoredSidebarSections(userKey, next);
+      return next;
+    });
+  };
+
   const displayName = (currentUserName || '').trim() || 'المستخدم';
 
   return (
@@ -168,8 +328,8 @@ export function DesktopSidebar() {
         </button>
       </div>
 
-      {/* Navigation items */}
-      <nav className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-1">
+      {/* Navigation items grouped into collapsible sections */}
+      <nav className="flex-1 overflow-y-auto overflow-x-hidden p-2">
         {isPlatformAdmin && (
           <Link
             href="/platform/shops"
@@ -188,56 +348,118 @@ export function DesktopSidebar() {
             {!collapsed && <span className="shafra-rail-label flex-1 truncate">الداشبوردات</span>}
           </Link>
         )}
-        {visibleItems.map((item) => {
-          const isActive =
-            pathname === item.href ||
-            (item.href === '/products' && pathname.startsWith('/products/')) ||
-            (item.href === '/categories' && pathname.startsWith('/categories/')) ||
-            (item.href === '/employees' &&
-              pathname.startsWith('/employees/') &&
-              !pathname.startsWith('/employees/payroll')) ||
-            (item.href === '/reports' && pathname.startsWith('/reports/')) ||
-            (item.href === '/closing/monthly' && pathname.startsWith('/closing/monthly'));
-          const Icon = item.icon;
+        {visibleSections.map((section, idx) => {
+          const isOpen = section.id === activeSectionId || Boolean(openSections[section.id]);
+          const sectionContentId = `sidebar-section-${section.id}`;
+
+          if (collapsed) {
+            return (
+              <div
+                key={section.id}
+                data-sidebar-section={section.id}
+                className={cn(idx > 0 && 'mt-2 pt-2 border-t border-divider', 'space-y-1')}
+              >
+                {section.items.map((item) => {
+                  const isActive = isNavItemActive(pathname, item.href);
+                  const Icon = item.icon;
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      prefetch={true}
+                      title={item.label}
+                      aria-label={item.label}
+                      className={cn(
+                        'relative flex items-center justify-center h-10 px-0 rounded-control text-sm font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
+                        isActive
+                          ? 'bg-primary-tint text-primary font-bold'
+                          : item.highlight
+                          ? 'text-primary hover:bg-primary-tint/70'
+                          : 'text-ink-muted hover:bg-surface-alt hover:text-ink-strong'
+                      )}
+                    >
+                      <Icon
+                        strokeWidth={ICON_TOKENS.strokeWidth}
+                        className={cn(
+                          'w-5 h-5 shrink-0',
+                          isActive || item.highlight ? 'text-primary' : 'text-current'
+                        )}
+                      />
+                      {item.href === '/online-orders' && newOnlineOrdersCount > 0 && (
+                        <span className="min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center text-[10px] font-bold rounded-pill bg-primary text-primary-fg shrink-0 absolute top-1 left-1">
+                          {newOnlineOrdersCount}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </div>
+            );
+          }
 
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              prefetch={true}
-              title={item.label}
-              aria-label={item.label}
-              className={cn(
-                'relative flex items-center h-10 rounded-control text-sm font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40',
-                collapsed ? 'justify-center px-0' : 'gap-3 px-3',
-                isActive
-                  ? 'bg-primary-tint text-primary font-bold'
-                  : item.highlight
-                  ? 'text-primary hover:bg-primary-tint/70'
-                  : 'text-ink-muted hover:bg-surface-alt hover:text-ink-strong'
-              )}
+            <div
+              key={section.id}
+              data-sidebar-section={section.id}
+              className={idx > 0 ? 'mt-3' : undefined}
             >
-              <Icon
-                strokeWidth={ICON_TOKENS.strokeWidth}
-                className={cn(
-                  'w-5 h-5 shrink-0',
-                  isActive || item.highlight ? 'text-primary' : 'text-current'
-                )}
-              />
-              {!collapsed && (
-                <span className="shafra-rail-label flex-1 truncate">{item.label}</span>
-              )}
-              {item.href === '/online-orders' && newOnlineOrdersCount > 0 && (
-                <span
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                aria-controls={sectionContentId}
+                onClick={() => toggleSection(section.id)}
+                className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[11px] font-black tracking-wide text-ink-muted hover:text-ink-strong transition-colors"
+              >
+                <span>{section.title}</span>
+                <ChevronLeft
+                  strokeWidth={ICON_TOKENS.strokeWidth}
                   className={cn(
-                    'min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center text-[10px] font-bold rounded-pill bg-primary text-primary-fg shrink-0',
-                    collapsed && 'absolute top-1 left-1'
+                    'w-3.5 h-3.5 shrink-0 transition-transform duration-150',
+                    isOpen && '-rotate-90'
                   )}
-                >
-                  {newOnlineOrdersCount}
-                </span>
+                />
+              </button>
+              {isOpen && (
+                <div id={sectionContentId} className="mt-1 space-y-1">
+                  {section.items.map((item) => {
+                    const isActive = isNavItemActive(pathname, item.href);
+                    const Icon = item.icon;
+
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        prefetch={true}
+                        title={item.label}
+                        aria-label={item.label}
+                        className={cn(
+                          'relative flex items-center h-10 rounded-control text-sm font-semibold transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 gap-3 px-3',
+                          isActive
+                            ? 'bg-primary-tint text-primary font-bold'
+                            : item.highlight
+                            ? 'text-primary hover:bg-primary-tint/70'
+                            : 'text-ink-muted hover:bg-surface-alt hover:text-ink-strong'
+                        )}
+                      >
+                        <Icon
+                          strokeWidth={ICON_TOKENS.strokeWidth}
+                          className={cn(
+                            'w-5 h-5 shrink-0',
+                            isActive || item.highlight ? 'text-primary' : 'text-current'
+                          )}
+                        />
+                        <span className="shafra-rail-label flex-1 truncate">{item.label}</span>
+                        {item.href === '/online-orders' && newOnlineOrdersCount > 0 && (
+                          <span className="min-w-[18px] h-[18px] px-1 inline-flex items-center justify-center text-[10px] font-bold rounded-pill bg-primary text-primary-fg shrink-0">
+                            {newOnlineOrdersCount}
+                          </span>
+                        )}
+                      </Link>
+                    );
+                  })}
+                </div>
               )}
-            </Link>
+            </div>
           );
         })}
       </nav>

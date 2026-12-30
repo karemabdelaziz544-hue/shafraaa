@@ -1,12 +1,19 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { AnimatePresence, m } from 'framer-motion';
-import { Home, ShoppingCart, Package, Vault, Menu, X } from 'lucide-react';
+import { Home, ShoppingCart, Package, Vault, Menu, X, ChevronLeft } from 'lucide-react';
 import { cn } from '@/components/ui/button';
-import { NAV_ITEMS } from './desktop-sidebar';
+import {
+  NAV_SECTIONS,
+  getActiveSectionId,
+  getDefaultSectionOpenState,
+  isNavItemActive,
+  readStoredSidebarSections,
+  writeStoredSidebarSections,
+} from './desktop-sidebar';
 import { useShop } from '@/lib/store/shop-store';
 import type { PermissionKey } from '@/lib/rbac';
 import {
@@ -19,7 +26,13 @@ import { ICON_TOKENS } from '@/lib/design-tokens';
 
 export function MobileBottomNav() {
   const pathname = usePathname();
-  const { can, features = { preparations: false, returns: true, delivery: false }, newOnlineOrdersCount } = useShop();
+  const {
+    userId,
+    userEmail,
+    can,
+    features = { preparations: false, returns: true, delivery: false },
+    newOnlineOrdersCount,
+  } = useShop();
   const [isMoreMenuOpen, setIsMoreMenuOpen] = useState(false);
 
   const quickNav: Array<{
@@ -35,10 +48,31 @@ export function MobileBottomNav() {
     { href: '/drawer', label: 'الدرج', icon: Vault, permission: 'drawer.view' },
   ];
 
+  const userKey = userId || userEmail || 'local';
   const visibleQuickNav = quickNav.filter((item) => can(item.permission));
-  const visibleAllNav = NAV_ITEMS.filter(
-    (item) => can(item.permission) && (!item.feature || features[item.feature])
+  const visibleSections = NAV_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items.filter(
+      (item) => can(item.permission) && (!item.feature || features[item.feature])
+    ),
+  })).filter((section) => section.items.length > 0);
+  const activeSectionId = getActiveSectionId(pathname, visibleSections);
+
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>(() =>
+    getDefaultSectionOpenState(activeSectionId)
   );
+
+  useEffect(() => {
+    setOpenSections(readStoredSidebarSections(userKey, activeSectionId));
+  }, [userKey, activeSectionId]);
+
+  const toggleSection = (sectionId: string) => {
+    setOpenSections((prev) => {
+      const next = { ...prev, [sectionId]: !prev[sectionId] };
+      writeStoredSidebarSections(userKey, next);
+      return next;
+    });
+  };
 
   return (
     <>
@@ -77,37 +111,70 @@ export function MobileBottomNav() {
                   <X strokeWidth={ICON_TOKENS.strokeWidth} className="w-5 h-5" />
                 </button>
               </div>
-              <div className="grid grid-cols-2 gap-2 pb-6">
-                {visibleAllNav.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = pathname === item.href;
+              <div className="pb-6">
+                {visibleSections.map((section, idx) => {
+                  const isOpen =
+                    section.id === activeSectionId || Boolean(openSections[section.id]);
+                  const sectionContentId = `mobile-sidebar-section-${section.id}`;
                   return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      prefetch={true}
-                      onClick={() => setIsMoreMenuOpen(false)}
-                      className={cn(
-                        'flex items-center gap-2.5 p-3 rounded-control text-sm font-semibold border transition-colors duration-150',
-                        isActive
-                          ? 'bg-primary border-primary text-primary-fg font-bold'
-                          : 'bg-surface-alt border-line text-ink hover:bg-primary-tint hover:text-primary'
-                      )}
+                    <div
+                      key={section.id}
+                      data-mobile-sidebar-section={section.id}
+                      className={idx > 0 ? 'mt-3' : undefined}
                     >
-                      <Icon
-                        strokeWidth={ICON_TOKENS.strokeWidth}
-                        className={cn(
-                          'w-4 h-4 shrink-0',
-                          isActive ? 'text-primary-fg' : 'text-primary'
-                        )}
-                      />
-                      <span className="flex-1 truncate">{item.label}</span>
-                      {item.href === '/online-orders' && newOnlineOrdersCount > 0 && (
-                        <span className="px-2 py-0.5 text-[10px] font-bold rounded-pill bg-surface text-primary shrink-0">
-                          {newOnlineOrdersCount}
-                        </span>
+                      <button
+                        type="button"
+                        aria-expanded={isOpen}
+                        aria-controls={sectionContentId}
+                        onClick={() => toggleSection(section.id)}
+                        className="flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-[11px] font-black tracking-wide text-ink-muted hover:text-ink-strong transition-colors"
+                      >
+                        <span>{section.title}</span>
+                        <ChevronLeft
+                          strokeWidth={ICON_TOKENS.strokeWidth}
+                          className={cn(
+                            'w-3.5 h-3.5 shrink-0 transition-transform duration-150',
+                            isOpen && '-rotate-90'
+                          )}
+                        />
+                      </button>
+                      {isOpen && (
+                        <div id={sectionContentId} className="mt-1 grid grid-cols-2 gap-2">
+                          {section.items.map((item) => {
+                            const Icon = item.icon;
+                            const isActive = isNavItemActive(pathname, item.href);
+                            return (
+                              <Link
+                                key={item.href}
+                                href={item.href}
+                                prefetch={true}
+                                onClick={() => setIsMoreMenuOpen(false)}
+                                className={cn(
+                                  'flex items-center gap-2.5 p-3 rounded-control text-sm font-semibold border transition-colors duration-150',
+                                  isActive
+                                    ? 'bg-primary border-primary text-primary-fg font-bold'
+                                    : 'bg-surface-alt border-line text-ink hover:bg-primary-tint hover:text-primary'
+                                )}
+                              >
+                                <Icon
+                                  strokeWidth={ICON_TOKENS.strokeWidth}
+                                  className={cn(
+                                    'w-4 h-4 shrink-0',
+                                    isActive ? 'text-primary-fg' : 'text-primary'
+                                  )}
+                                />
+                                <span className="flex-1 truncate">{item.label}</span>
+                                {item.href === '/online-orders' && newOnlineOrdersCount > 0 && (
+                                  <span className="px-2 py-0.5 text-[10px] font-bold rounded-pill bg-surface text-primary shrink-0">
+                                    {newOnlineOrdersCount}
+                                  </span>
+                                )}
+                              </Link>
+                            );
+                          })}
+                        </div>
                       )}
-                    </Link>
+                    </div>
                   );
                 })}
               </div>
