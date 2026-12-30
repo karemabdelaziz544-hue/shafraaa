@@ -7,7 +7,6 @@ import {
   Phone,
   MapPin,
   Clock,
-  AlertTriangle,
   Banknote,
   CheckCircle2,
   XCircle,
@@ -21,8 +20,12 @@ import {
   DELIVERY_STATUS_LABELS,
   DELIVERY_PAYMENT_METHOD_LABELS,
   getElapsedMinutes,
+  getDeliveryDurationMinutes,
+  formatDurationArabic,
   formatElapsedMinutesArabic,
   formatDeliveryTime12h,
+  formatArabicTime12h,
+  formatArabicDateShort,
   isDeliveryOverdue,
   type DeliveryOrder,
   type DeliveryStatus,
@@ -30,9 +33,9 @@ import {
 } from '@/lib/delivery';
 import { Button, SaveButtonState } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Badge } from '@/components/ui/badge';
 import { Dialog } from '@/components/ui/dialog';
-import { formatArabicDateTime, formatCurrency } from '@/lib/formatters';
+import { formatCurrency } from '@/lib/formatters';
+import { DEFAULT_SHOP_TIMEZONE, toShopDateKey } from '@/lib/timezone';
 import { ICON_TOKENS } from '@/lib/design-tokens';
 
 const TIMELINE_STEPS: Array<{
@@ -64,27 +67,19 @@ function getStatusDotAndTextClasses(status: DeliveryStatus): {
   return { dot: 'bg-ink-muted/40', text: 'text-ink-muted' };
 }
 
-function getStatusBadgeVariant(
-  status: DeliveryStatus
-): 'info' | 'warning' | 'accent' | 'success' | 'danger' {
-  if (status === 'ready') return 'warning';
-  if (status === 'dispatched') return 'accent';
-  if (status === 'delivered') return 'success';
-  if (status === 'cancelled') return 'danger';
-  return 'info';
-}
-
 export default function DeliveryPage() {
   const {
     deliveryOrders = [],
     deliveryOrderEvents = [],
     salesInvoices = [],
     features = { preparations: false, returns: true, delivery: false },
+    shopTimezone = DEFAULT_SHOP_TIMEZONE,
     updateDeliveryStatus,
     collectInvoicePayment,
     can,
     isInitialLoading,
   } = useShop();
+  const tz = shopTimezone || DEFAULT_SHOP_TIMEZONE;
 
   const [activeFilter, setActiveFilter] = useState<DeliveryFilterKey>('active');
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
@@ -170,7 +165,7 @@ export default function DeliveryPage() {
     () => [
       {
         key: 'active',
-        label: 'الكل',
+        label: 'النشطة',
         count: countsByStatus.received + countsByStatus.ready + countsByStatus.dispatched,
       },
       { key: 'received', label: 'تم الاستلام', count: countsByStatus.received },
@@ -381,43 +376,47 @@ export default function DeliveryPage() {
             <span>طلبات الدليفري</span>
           </h1>
           <p className="text-xs text-ink-muted">
-            جميع الطلبات غير المسلّمة في شاشة واحدة — اضغط على أي طلب لعرض التفاصيل وتحديث الحالة
+            تابع طلبات الدليفري، افتح أي طلب لتفاصيله، وحدّث حالته من جوّه.
           </p>
         </div>
       </div>
 
       {!selectedOrder && actionBanner}
 
-      {/* شريط الفلاتر (6 شرائح) */}
+      {/* شريط الفلاتر (6 شرائح في مجموعتين: الحية | الأرشيف) */}
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         {filterChips.map((chip) => {
           const isActive = activeFilter === chip.key;
           return (
-            <button
-              key={chip.key}
-              type="button"
-              aria-pressed={isActive}
-              onClick={() => setActiveFilter(chip.key)}
-              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                isActive
-                  ? 'bg-flame text-primary-fg shadow-sm'
-                  : 'border border-line bg-surface text-ink-muted hover:bg-surface-alt'
-              }`}
-            >
-              <span>{chip.label}</span>
-              <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${
-                  isActive ? 'bg-surface/20' : 'bg-ink/10'
+            <React.Fragment key={chip.key}>
+              {chip.key === 'delivered' && (
+                <span aria-hidden="true" className="w-px h-5 bg-line mx-1 shrink-0" />
+              )}
+              <button
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => setActiveFilter(chip.key)}
+                className={`inline-flex items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                  isActive
+                    ? 'bg-flame text-primary-fg shadow-sm'
+                    : 'border border-line bg-surface text-ink-muted hover:bg-surface-alt'
                 }`}
               >
-                {chip.count}
-              </span>
-            </button>
+                <span>{chip.label}</span>
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[10px] font-black ${
+                    isActive ? 'bg-surface/20' : 'bg-ink/10'
+                  }`}
+                >
+                  {chip.count}
+                </span>
+              </button>
+            </React.Fragment>
           );
         })}
       </div>
 
-      {/* شبكة الطلبات بهيكل ثابت من 5 صفوف لبطاقات متساوية الارتفاع */}
+      {/* شبكة الطلبات بهيكل ثابت لبطاقات متساوية الارتفاع */}
       {filteredOrders.length === 0 ? (
         <Card>
           <CardContent className="p-10 text-center text-sm text-ink-muted">
@@ -429,8 +428,22 @@ export default function DeliveryPage() {
           {filteredOrders.map((order) => {
             const invoice = invoiceById.get(order.invoiceId);
             const elapsed = getElapsedMinutes(order.createdAt);
-            const overdue = isDeliveryOverdue(order.status, order.createdAt);
+            const overdue = isDeliveryOverdue(
+              order.status,
+              order.createdAt,
+              order.promisedTime,
+              undefined,
+              tz
+            );
+            const isDelivered = order.status === 'delivered';
             const isCancelled = order.status === 'cancelled';
+            const deliveredTs = order.deliveredAt || order.updatedAt || order.createdAt;
+            const deliveredTimeLabel = isDelivered ? formatArabicTime12h(deliveredTs, tz) : '';
+            const deliveredDuration = isDelivered
+              ? formatDurationArabic(getDeliveryDurationMinutes(order.createdAt, deliveredTs))
+              : '';
+            const cancelledTs = order.updatedAt || order.cancelledAt || order.createdAt;
+            const cancelledTimeLabel = isCancelled ? formatArabicTime12h(cancelledTs, tz) : '';
             const itemsCount = invoice?.items?.length ?? 0;
             const kitchenFirstLine = order.kitchenNote
               ? order.kitchenNote.split('\n')[0].trim()
@@ -449,61 +462,90 @@ export default function DeliveryPage() {
                   isCancelled ? 'opacity-65' : ''
                 }`}
               >
-                {/* 1. رقم الفاتورة + الوقت المنقضي + تنبيه التأخير */}
+                {/* 1. اسم العميل + الوقت (أو وقت التسليم/الإلغاء) + متأخر كنص برتقالي فقط */}
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono font-black text-sm text-ink-strong" dir="ltr">
-                    #{invoice?.invoiceNumber || '—'}
-                  </span>
+                  <p className="text-sm font-black text-ink-strong truncate">
+                    {order.customerName}
+                  </p>
                   <div className="flex items-center gap-1.5 shrink-0 text-[11px] text-ink-muted">
-                    <span className="inline-flex items-center gap-1 font-semibold">
-                      <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                      <span>{formatElapsedMinutesArabic(elapsed)}</span>
-                    </span>
-                    {overdue && (
-                      <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-warning">
-                        <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3" />
-                        <span>متأخر</span>
+                    {isDelivered ? (
+                      <span className="font-semibold">
+                        سُلّم في {deliveredTimeLabel} · خلال {deliveredDuration}
                       </span>
+                    ) : isCancelled ? (
+                      <span className="font-semibold">أُلغي في {cancelledTimeLabel}</span>
+                    ) : (
+                      <>
+                        <span className="inline-flex items-center gap-1 font-semibold">
+                          <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                          <span>{formatElapsedMinutesArabic(elapsed)}</span>
+                        </span>
+                        {overdue && (
+                          <span className="text-[11px] font-bold text-warning">متأخر</span>
+                        )}
+                      </>
                     )}
                   </div>
                 </div>
 
-                {/* 2. اسم العميل */}
-                <p className="text-xs font-bold text-ink truncate">{order.customerName}</p>
-
-                {/* 3. الحالة (نقطة ملونة + تسمية) */}
-                <div className="flex items-center">
-                  <span className={`inline-flex items-center gap-1.5 text-[11px] font-bold ${statusStyle.text}`}>
+                {/* 2. رقم الفاتورة الثانوي + الحالة (نقطة ملونة + تسمية) */}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold text-ink-muted font-mono" dir="ltr">
+                    #{invoice?.invoiceNumber || '—'}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1.5 text-[11px] font-bold shrink-0 ${statusStyle.text}`}
+                  >
                     <span className={`w-2 h-2 rounded-full ${statusStyle.dot}`} />
                     <span>{DELIVERY_STATUS_LABELS[order.status]}</span>
                   </span>
                 </div>
 
-                {/* 4. خانة ملاحظة المطبخ (ثابتة الارتفاع دائماً) */}
-                <div className="min-h-[20px] flex items-center" data-card-note="true">
+                {/* 3. أشرطة المعلومات (ملاحظة المطبخ ثم وقت التسليم أو فراغ بنفس الارتفاع) */}
+                <div className="space-y-1 min-h-[32px]" data-card-note="true">
                   {kitchenFirstLine ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-ink-muted min-w-0">
-                      <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{kitchenFirstLine}</span>
-                    </span>
+                    <div className="h-8 rounded-md bg-warning-bg/70 px-2 py-1.5 flex items-center gap-1.5 min-w-0">
+                      <ChefHat
+                        strokeWidth={ICON_TOKENS.strokeWidth}
+                        className="w-3.5 h-3.5 text-warning shrink-0"
+                      />
+                      <span className="text-xs font-black text-ink-strong truncate">
+                        {kitchenFirstLine}
+                      </span>
+                    </div>
+                  ) : null}
+                  {order.promisedTime ? (
+                    <div className="h-8 rounded-md bg-surface-alt px-2 py-1.5 flex items-center gap-1.5 min-w-0">
+                      <Clock
+                        strokeWidth={ICON_TOKENS.strokeWidth}
+                        className="w-3.5 h-3.5 text-ink-muted shrink-0"
+                      />
+                      <span className="text-[11px] font-bold text-ink-muted shrink-0">
+                        التسليم
+                      </span>
+                      <span className="text-sm font-black text-ink-strong truncate">
+                        {formatDeliveryTime12h(order.promisedTime)}
+                      </span>
+                    </div>
+                  ) : null}
+                  {!kitchenFirstLine && !order.promisedTime ? (
+                    <div className="h-8" aria-hidden="true" />
                   ) : null}
                 </div>
 
-                {/* 5. التذييل (وقت التسليم المتفق عليه + عدد الأصناف + التفاصيل) */}
-                <div className="mt-auto flex items-center justify-between gap-2 pt-1.5 border-t border-divider text-[11px]">
-                  <div className="min-w-0">
-                    {order.promisedTime ? (
-                      <span className="inline-flex items-center gap-1 font-bold text-ink-strong truncate">
-                        <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3 text-warning shrink-0" />
-                        <span className="truncate">التسليم الساعة {formatDeliveryTime12h(order.promisedTime)}</span>
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                {/* 4. التذييل بارتفاع ثابت h-5 */}
+                <div className="mt-auto pt-1.5 border-t border-divider">
+                  <div
+                    data-card-footer="true"
+                    className="h-5 flex items-center justify-between gap-2 text-[11px]"
+                  >
                     <span className="font-semibold text-ink-muted">{itemsCount} صنف</span>
-                    <span className="inline-flex items-center gap-0.5 font-bold text-flame">
+                    <span className="inline-flex items-center gap-0.5 font-bold text-flame shrink-0">
                       <span>التفاصيل</span>
-                      <ChevronLeft strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                      <ChevronLeft
+                        strokeWidth={ICON_TOKENS.strokeWidth}
+                        className="w-3.5 h-3.5"
+                      />
                     </span>
                   </div>
                 </div>
@@ -514,7 +556,26 @@ export default function DeliveryPage() {
       )}
 
       {/* نافذة تفاصيل الطلب والخط الزمني وتحديث الحالة */}
-      {selectedOrder && (
+      {selectedOrder && (() => {
+        const selectedStatusStyle = getStatusDotAndTextClasses(selectedOrder.status);
+        const selectedOverdue = isDeliveryOverdue(
+          selectedOrder.status,
+          selectedOrder.createdAt,
+          selectedOrder.promisedTime,
+          undefined,
+          tz
+        );
+        const hasStickyActions =
+          canUpdateStatus &&
+          (selectedOrder.status === 'received' ||
+            selectedOrder.status === 'ready' ||
+            selectedOrder.status === 'dispatched');
+        const selDeliveredTs =
+          selectedOrder.deliveredAt || selectedOrder.updatedAt || selectedOrder.createdAt;
+        const selCancelledTs =
+          selectedOrder.updatedAt || selectedOrder.cancelledAt || selectedOrder.createdAt;
+
+        return (
         <Dialog
           isOpen={true}
           onClose={() => {
@@ -526,26 +587,41 @@ export default function DeliveryPage() {
           maxWidth="lg"
           isDirty={false}
         >
-          <div className="space-y-4">
+          <div className={`space-y-4 ${hasStickyActions ? 'pb-16' : ''}`}>
             {actionBanner}
 
             {/* أ. الحالة الآن */}
             <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-xl bg-surface-alt border border-line">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-ink-muted">الحالة الآن:</span>
-                <Badge variant={getStatusBadgeVariant(selectedOrder.status)}>
-                  {DELIVERY_STATUS_LABELS[selectedOrder.status]}
-                </Badge>
-                {isDeliveryOverdue(selectedOrder.status, selectedOrder.createdAt) && (
-                  <Badge variant="warning" className="text-[10px] gap-1">
-                    <AlertTriangle strokeWidth={ICON_TOKENS.strokeWidth} className="w-3 h-3" />
-                    <span>متأخر</span>
-                  </Badge>
+                <span
+                  className={`inline-flex items-center gap-1.5 text-xs font-bold ${selectedStatusStyle.text}`}
+                >
+                  <span className={`w-2 h-2 rounded-full ${selectedStatusStyle.dot}`} />
+                  <span>{DELIVERY_STATUS_LABELS[selectedOrder.status]}</span>
+                </span>
+                {selectedOverdue && (
+                  <span className="text-[11px] font-bold text-warning">متأخر</span>
                 )}
               </div>
               <span className="text-xs font-semibold text-ink-muted inline-flex items-center gap-1">
-                <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
-                <span>{formatElapsedMinutesArabic(getElapsedMinutes(selectedOrder.createdAt))}</span>
+                {selectedOrder.status === 'delivered' ? (
+                  <span>
+                    سُلّم في {formatArabicTime12h(selDeliveredTs, tz)} · خلال{' '}
+                    {formatDurationArabic(
+                      getDeliveryDurationMinutes(selectedOrder.createdAt, selDeliveredTs)
+                    )}
+                  </span>
+                ) : selectedOrder.status === 'cancelled' ? (
+                  <span>أُلغي في {formatArabicTime12h(selCancelledTs, tz)}</span>
+                ) : (
+                  <>
+                    <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5" />
+                    <span>
+                      {formatElapsedMinutesArabic(getElapsedMinutes(selectedOrder.createdAt))}
+                    </span>
+                  </>
+                )}
               </span>
             </div>
 
@@ -556,9 +632,8 @@ export default function DeliveryPage() {
               </div>
             )}
 
-            {/* ب. المسار (الخط الزمني للخطوات المنجزة فقط) */}
+            {/* ب. المسار (التاريخ مرة واحدة بالأعلى، والوقت أسفل كل خطوة) */}
             <div className="space-y-2">
-              <h4 className="text-xs font-black text-ink-strong">المسار</h4>
               {(() => {
                 const reachedSteps = TIMELINE_STEPS.map((step) => {
                   const matchingEvent = selectedEvents.find((ev) => ev.toStatus === step.status);
@@ -568,41 +643,73 @@ export default function DeliveryPage() {
                     status: step.status,
                     timestamp: stepTimestamp,
                     note: matchingEvent?.note || null,
+                    dateKey: stepTimestamp ? toShopDateKey(stepTimestamp, tz) : '',
+                    dateLabel: stepTimestamp ? formatArabicDateShort(stepTimestamp, tz) : '',
+                    timeLabel: stepTimestamp ? formatArabicTime12h(stepTimestamp, tz) : '',
                   };
                 }).filter(
-                  (step): step is { status: 'received' | 'ready' | 'dispatched' | 'delivered'; timestamp: string; note: string | null } =>
-                    Boolean(step.timestamp)
+                  (
+                    step
+                  ): step is {
+                    status: 'received' | 'ready' | 'dispatched' | 'delivered';
+                    timestamp: string;
+                    note: string | null;
+                    dateKey: string;
+                    dateLabel: string;
+                    timeLabel: string;
+                  } => Boolean(step.timestamp)
                 );
                 const hasPendingSteps = reachedSteps.length < TIMELINE_STEPS.length;
 
                 return (
                   <div className="space-y-2">
-                    {reachedSteps.length > 0 && (
-                      <ol className="space-y-2">
-                        {reachedSteps.map((step, idx) => (
+                    <div className="flex items-center justify-between gap-2">
+                      <h4 className="text-xs font-black text-ink-strong">المسار</h4>
+                      {reachedSteps[0]?.dateLabel && (
+                        <span className="text-[11px] font-bold text-ink-muted">
+                          {reachedSteps[0].dateLabel}
+                        </span>
+                      )}
+                    </div>
+                    <ol className="space-y-2.5">
+                      {reachedSteps.map((step, idx) => {
+                        const showDateChange =
+                          idx > 0 && step.dateKey !== reachedSteps[idx - 1].dateKey;
+                        const showRailBelow = idx < reachedSteps.length - 1 || hasPendingSteps;
+                        return (
                           <li key={step.status} className="relative pr-5 text-xs">
-                            <span className="absolute right-0 top-1.5 w-2.5 h-2.5 rounded-full bg-success" />
-                            {idx < reachedSteps.length - 1 && (
-                              <span className="absolute right-[4px] top-[16px] bottom-[-10px] w-px bg-success" />
+                            <span className="absolute right-0 top-1 w-2.5 h-2.5 rounded-full bg-success" />
+                            {showRailBelow && (
+                              <span
+                                className={`absolute right-[4px] top-[14px] bottom-[-14px] w-px ${
+                                  idx < reachedSteps.length - 1 ? 'bg-success' : 'bg-line'
+                                }`}
+                              />
                             )}
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <span className="font-bold text-ink-strong">
-                                {DELIVERY_STATUS_LABELS[step.status]}
-                              </span>
-                              <span className="text-[11px] font-mono text-ink-muted">
-                                {formatArabicDateTime(step.timestamp)}
-                              </span>
+                            <div className="font-bold text-ink-strong">
+                              {DELIVERY_STATUS_LABELS[step.status]}
+                            </div>
+                            {showDateChange && (
+                              <div className="text-[10px] font-bold text-ink-muted mt-0.5">
+                                {step.dateLabel}
+                              </div>
+                            )}
+                            <div className="text-[10px] font-mono text-ink-muted mt-0.5">
+                              {step.timeLabel}
                             </div>
                             {step.note && (
                               <p className="text-[11px] text-ink mt-0.5">{step.note}</p>
                             )}
                           </li>
-                        ))}
-                      </ol>
-                    )}
-                    {hasPendingSteps && (
-                      <p className="pr-5 text-[11px] text-ink-muted">لم يبدأ بعد</p>
-                    )}
+                        );
+                      })}
+                      {hasPendingSteps && (
+                        <li className="relative pr-5 text-[11px] text-ink-muted">
+                          <span className="absolute right-0 top-1 w-2.5 h-2.5 rounded-full border border-line bg-surface" />
+                          <span>لم يبدأ بعد</span>
+                        </li>
+                      )}
+                    </ol>
                   </div>
                 );
               })()}
@@ -638,28 +745,31 @@ export default function DeliveryPage() {
               (selectedOrder.status === 'cancelled' && selectedOrder.cancelledReason)) && (
               <div className="space-y-2">
                 <h4 className="text-xs font-black text-ink-strong">الملاحظات</h4>
-                {(selectedOrder.kitchenNote || selectedOrder.promisedTime) && (
+                {selectedOrder.kitchenNote && (
                   <div
                     role="note"
-                    className="bg-warning-bg border-2 border-warning-border rounded-lg p-2.5 space-y-1.5"
+                    data-kitchen-note-block="true"
+                    className="bg-warning-bg border-2 border-warning-border rounded-lg p-2.5 space-y-1"
                   >
-                    {selectedOrder.kitchenNote && (
-                      <>
-                        <div className="flex items-center gap-1.5 text-[11px] font-black text-warning">
-                          <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
-                          <span>ملاحظة للمطبخ</span>
-                        </div>
-                        <p className="text-sm font-bold text-ink-strong leading-relaxed whitespace-pre-wrap">
-                          {selectedOrder.kitchenNote}
-                        </p>
-                      </>
-                    )}
-                    {selectedOrder.promisedTime && (
-                      <div className="flex items-center gap-1.5 text-sm font-black text-ink-strong">
-                        <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4 shrink-0 text-warning" />
-                        <span>التسليم الساعة {formatDeliveryTime12h(selectedOrder.promisedTime)}</span>
-                      </div>
-                    )}
+                    <div className="flex items-center gap-1.5 text-[11px] font-black text-warning">
+                      <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 shrink-0" />
+                      <span>ملاحظة للمطبخ</span>
+                    </div>
+                    <p className="text-sm font-bold text-ink-strong leading-relaxed whitespace-pre-wrap">
+                      {selectedOrder.kitchenNote}
+                    </p>
+                  </div>
+                )}
+                {selectedOrder.promisedTime && (
+                  <div
+                    data-promised-time-band="true"
+                    className="rounded-md bg-surface-alt px-2.5 py-2 flex items-center gap-1.5"
+                  >
+                    <Clock strokeWidth={ICON_TOKENS.strokeWidth} className="w-3.5 h-3.5 text-ink-muted shrink-0" />
+                    <span className="text-[11px] font-bold text-ink-muted">التسليم</span>
+                    <span className="text-sm font-black text-ink-strong">
+                      {formatDeliveryTime12h(selectedOrder.promisedTime)}
+                    </span>
                   </div>
                 )}
                 {selectedOrder.notes && (
@@ -713,10 +823,16 @@ export default function DeliveryPage() {
                   </div>
                   <div className="flex items-center gap-2">
                     {isPaid ? (
-                      <Badge variant="success">مدفوع</Badge>
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-success">
+                        <span className="w-2 h-2 rounded-full bg-success" />
+                        <span>مدفوع</span>
+                      </span>
                     ) : (
                       <>
-                        <Badge variant="warning">معلقة</Badge>
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-warning">
+                          <span className="w-2 h-2 rounded-full bg-warning" />
+                          <span>معلقة</span>
+                        </span>
                         {canCollect && selectedInvoice.status !== 'cancelled' && (
                           <Button
                             type="button"
@@ -741,71 +857,69 @@ export default function DeliveryPage() {
                 </div>
               );
             })()}
-
-            {/* و. أزرار الإجراءات */}
-            {canUpdateStatus &&
-              (selectedOrder.status === 'received' ||
-                selectedOrder.status === 'ready' ||
-                selectedOrder.status === 'dispatched') && (
-                <div className="sticky bottom-0 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 bg-surface border-t border-divider flex flex-wrap items-center gap-2">
-                  {selectedOrder.status === 'received' && (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="md"
-                      disabled={busyOrderId === selectedOrder.id}
-                      onClick={() => handleAdvanceStatus(selectedOrder, 'ready')}
-                      className="flex-1 text-xs font-bold gap-1.5"
-                    >
-                      <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-                      <span>تم التجهيز</span>
-                    </Button>
-                  )}
-                  {selectedOrder.status === 'ready' && (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="md"
-                      disabled={busyOrderId === selectedOrder.id}
-                      onClick={() => handleAdvanceStatus(selectedOrder, 'dispatched')}
-                      className="flex-1 text-xs font-bold gap-1.5"
-                    >
-                      <Truck strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-                      <span>في الطريق</span>
-                    </Button>
-                  )}
-                  {selectedOrder.status === 'dispatched' && (
-                    <Button
-                      type="button"
-                      variant="primary"
-                      size="md"
-                      disabled={busyOrderId === selectedOrder.id}
-                      onClick={() => handleAdvanceStatus(selectedOrder, 'delivered')}
-                      className="flex-1 text-xs font-bold gap-1.5"
-                    >
-                      <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-                      <span>تم التسليم</span>
-                    </Button>
-                  )}
-                  {canCancel &&
-                    (selectedOrder.status === 'received' || selectedOrder.status === 'ready') && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="md"
-                        disabled={busyOrderId === selectedOrder.id}
-                        onClick={() => handleOpenCancel(selectedOrder)}
-                        className="text-xs font-bold text-danger-text border-danger-border hover:bg-danger-bg gap-1.5"
-                      >
-                        <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
-                        <span>إلغاء</span>
-                      </Button>
-                    )}
-                </div>
-              )}
           </div>
+
+          {/* و. أزرار الإجراءات */}
+          {hasStickyActions && (
+            <div className="sticky bottom-0 -mx-4 sm:-mx-6 -mb-4 sm:-mb-6 px-4 sm:px-6 py-3 bg-surface border-t border-divider flex flex-wrap items-center gap-2">
+              {selectedOrder.status === 'received' && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  disabled={busyOrderId === selectedOrder.id}
+                  onClick={() => handleAdvanceStatus(selectedOrder, 'ready')}
+                  className="flex-1 text-xs font-bold gap-1.5"
+                >
+                  <ChefHat strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                  <span>تم التجهيز</span>
+                </Button>
+              )}
+              {selectedOrder.status === 'ready' && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  disabled={busyOrderId === selectedOrder.id}
+                  onClick={() => handleAdvanceStatus(selectedOrder, 'dispatched')}
+                  className="flex-1 text-xs font-bold gap-1.5"
+                >
+                  <Truck strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                  <span>في الطريق</span>
+                </Button>
+              )}
+              {selectedOrder.status === 'dispatched' && (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="md"
+                  disabled={busyOrderId === selectedOrder.id}
+                  onClick={() => handleAdvanceStatus(selectedOrder, 'delivered')}
+                  className="flex-1 text-xs font-bold gap-1.5"
+                >
+                  <CheckCircle2 strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                  <span>تم التسليم</span>
+                </Button>
+              )}
+              {canCancel &&
+                (selectedOrder.status === 'received' || selectedOrder.status === 'ready') && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    disabled={busyOrderId === selectedOrder.id}
+                    onClick={() => handleOpenCancel(selectedOrder)}
+                    className="text-xs font-bold text-danger-text border-danger-border hover:bg-danger-bg gap-1.5"
+                  >
+                    <XCircle strokeWidth={ICON_TOKENS.strokeWidth} className="w-4 h-4" />
+                    <span>إلغاء</span>
+                  </Button>
+                )}
+            </div>
+          )}
         </Dialog>
-      )}
+        );
+      })()}
 
       {/* حوار إلغاء طلب الدليفري */}
       {cancelOrder && (

@@ -218,7 +218,10 @@ function createCommonMocks(ReactMock, shopState) {
       formatArabicDateTime: (d) => String(d),
       formatUserGreeting: (name) => (name ? `أهلًا يا ${name}` : 'أهلًا بك'),
     },
-    '@/lib/timezone': { getShopTodayDateKey: () => '2026-12-29' },
+    '@/lib/timezone': {
+      ...loadTsModule('lib/timezone.ts'),
+      getShopTodayDateKey: () => '2026-12-29',
+    },
   };
 }
 
@@ -349,8 +352,8 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
     driverName: 'أحمد',
     paymentMode: 'on_delivery',
     status: 'received',
-    receivedAt: new Date(Date.now() - 25 * 60000).toISOString(),
-    createdAt: new Date(Date.now() - 25 * 60000).toISOString(),
+    receivedAt: new Date(Date.now() - 95 * 60000).toISOString(),
+    createdAt: new Date(Date.now() - 95 * 60000).toISOString(),
   };
   const sampleInvoice = {
     id: 'inv-1',
@@ -389,7 +392,7 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
     })
   );
 
-  // شريط الفلاتر (6 شرائح) و«الكل» محدد افتراضياً
+  // شريط الفلاتر (6 شرائح) و«النشطة» محددة افتراضياً
   let kitchenTree = hKitchen.render(delMod.default);
   const listText = getText(kitchenTree);
   const filterButtons = findAll(
@@ -397,10 +400,10 @@ test('G4) الكاشير يعرض خيار الدليفري، وصفحة /delive
     (el) => el.type === 'button' && el.props['aria-pressed'] !== undefined
   );
   assert.strictEqual(filterButtons.length, 6, 'يجب عرض 6 شرائح فلتر');
-  assert.strictEqual(filterButtons[0].props['aria-pressed'], true, 'الكل يجب أن يكون محدداً افتراضياً');
-  assert.ok(getText(filterButtons[0]).includes('الكل'));
+  assert.strictEqual(filterButtons[0].props['aria-pressed'], true, 'النشطة يجب أن تكون محددة افتراضياً');
+  assert.ok(getText(filterButtons[0]).includes('النشطة'));
   assert.ok(listText.includes('INV-2026-00099'));
-  assert.ok(listText.includes('متأخر'), 'يجب إظهار تحذير التأخير بعد 20 دقيقة');
+  assert.ok(listText.includes('متأخر'), 'يجب إظهار تحذير التأخير بعد 90 دقيقة بدون وقت تسليم');
   assert.ok(listText.includes('بدون بصل'), 'البطاقة تعرض السطر الأول من ملاحظة المطبخ');
   assert.ok(!listText.includes('250.00 ج.م'), 'مستخدم المطبخ لا يجب أن يرى أي مبالغ');
   assert.ok(!listText.includes('تحصيل'), 'مستخدم المطبخ لا يجب أن يرى زر تحصيل');
@@ -1274,14 +1277,34 @@ test('Promised Time (I1/I2/I3/I4): Migration 0032، validateDeliveryTime، forma
   };
 
   const timeOnlyTree = renderCardAndPopup({ promisedTime: '19:30' });
-  const timeOnlyText = getText(timeOnlyTree);
-  assert.ok(timeOnlyText.includes('التسليم الساعة 7:30 م'));
-  assert.ok(!timeOnlyText.includes('ملاحظة للمطبخ'), 'لا يجب ظهور عنوان ملاحظة للمطبخ بدون ملاحظة');
+  const timeOnlyPopup = findAll(timeOnlyTree, (el) => el.props['data-dialog'] === 'open')[0];
+  assert.strictEqual(
+    findAll(timeOnlyPopup, (el) => el.props && el.props.role === 'note').length,
+    0,
+    'وقت التسليم وحده لا يُعرض داخل البلوك البرتقالي'
+  );
+  const timeOnlyBand = findAll(
+    timeOnlyPopup,
+    (el) => el.props && el.props['data-promised-time-band'] === 'true'
+  )[0];
+  assert.ok(timeOnlyBand, 'يجب عرض شريط وقت التسليم المحايد في النافذة');
+  assert.ok(getText(timeOnlyBand).includes('التسليم'));
+  assert.ok(getText(timeOnlyBand).includes('7:30 م'));
+  assert.ok(!getText(timeOnlyTree).includes('ملاحظة للمطبخ'), 'لا يجب ظهور عنوان ملاحظة للمطبخ بدون ملاحظة');
 
-  const bothText = getText(renderCardAndPopup({ kitchenNote: 'بدون بصل', promisedTime: '19:30' }));
-  assert.ok(bothText.includes('ملاحظة للمطبخ'));
-  assert.ok(bothText.includes('بدون بصل'));
-  assert.ok(bothText.includes('التسليم الساعة 7:30 م'));
+  const bothTree = renderCardAndPopup({ kitchenNote: 'بدون بصل', promisedTime: '19:30' });
+  const bothPopup = findAll(bothTree, (el) => el.props['data-dialog'] === 'open')[0];
+  const kitchenBlock = findAll(bothPopup, (el) => el.props && el.props.role === 'note')[0];
+  assert.ok(kitchenBlock);
+  assert.ok(getText(kitchenBlock).includes('ملاحظة للمطبخ'));
+  assert.ok(getText(kitchenBlock).includes('بدون بصل'));
+  assert.ok(!getText(kitchenBlock).includes('7:30 م'), 'البلوك البرتقالي يحمل ملاحظة المطبخ فقط');
+  const bothTimeBand = findAll(
+    bothPopup,
+    (el) => el.props && el.props['data-promised-time-band'] === 'true'
+  )[0];
+  assert.ok(bothTimeBand);
+  assert.ok(getText(bothTimeBand).includes('7:30 م'));
 
   const noneTree = renderCardAndPopup({});
   assert.strictEqual(findAll(noneTree, (el) => el.props && el.props.role === 'note').length, 0);
@@ -1487,7 +1510,7 @@ test('6-chip filter bar, equal-height card skeleton, ordering, read-only deliver
       (el) => el.type === 'button' && el.props['aria-pressed'] === undefined && getText(el).includes('التفاصيل')
     );
 
-  // 1. Default view: «الكل» selected with 6 chips and accurate counts
+  // 1. Default view: «النشطة» selected with 6 chips, active sum (2 != total 6), and divider before «تم التسليم»
   let tree = h.render(delMod.default);
   const allChips = findAll(
     tree,
@@ -1495,7 +1518,7 @@ test('6-chip filter bar, equal-height card skeleton, ordering, read-only deliver
   );
   assert.strictEqual(allChips.length, 6);
   const expectedChips = [
-    ['الكل', '2', true],
+    ['النشطة', '2', true],
     ['تم الاستلام', '1', false],
     ['تم التجهيز', '1', false],
     ['في الطريق', '0', false],
@@ -1508,6 +1531,19 @@ test('6-chip filter bar, equal-height card skeleton, ordering, read-only deliver
     assert.ok(txt.includes(count), `Chip ${label} should include count ${count}, got ${txt}`);
     assert.strictEqual(allChips[idx].props['aria-pressed'], pressed);
   });
+  assert.ok(
+    !getText(allChips[0]).includes('6'),
+    '«النشطة» يجب أن تعرض مجموع الطلبات الحية فقط وليس إجمالي الطلبات'
+  );
+  assert.ok(
+    getText(tree).includes('تابع طلبات الدليفري، افتح أي طلب لتفاصيله، وحدّث حالته من جوّه.'),
+    'يجب تحديث العنوان الفرعي للصفحة'
+  );
+  const dividers = findAll(
+    tree,
+    (el) => typeof el.props.className === 'string' && el.props.className.includes('w-px h-5 bg-line')
+  );
+  assert.strictEqual(dividers.length, 1, 'يجب وجود فاصل رأسي واحد بين المجموعتين');
 
   // Active cards are oldest-first (INV-READY created 09:00 before INV-REC created 10:00)
   let cards = getCards(tree);
@@ -1515,9 +1551,30 @@ test('6-chip filter bar, equal-height card skeleton, ordering, read-only deliver
   assert.ok(getText(cards[0]).includes('INV-READY'));
   assert.ok(getText(cards[1]).includes('INV-REC'));
 
-  // Equal skeleton: every card has data-card-note="true" even when one has no kitchen note
+  // Card hierarchy: customer name is Row 1 (boldest) and invoice number is Row 2 (mono muted)
+  const firstCustomer = findAll(
+    cards[0],
+    (el) => el.type === 'p' && String(el.props.className || '').includes('text-sm font-black')
+  )[0];
+  assert.ok(firstCustomer && getText(firstCustomer).includes('عميل جاهز'));
+  const firstInv = findAll(
+    cards[0],
+    (el) => el.type === 'span' && String(el.props.className || '').includes('font-mono')
+  )[0];
+  assert.ok(firstInv && getText(firstInv).includes('#INV-READY'));
+
+  // Equal skeleton: every card has data-card-note="true" and data-card-footer="true" with h-5
   const noteSlots = findAll(tree, (el) => el.props['data-card-note'] === 'true');
   assert.strictEqual(noteSlots.length, cards.length);
+  const footers = findAll(tree, (el) => el.props['data-card-footer'] === 'true');
+  assert.strictEqual(footers.length, cards.length);
+  for (const footer of footers) {
+    assert.ok(String(footer.props.className || '').includes('h-5'));
+    assert.ok(String(footer.props.className || '').includes('items-center'));
+  }
+
+  // Zero <Badge usages on delivery page
+  assert.ok(!readRepo('src/app/delivery/page.tsx').includes('<Badge'));
 
   // Ready order appears under «تم التجهيز» and nowhere else
   getChip(tree, 'تم الاستلام').props.onClick();
@@ -1532,20 +1589,44 @@ test('6-chip filter bar, equal-height card skeleton, ordering, read-only deliver
   assert.ok(!getText(tree).includes('INV-DEL-NEW'));
   assert.ok(!getText(tree).includes('INV-CAN-NEW'));
 
+  // Sticky footer scroll bottom padding (pb-16) and hollow dot on «لم يبدأ بعد» when active popup is open
+  getCards(tree)[0].props.onClick();
+  tree = h.rerender();
+  let activePopup = findAll(tree, (el) => el.props['data-dialog'] === 'open')[0];
+  assert.ok(
+    findAll(activePopup, (el) => String(el.props.className || '').includes('pb-16')).length > 0,
+    'يجب وجود pb-16 لتفادي تغطية المحتوى أسفل التذييل الثابت'
+  );
+  const pendingLi = findAll(
+    activePopup,
+    (el) => el.type === 'li' && getText(el).includes('لم يبدأ بعد')
+  )[0];
+  assert.ok(pendingLi, 'يجب وجود عنصر لم يبدأ بعد كـ <li> داخل المسار');
+  assert.ok(
+    findAll(
+      pendingLi,
+      (el) => String(el.props.className || '').includes('border border-line bg-surface')
+    ).length === 1,
+    'يجب وجود نقطة مفرغة لعنصر لم يبدأ بعد'
+  );
+
   // Empty state on «في الطريق»
   getChip(tree, 'في الطريق').props.onClick();
   tree = h.rerender();
   assert.strictEqual(getCards(tree).length, 0);
   assert.ok(getText(tree).includes('لا توجد طلبات في هذه الحالة.'));
 
-  // Delivered: newest-first and read-only popup (no action buttons)
+  // Delivered: newest-first, shows delivery time & duration (no «منذ»), read-only popup
   getChip(tree, 'تم التسليم').props.onClick();
   tree = h.rerender();
   cards = getCards(tree);
   assert.strictEqual(cards.length, 2);
   assert.ok(getText(cards[0]).includes('INV-DEL-NEW'), 'تم التسليم مرتب بالأحدث أولاً');
   assert.ok(getText(cards[1]).includes('INV-DEL-OLD'));
-  assert.ok(!getText(tree).includes('INV-READY'));
+  assert.ok(getText(cards[0]).includes('سُلّم في'));
+  assert.ok(getText(cards[0]).includes('خلال 40 دقيقة'));
+  assert.ok(!getText(cards[0]).includes('منذ'), 'الطلب المسلّم لا يعرض «منذ»');
+  assert.ok(!cards.some((c) => getText(c).includes('INV-READY')));
 
   cards[0].props.onClick();
   tree = h.rerender();
@@ -1558,13 +1639,15 @@ test('6-chip filter bar, equal-height card skeleton, ordering, read-only deliver
   assert.ok(!popupButtons.includes('إلغاء'));
   assert.ok(!getText(popup).includes('لم يبدأ بعد'), 'كل الخطوات مكتملة في المسلم');
 
-  // Cancelled: newest-first, popup shows reason, no action buttons, collapsed pending steps
+  // Cancelled: newest-first, shows cancellation time (no «منذ»), reason, no actions, collapsed pending steps
   getChip(tree, 'ملغاة').props.onClick();
   tree = h.rerender();
   cards = getCards(tree);
   assert.strictEqual(cards.length, 2);
   assert.ok(getText(cards[0]).includes('INV-CAN-NEW'), 'ملغاة مرتب بالأحدث أولاً');
   assert.ok(getText(cards[1]).includes('INV-CAN-OLD'));
+  assert.ok(getText(cards[0]).includes('أُلغي في'));
+  assert.ok(!getText(cards[0]).includes('منذ'), 'الطلب الملغي لا يعرض «منذ»');
 
   cards[0].props.onClick();
   tree = h.rerender();
@@ -1577,4 +1660,83 @@ test('6-chip filter bar, equal-height card skeleton, ordering, read-only deliver
   assert.ok(!popupButtons.includes('في الطريق'));
   assert.ok(!popupButtons.includes('تم التسليم'));
   assert.ok(!popupButtons.includes('إلغاء'));
+
+  // Lateness helper checks (C): promised time vs 90-min fallback
+  const del = loadTsModule('lib/delivery.ts');
+  const createdCairo = '2026-12-30T16:00:00Z'; // 18:00 Cairo
+  assert.strictEqual(
+    del.isDeliveryOverdue('received', createdCairo, '19:00', Date.parse('2026-12-30T16:50:00Z'), 'Africa/Cairo'),
+    false,
+    'قبل وقت التسليم المتفق عليه لا يكون متأخراً'
+  );
+  assert.strictEqual(
+    del.isDeliveryOverdue('received', createdCairo, '19:00', Date.parse('2026-12-30T17:05:00Z'), 'Africa/Cairo'),
+    true,
+    'بعد مرور وقت التسليم المتفق عليه يكون متأخراً'
+  );
+  assert.strictEqual(
+    del.isDeliveryOverdue('received', createdCairo, '', Date.parse('2026-12-30T17:00:00Z'), 'Africa/Cairo'),
+    false,
+    'بدون وقت تسليم: 60 دقيقة ليس متأخراً'
+  );
+  assert.strictEqual(
+    del.isDeliveryOverdue('received', createdCairo, '', Date.parse('2026-12-30T17:35:00Z'), 'Africa/Cairo'),
+    true,
+    'بدون وقت تسليم: 95 دقيقة متأخر'
+  );
+  assert.strictEqual(
+    del.isDeliveryOverdue('delivered', createdCairo, '19:00', Date.parse('2026-12-30T20:00:00Z'), 'Africa/Cairo'),
+    false
+  );
+  assert.strictEqual(
+    del.isDeliveryOverdue('cancelled', createdCairo, '', Date.parse('2026-12-30T20:00:00Z'), 'Africa/Cairo'),
+    false
+  );
+
+  // Timeline shows date once at top and repeats only when step falls on a new day
+  const multiDayH = createReactHarness();
+  const multiDayMod = loadTsModule(
+    'app/delivery/page.tsx',
+    createCommonMocks(multiDayH.ReactMock, {
+      deliveryOrders: [
+        {
+          id: 'd-md',
+          invoiceId: 'inv-md',
+          customerName: 'عميل متعدد الأيام',
+          customerPhone: '01077777777',
+          customerAddress: 'عنوان',
+          notes: '',
+          kitchenNote: '',
+          promisedTime: '',
+          paymentMode: 'now',
+          status: 'ready',
+          receivedAt: '2026-12-29T21:30:00Z', // 29 Dec 23:30 Cairo
+          readyAt: '2026-12-29T22:15:00Z',    // 30 Dec 00:15 Cairo
+          createdAt: '2026-12-29T21:30:00Z',
+        },
+      ],
+      deliveryOrderEvents: [],
+      salesInvoices: [{ id: 'inv-md', invoiceNumber: 'INV-MD', totalAmount: 50, remainingAmount: 0, status: 'completed', items: [] }],
+      features: { preparations: true, returns: false, delivery: true },
+      shopTimezone: 'Africa/Cairo',
+      updateDeliveryStatus: async () => ({ ok: true }),
+      collectInvoicePayment: async () => ({ ok: true }),
+      can: (k) => k === 'delivery.view',
+      isInitialLoading: false,
+    })
+  );
+  let mdTree = multiDayH.render(multiDayMod.default);
+  getCards(mdTree)[0].props.onClick();
+  mdTree = multiDayH.rerender();
+  const mdPopup = findAll(mdTree, (el) => el.props['data-dialog'] === 'open')[0];
+  const mdText = getText(mdPopup);
+  assert.ok(mdText.includes(del.formatArabicDateShort('2026-12-29T21:30:00Z', 'Africa/Cairo')));
+  assert.ok(mdText.includes(del.formatArabicDateShort('2026-12-29T22:15:00Z', 'Africa/Cairo')));
+  assert.ok(mdText.includes(del.formatArabicTime12h('2026-12-29T21:30:00Z', 'Africa/Cairo')));
+  assert.ok(mdText.includes(del.formatArabicTime12h('2026-12-29T22:15:00Z', 'Africa/Cairo')));
+  const stepTimeEls = findAll(
+    mdPopup,
+    (el) => el.type === 'div' && String(el.props.className || '').includes('text-[10px] font-mono text-ink-muted')
+  );
+  assert.strictEqual(stepTimeEls.length, 2);
 });

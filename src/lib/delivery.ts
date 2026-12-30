@@ -1,3 +1,9 @@
+import {
+  DEFAULT_SHOP_TIMEZONE,
+  toShopDateKey,
+  shiftShopDateKey,
+} from '@/lib/timezone';
+
 /**
  * منطق طلبات الدليفري للمطاعم (Pure TS - بدون React أو Supabase).
  * يتحقق من صحة بيانات الطلب، التحولات المسموحة للحالة، وحساب الوقت المنقضي.
@@ -240,10 +246,53 @@ export function validateDeliveryOrderInput(input: {
   };
 }
 
+export const DELIVERY_OVERDUE_MINUTES = 90;
+
+const BIDI_MARKS_RE = /[\u200B-\u200F\u202A-\u202E\u061C\uFEFF]/g;
+
+function getLocalMinutesOfDay(
+  input: Date | string | number,
+  timeZone: string = DEFAULT_SHOP_TIMEZONE
+): number | null {
+  const date = input instanceof Date ? input : new Date(input);
+  if (!Number.isFinite(date.getTime())) return null;
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  let hh = Number(parts.find((p) => p.type === 'hour')?.value ?? '0');
+  const mm = Number(parts.find((p) => p.type === 'minute')?.value ?? '0');
+  if (hh === 24) hh = 0;
+  if (!Number.isFinite(hh) || !Number.isFinite(mm)) return null;
+  return hh * 60 + mm;
+}
+
 export function getElapsedMinutes(isoDate: string, nowMs: number = Date.now()): number {
   const parsed = Date.parse(isoDate);
   if (!Number.isFinite(parsed)) return 0;
   return Math.max(0, Math.floor((nowMs - parsed) / 60000));
+}
+
+export function getDeliveryDurationMinutes(createdAt: string, endAt: string): number {
+  const start = Date.parse(createdAt);
+  const end = Date.parse(endAt);
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return 0;
+  return Math.max(0, Math.floor((end - start) / 60000));
+}
+
+export function formatDurationArabic(minutes: number): string {
+  const safe = Math.max(0, Math.floor(minutes));
+  if (safe < 1) return 'أقل من دقيقة';
+  if (safe === 1) return 'دقيقة';
+  if (safe === 2) return 'دقيقتين';
+  if (safe <= 10) return `${safe} دقائق`;
+  if (safe < 60) return `${safe} دقيقة`;
+  const hours = Math.floor(safe / 60);
+  const mins = safe % 60;
+  if (mins === 0) return `${hours} ساعة`;
+  return `${hours} ساعة و${mins} دقيقة`;
 }
 
 export function formatElapsedMinutesArabic(minutes: number): string {
@@ -259,11 +308,60 @@ export function formatElapsedMinutesArabic(minutes: number): string {
   return `منذ ${hours} ساعة و${mins} دقيقة`;
 }
 
+export function formatArabicTime12h(
+  isoDate: string | null | undefined,
+  timeZone: string = DEFAULT_SHOP_TIMEZONE
+): string {
+  if (!isoDate) return '';
+  const localMins = getLocalMinutesOfDay(isoDate, timeZone);
+  if (localMins === null) return '';
+  const hh = String(Math.floor(localMins / 60)).padStart(2, '0');
+  const mm = String(localMins % 60).padStart(2, '0');
+  return formatDeliveryTime12h(`${hh}:${mm}`);
+}
+
+export function formatArabicDateShort(
+  isoDate: string | null | undefined,
+  timeZone: string = DEFAULT_SHOP_TIMEZONE
+): string {
+  if (!isoDate) return '';
+  const date = new Date(isoDate);
+  if (!Number.isFinite(date.getTime())) return '';
+  return new Intl.DateTimeFormat('ar-EG', {
+    timeZone,
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+  })
+    .format(date)
+    .replace(BIDI_MARKS_RE, '');
+}
+
 export function isDeliveryOverdue(
   status: DeliveryStatus,
   createdAt: string,
-  nowMs: number = Date.now()
+  promisedTime?: string | null,
+  nowMs: number = Date.now(),
+  timeZone: string = DEFAULT_SHOP_TIMEZONE
 ): boolean {
-  if (status !== 'received' && status !== 'ready') return false;
-  return getElapsedMinutes(createdAt, nowMs) > 20;
+  if (status === 'delivered' || status === 'cancelled') return false;
+  const trimmedPromised = String(promisedTime || '').trim();
+  if (DELIVERY_TIME_RE.test(trimmedPromised)) {
+    const [hStr, mStr] = trimmedPromised.split(':');
+    const promMinutes = Number(hStr) * 60 + Number(mStr);
+    const createdDateKey = toShopDateKey(createdAt, timeZone);
+    const nowDateKey = toShopDateKey(nowMs, timeZone);
+    if (!createdDateKey || !nowDateKey) return false;
+    const createdMinutes = getLocalMinutesOfDay(createdAt, timeZone);
+    const nowMinutes = getLocalMinutesOfDay(nowMs, timeZone);
+    if (createdMinutes === null || nowMinutes === null) return false;
+    const promisedDateKey =
+      promMinutes < createdMinutes && createdMinutes - promMinutes > 12 * 60
+        ? shiftShopDateKey(createdDateKey, 1)
+        : createdDateKey;
+    if (nowDateKey > promisedDateKey) return true;
+    if (nowDateKey < promisedDateKey) return false;
+    return nowMinutes > promMinutes;
+  }
+  return getElapsedMinutes(createdAt, nowMs) > DELIVERY_OVERDUE_MINUTES;
 }

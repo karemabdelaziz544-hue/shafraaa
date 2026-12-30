@@ -375,10 +375,10 @@ test('4) Header يخفي شارة الدرج لمن لا يملك drawer.view و
 
   let kTree = kitchenCtx.h.render(kitchenCtx.mod.default);
   let kText = getText(kTree);
-  assert.strictEqual(getChip(kTree, 'الكل').props['aria-pressed'], true);
+  assert.strictEqual(getChip(kTree, 'النشطة').props['aria-pressed'], true);
   assert.ok(kText.includes('عميل نشط'));
-  assert.ok(!kText.includes('عميل مُسلّم'), 'الطلبات المسلمة مستبعدة من «الكل»');
-  assert.ok(!kText.includes('عميل ملغاة'), 'الطلبات الملغاة مستبعدة من «الكل»');
+  assert.ok(!kText.includes('عميل مُسلّم'), 'الطلبات المسلمة مستبعدة من «النشطة»');
+  assert.ok(!kText.includes('عميل ملغاة'), 'الطلبات الملغاة مستبعدة من «النشطة»');
 
   // الضغط على شريحة «تم التسليم» يعرض الطلب للقراءة فقط
   getChip(kTree, 'تم التسليم').props.onClick();
@@ -409,8 +409,8 @@ test('4) Header يخفي شارة الدرج لمن لا يملك drawer.view و
   assert.ok(!canPopupBtns.includes('تم التسليم'));
   assert.ok(!canPopupBtns.includes('إلغاء'));
 
-  // العودة إلى «الكل» وفتح نافذة الطلب النشط: لا يوجد «إلغاء» للمطبخ
-  getChip(kTree, 'الكل').props.onClick();
+  // العودة إلى «النشطة» وفتح نافذة الطلب النشط: لا يوجد «إلغاء» للمطبخ
+  getChip(kTree, 'النشطة').props.onClick();
   kTree = kitchenCtx.h.rerender();
   findAll(kTree, (el) => el.type === 'button' && getText(el).includes('INV-1'))[0].props.onClick();
   kTree = kitchenCtx.h.rerender();
