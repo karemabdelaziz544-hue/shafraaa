@@ -39,44 +39,40 @@
 BEGIN;
 
 -- -----------------------------------------------------------------------------
--- STEP 0: Snapshot kept user IDs by role / is_platform_admin (no emails)
+-- STEP 0: Verify kept user IDs exist by role / is_platform_admin (no emails,
+--         no temp table so it works reliably in Supabase SQL Editor)
 -- -----------------------------------------------------------------------------
-CREATE TEMP TABLE _reset_kept_users (
-    id UUID PRIMARY KEY
-) ON COMMIT DROP;
-
-INSERT INTO _reset_kept_users (id)
-WITH ranked_admins AS (
-    SELECT
-        p.id,
-        p.shop_id,
-        p.role,
-        COALESCE(p.is_platform_admin, false) AS is_platform_admin,
-        ROW_NUMBER() OVER (
-            PARTITION BY p.shop_id
-            ORDER BY
-                COALESCE(p.is_platform_admin, false) DESC,
-                CASE WHEN p.role = 'owner' THEN 0 WHEN p.role = 'admin' THEN 1 ELSE 2 END,
-                p.is_active DESC,
-                p.created_at ASC,
-                p.id ASC
-        ) AS shop_owner_rank
-    FROM public.profiles p
-    WHERE COALESCE(p.is_platform_admin, false) = true
-       OR (p.shop_id IS NOT NULL AND p.role IN ('admin', 'owner'))
-)
-SELECT id
-FROM ranked_admins
-WHERE is_platform_admin = true
-   OR (role IN ('admin', 'owner') AND shop_owner_rank = 1);
-
--- Abort transaction if no kept accounts were found (prevents total lockout)
 DO $$
 DECLARE
     v_kept_count INTEGER;
 BEGIN
-    SELECT count(*) INTO v_kept_count FROM _reset_kept_users;
-    IF v_kept_count = 0 THEN
+    WITH ranked_admins AS (
+        SELECT
+            p.id,
+            p.shop_id,
+            p.role,
+            COALESCE(p.is_platform_admin, false) AS is_platform_admin,
+            ROW_NUMBER() OVER (
+                PARTITION BY p.shop_id
+                ORDER BY
+                    COALESCE(p.is_platform_admin, false) DESC,
+                    CASE WHEN p.role = 'owner' THEN 0 WHEN p.role = 'admin' THEN 1 ELSE 2 END,
+                    p.is_active DESC,
+                    p.created_at ASC,
+                    p.id ASC
+            ) AS shop_owner_rank
+        FROM public.profiles p
+        WHERE COALESCE(p.is_platform_admin, false) = true
+           OR (p.shop_id IS NOT NULL AND p.role IN ('admin', 'owner'))
+    )
+    SELECT count(*)
+    INTO v_kept_count
+    FROM ranked_admins
+    WHERE is_platform_admin = true
+       OR (role IN ('admin', 'owner') AND shop_owner_rank = 1);
+
+    -- Abort transaction if no kept accounts were found (prevents total lockout)
+    IF COALESCE(v_kept_count, 0) = 0 THEN
         RAISE EXCEPTION 'ABORTED: Zero kept owner/platform-admin accounts resolved. Transaction rolled back.';
     END IF;
 END $$;
@@ -286,39 +282,71 @@ END $$;
 -- -----------------------------------------------------------------------------
 -- STEP 11: Detach updated_by on preserved config tables, then delete non-kept
 --          user_permission_overrides, profiles & auth.users
+--          (self-contained DO block using v_kept_ids UUID[] — no temp table)
 -- -----------------------------------------------------------------------------
 DO $$
+DECLARE
+    v_kept_ids UUID[];
 BEGIN
+    WITH ranked_admins AS (
+        SELECT
+            p.id,
+            p.shop_id,
+            p.role,
+            COALESCE(p.is_platform_admin, false) AS is_platform_admin,
+            ROW_NUMBER() OVER (
+                PARTITION BY p.shop_id
+                ORDER BY
+                    COALESCE(p.is_platform_admin, false) DESC,
+                    CASE WHEN p.role = 'owner' THEN 0 WHEN p.role = 'admin' THEN 1 ELSE 2 END,
+                    p.is_active DESC,
+                    p.created_at ASC,
+                    p.id ASC
+            ) AS shop_owner_rank
+        FROM public.profiles p
+        WHERE COALESCE(p.is_platform_admin, false) = true
+           OR (p.shop_id IS NOT NULL AND p.role IN ('admin', 'owner'))
+    )
+    SELECT COALESCE(array_agg(id), ARRAY[]::UUID[])
+    INTO v_kept_ids
+    FROM ranked_admins
+    WHERE is_platform_admin = true
+       OR (role IN ('admin', 'owner') AND shop_owner_rank = 1);
+
+    IF COALESCE(cardinality(v_kept_ids), 0) = 0 THEN
+        RAISE EXCEPTION 'ABORTED: Zero kept owner/platform-admin accounts resolved in Step 11. Transaction rolled back.';
+    END IF;
+
     IF to_regclass('public.store_settings') IS NOT NULL THEN
         UPDATE public.store_settings
         SET updated_by = NULL
         WHERE updated_by IS NOT NULL
-          AND updated_by NOT IN (SELECT id FROM _reset_kept_users);
+          AND NOT (updated_by = ANY(v_kept_ids));
     END IF;
 
     IF to_regclass('public.role_permissions') IS NOT NULL THEN
         UPDATE public.role_permissions
         SET updated_by = NULL
         WHERE updated_by IS NOT NULL
-          AND updated_by NOT IN (SELECT id FROM _reset_kept_users);
+          AND NOT (updated_by = ANY(v_kept_ids));
     END IF;
 
     IF to_regclass('public.user_permission_overrides') IS NOT NULL THEN
         UPDATE public.user_permission_overrides
         SET updated_by = NULL
         WHERE updated_by IS NOT NULL
-          AND updated_by NOT IN (SELECT id FROM _reset_kept_users);
+          AND NOT (updated_by = ANY(v_kept_ids));
 
         DELETE FROM public.user_permission_overrides
-        WHERE user_id NOT IN (SELECT id FROM _reset_kept_users);
+        WHERE NOT (user_id = ANY(v_kept_ids));
     END IF;
+
+    DELETE FROM public.profiles
+    WHERE NOT (id = ANY(v_kept_ids));
+
+    DELETE FROM auth.users
+    WHERE NOT (id = ANY(v_kept_ids));
 END $$;
-
-DELETE FROM public.profiles
-WHERE id NOT IN (SELECT id FROM _reset_kept_users);
-
-DELETE FROM auth.users
-WHERE id NOT IN (SELECT id FROM _reset_kept_users);
 
 -- -----------------------------------------------------------------------------
 -- STEP 12: Reset serial sequences so numbering starts again from 1
